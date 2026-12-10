@@ -138,6 +138,9 @@ esac
 
 @pytest.fixture
 def fake_claude(tmp_path):
+    import sys
+    if sys.platform == "win32":
+        pytest.skip("uses a shell-script stand-in for the claude CLI")
     p = tmp_path / "claude"
     p.write_text(FAKE)
     p.chmod(p.stat().st_mode | stat.S_IEXEC)

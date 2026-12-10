@@ -11,8 +11,12 @@ sys.path.insert(0, str(ROOT))
 @pytest.fixture(autouse=True)
 def data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("JOB_AGENT_DATA_DIR", str(tmp_path / "data"))
-    for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+    for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GOOGLE_OAUTH_TOKEN_FILE", "GOOGLE_SERVICE_ACCOUNT_FILE",
+              "GOOGLE_SHEET_ID", "GOOGLE_DRIVE_FOLDER_ID", "ALERTS_IMAP_PASSWORD", "SERPAPI_API_KEY"):
         monkeypatch.delenv(k, raising=False)
+    # never touch the real OS credential store (Windows Credential Manager) from tests
+    import job_agent.accounts as acc
+    monkeypatch.setattr(acc, "_keyring", lambda: None)
     return tmp_path / "data"
 
 

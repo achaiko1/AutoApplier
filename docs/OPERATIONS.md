@@ -104,6 +104,17 @@ Sheet or application records.
      `google-login --no-gmail` leaves that out. Check it any time with `python -m job_agent gmail-test`.
   Without Google, the tracker is written to `data/exports/*.csv`.
 
+## Automatic updates (Windows)
+
+`scripts\install-updater.ps1` (run by the installer, or once by hand) registers the
+`JobAgentUpdate` task. Every hour it fetches `main`; when there is a new version it waits until no
+application is mid-way, pulls, reinstalls dependencies if they changed, runs the test suite,
+restarts the agent and checks the dashboard answers. If any step fails it returns to the previous
+version and restarts that. It never touches `data\`, `.env` or `secrets\`, and it skips the update
+if the code folder has local edits. Log: `data\logs\update.log`. Update now:
+`powershell -ExecutionPolicy Bypass -File scripts\update-windows.ps1`. Turn off:
+`Unregister-ScheduledTask -TaskName JobAgentUpdate -Confirm:$false`.
+
 ## Email verification codes (Gmail, read-only)
 
 Some portals email a code or a confirmation link in the middle of an application (Greenhouse's

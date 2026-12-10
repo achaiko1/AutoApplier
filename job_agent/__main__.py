@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--live", action="store_true"); run.add_argument("--limit", type=int, default=5)
     sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test"); sub.add_parser("gmail-test")
     gl = sub.add_parser("google-login"); gl.add_argument("--no-gmail", action="store_true")
-    sub.add_parser("accounts")
+    sub.add_parser("accounts"); sub.add_parser("idle")
     rp = sub.add_parser("report"); rp.add_argument("--days", type=int, default=2)
     for c in ("start", "pause", "stop"):
         sub.add_parser(c)
@@ -166,6 +166,14 @@ def main(argv: list[str] | None = None) -> int:
         print("Your tracker:", info["sheet_url"])
         print("Restart the agent so it picks this up:  Stop-ScheduledTask JobAgent; Start-ScheduledTask JobAgent")
         return 0
+    if a.cmd == "idle":  # exit 0 when no application is being filled in (used by the auto-updater)
+        from .db import iso as _iso
+        from .models import utcnow as _now
+        from datetime import timedelta as _td
+        busy = p.db.one("SELECT count(*) FROM attempts WHERE finished_at IS NULL AND started_at>=?",
+                        (_iso(_now() - _td(minutes=20)),))[0]
+        print("busy" if busy else "idle")
+        return 1 if busy else 0
     if a.cmd == "report":
         import json as _j
         from pathlib import Path as _P

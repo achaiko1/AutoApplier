@@ -18,6 +18,7 @@ param(
   [string]$DataBundle = "",
   [switch]$KeepAwake,
   [switch]$NoTask,
+  [switch]$NoAutoUpdate,
   [int]$Port = 8000
 )
 $ErrorActionPreference = "Stop"
@@ -87,6 +88,11 @@ if (-not $NoTask) {
   Register-ScheduledTask -TaskName "JobAgent" -Action $action -Trigger $trigger -Settings $settings -Principal $principal `
     -Description "Job Agent: finds and applies to jobs in the background" -Force | Out-Null
   Write-Host "Registered scheduled task 'JobAgent' (starts at log-on, restarts if it stops)."
+}
+
+# ---------------------------------------------------------------- 4b. automatic updates
+if (-not $NoTask -and -not $NoAutoUpdate) {
+  & (Join-Path $PSScriptRoot "install-updater.ps1") -Port $Port
 }
 
 # ---------------------------------------------------------------- 5. keep awake (optional)
