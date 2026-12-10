@@ -226,7 +226,10 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
                                 ("80-89", "json_extract(match_detail,'$.deep.score') BETWEEN 80 AND 89"),
                                 ("below 80", "json_extract(match_detail,'$.deep.score') < 80"),
                                 ("not read yet", "json_extract(match_detail,'$.deep') IS NULL"))}
-        return {"items": items, "queued": dist, "min_apply": p.settings.match.min_apply}
+        from ..pipeline import current_tier
+        m = p.settings.match
+        return {"items": items, "queued": dist, "min_apply": m.min_apply, "tiers": m.tiers,
+                "phase": current_tier(p.queue(500), m.tiers) if m.enabled else None}
 
     @app.get("/api/insights", dependencies=[Depends(auth)])
     def insights() -> dict:

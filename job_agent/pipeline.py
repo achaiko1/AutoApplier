@@ -66,6 +66,21 @@ def interviewed_for(company: str, title: str, interviews: list[dict]) -> str | N
     return None
 
 
+def tier_case(tiers: list[float]) -> str:
+    """SQL rank of a job's match phase: 0 for the top tier (e.g. 90+), 1 for the next (80+), and so on."""
+    ts = sorted({float(t) for t in tiers or [90]}, reverse=True)
+    whens = " ".join(f"WHEN match_score >= {t} THEN {i}" for i, t in enumerate(ts))
+    return f"CASE {whens} ELSE {len(ts)} END"
+
+
+def current_tier(jobs: list, tiers: list[float]) -> float | None:
+    """The phase the agent is in: the highest tier that still has a job waiting."""
+    for t in sorted(tiers, reverse=True):
+        if any((r["match_score"] or 0) >= t for r in jobs):
+            return t
+    return None
+
+
 YEARLY_CAP = re.compile(r"(?:submit|send|make)?\s*up to (\w+) applications? (?:per|a|each|in a) (?:calendar )?year", re.I)
 _WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
 
@@ -292,10 +307,9 @@ class Pipeline:
         else:
             gate, gargs = " AND (match_score IS NULL OR match_score >= ?)", (m.fallback_quick_min,)
         return self.db.q(
-            """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL""" + gate + """ ORDER BY
+            """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL""" + gate + """ ORDER BY """ + tier_case(m.tiers) + """,
                CASE WHEN COALESCE(json_extract(score_detail,'$.components.min_years'), 0) < 1 THEN 0
                     WHEN json_extract(score_detail,'$.components.min_years') <= 2 THEN 1 ELSE 2 END,
-               CASE WHEN match_score >= 90 THEN 0 WHEN match_score >= 80 THEN 1 ELSE 2 END,
                COALESCE(geo_priority, 9),
                CASE WHEN posted_at IS NULL THEN 9
                     WHEN posted_at >= ? THEN 0 WHEN posted_at >= ? THEN 1 WHEN posted_at >= ? THEN 2 ELSE 3 END,
@@ -611,6 +625,13 @@ class Pipeline:
                 st.match.min_apply = 80
                 self.store.save_settings(st)
             self.db.set_state("min_apply_80", True)
+        if not self.db.get_state("match_tiers", False):
+            st = self.store.settings()
+            if st.match.min_apply >= 80:  # the user asked for phases 90 -> 80 -> 75 -> ... instead of one cutoff
+                st.match.min_apply = 65
+                st.match.tiers = [90, 80, 75, 70, 65]
+                self.store.save_settings(st)
+            self.db.set_state("match_tiers", True)
         if not self.db.get_state("workday_autosubmit", False):
             st = self.store.settings()
             st.workday_review_first = 0  # the user asked the agent to submit Workday applications itself

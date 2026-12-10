@@ -148,7 +148,10 @@ class ApiBudget(BaseModel):
 
 class MatchSettings(BaseModel):
     enabled: bool = True
-    min_apply: float = 80  # Claude match score a job needs before the agent applies
+    # Phases: apply to every available 90+ match first, then 80+, then 75+ ... A refresh that finds new 90+
+    # roles puts them back at the front. min_apply is the floor: nothing below it is ever sent.
+    tiers: list[float] = Field(default_factory=lambda: [90, 80, 75, 70, 65])
+    min_apply: float = 65
     quick_min_for_deep: float = 40  # below this quick score, a job isn't worth a Claude read
     per_cycle: int = 25  # Claude match reads per scan cycle
     fallback_quick_min: float = 70  # without Claude: quick score needed to apply

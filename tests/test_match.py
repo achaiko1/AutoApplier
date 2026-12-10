@@ -103,11 +103,17 @@ def test_no_experience_roles_queued_before_one_to_two_years(profile):
     two = _job(db, "Software Engineer A", LOW_LATENCY)
     none = _job(db, "Software Engineer B", LOW_LATENCY)
     db.x("UPDATE jobs SET match_score=95, score_detail=? WHERE id=?", (_j.dumps({"components": {"min_years": 2}}), two))
-    db.x("UPDATE jobs SET match_score=82, score_detail=? WHERE id=?", (_j.dumps({"components": {"min_years": None}}), none))
+    db.x("UPDATE jobs SET match_score=91, score_detail=? WHERE id=?", (_j.dumps({"components": {"min_years": None}}), none))
     ids = [r["id"] for r in p.queue(10)]
-    assert ids.index(none) < ids.index(two)
+    assert ids.index(none) < ids.index(two)  # same phase (90+): no-experience role first
+    lower = _job(db, "Software Engineer C", LOW_LATENCY)
+    db.x("UPDATE jobs SET match_score=82, score_detail=? WHERE id=?", (_j.dumps({"components": {"min_years": None}}), lower))
+    ids = [r["id"] for r in p.queue(10)]
+    assert ids.index(two) < ids.index(lower)  # every 90+ role before any 80+ role
+    from job_agent.pipeline import current_tier
+    assert current_tier(p.queue(10), [90, 80, 75]) == 90
     p._migrate_settings()
-    assert store.settings().match.min_apply == 80
+    assert store.settings().match.min_apply == 65 and store.settings().match.tiers[0] == 90
 
 
 def test_interviewed_role_not_sent_again():

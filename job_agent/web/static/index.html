@@ -104,10 +104,10 @@
 <section id="targeting">
   <div class="card">
     <div class="row"><b>Best matches to your resume</b><span style="flex:1"></span>
-      <span class="small">Apply only to matches of at least</span>
+      <span class="small">Never apply below</span>
       <input id="minApply" type="number" min="0" max="100" style="width:64px">
       <button class="btn" onclick="saveMinApply()">Save</button></div>
-    <p class="small muted">Claude reads each promising posting against your resume and interview history and scores it 0–100 (90+ = the job's core work is the kind of work you've actually done, at your level). The agent applies to the highest matches first.</p>
+    <p class="small muted">Claude reads each promising posting against your resume and interview history and scores it 0–100 (90+ = the job's core work is the kind of work you've actually done, at your level). The agent works in phases: every 90+ match first, then 80+, then 75+, 70+ and down to the floor you set. When a new scan finds 90+ roles, they go back to the front.</p>
     <div id="matchDist" class="row small"></div>
     <div class="row small" style="margin:6px 0">Show scores from <input id="matchMin" type="number" value="90" style="width:60px" onchange="loadTargeting()"></div>
     <div id="matchList"></div>
@@ -336,7 +336,7 @@ async function jobAction(id, action, value = "") { await api(`/api/jobs/${id}/ac
 async function loadTargeting() {
   const m = await api("/api/matches?min_score=" + (+$("matchMin").value || 0));
   $("minApply").value = m.min_apply;
-  $("matchDist").innerHTML = "Queue by match: " + Object.entries(m.queued).map(([k, n]) => `<span class="pill">${esc(k)}: ${n}</span>`).join(" ");
+  $("matchDist").innerHTML = (m.phase ? `<span class="pill">Current phase: ${m.phase}+</span> ` : "") + "Queue by match: " + Object.entries(m.queued).map(([k, n]) => `<span class="pill">${esc(k)}: ${n}</span>`).join(" ");
   $("matchList").innerHTML = m.items.length ? m.items.map(j => {
     const d = j.deep || {};
     return `<div class="card"><div><b>${Math.round(j.match_score)}</b> · <b>${esc(j.company)}</b> · ${esc(j.title)} <span class="pill">${esc(d.archetype || "")}</span>
@@ -366,7 +366,7 @@ async function loadTargeting() {
 }
 async function saveMinApply() {
   const r = await api("/api/match/settings", {method: "POST", json: {min_apply: +$("minApply").value}});
-  toast("Applying to matches of " + r.min_apply + "+"); loadTargeting();
+  toast("Won't apply below " + r.min_apply); loadTargeting();
 }
 async function addInterview() {
   const body = {company: $("ivCompany").value, role: $("ivRole").value, stage: $("ivStage").value, outcome: $("ivOutcome").value,
