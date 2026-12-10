@@ -76,8 +76,20 @@ def cmd_sources(markdown: bool) -> None:
         print(f"{sid:18} {cls.name}  needs={','.join(cls.requires_env) or '-'}")
 
 
+def _ensure_streams() -> None:
+    """pythonw.exe (the Windows background start) has no console: sys.stdout/stderr are None,
+    which crashes libraries that write to them or call isatty(). Send them to a log file."""
+    if sys.stdout is None or sys.stderr is None:
+        fh = open(data_dir() / "logs" / "console.log", "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = fh
+        if sys.stderr is None:
+            sys.stderr = fh
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
+    _ensure_streams()
     ap = argparse.ArgumentParser(prog="job_agent", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("serve"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8000)

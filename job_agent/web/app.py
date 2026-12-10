@@ -6,6 +6,7 @@ Set JOB_AGENT_DASHBOARD_TOKEN to require `Authorization: Bearer <token>` (or
 from __future__ import annotations
 
 import json
+import logging
 import re
 import os
 import shutil
@@ -26,6 +27,9 @@ from ..sources import REGISTRY
 from ..sources.catalog import CATALOG
 
 STATIC = Path(__file__).parent / "static"
+
+
+log = logging.getLogger("job_agent.web")
 
 
 def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
@@ -331,4 +335,5 @@ def run_server(p: Pipeline, host: str = "127.0.0.1", port: int = 8000, scheduler
     sched = Scheduler(p) if scheduler else None
     if sched:
         sched.start_thread()
-    uvicorn.run(create_app(p, sched), host=host, port=port, log_level="warning")
+    log.info("dashboard listening on http://%s:%s", host, port)
+    uvicorn.run(create_app(p, sched), host=host, port=port, log_level="warning", use_colors=False)
