@@ -45,7 +45,7 @@ def form_url(r) -> str:
 
 
 # bump when qualification logic changes, so queued jobs are re-checked after an update
-RULES_VERSION = 4
+RULES_VERSION = 5
 
 class Pipeline:
     def __init__(self, store: Optional[ConfigStore] = None, db: Optional[DB] = None):

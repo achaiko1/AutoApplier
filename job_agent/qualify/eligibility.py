@@ -74,6 +74,30 @@ def required_years(text: str) -> tuple[Optional[int], Optional[int]]:
     return (min(req) if req else None, min(pref) if pref else None)
 
 
+GRAD_CLASS_TITLE = re.compile(r"\b(20\d\d)\b[^,;|]{0,25}\b(grads?|graduates?|campus|university|new grad)\b|"
+                              r"\b(campus|university hire|graduate|new grad)\b[^,;|]{0,25}\b(20\d\d)\b", re.I)
+GRAD_CLASS_DESC = re.compile(r"(?<!entering )class of (20\d\d)|graduat\w+ in (the )?[^.\n]{0,25}?(20\d\d)", re.I)
+
+
+def later_grad_class(title: str, description: str, profile: Profile | None) -> int | None:
+    """A campus programme for a graduating class after the candidate's own (e.g. '2027 Grads' when they
+    graduated in 2026). Returns that year, or None when the posting is open to the candidate's class."""
+    grads = [e.graduation[:4] for e in (profile.education if profile else []) if (e.graduation or "")[:4].isdigit()]
+    if not grads:
+        return None
+    mine = max(int(g) for g in grads)
+    years = set()
+    for m in GRAD_CLASS_TITLE.finditer(title or ""):
+        years.add(int(m.group(1) or m.group(4)))
+    for m in GRAD_CLASS_DESC.finditer(description or ""):
+        years.add(int(m.group(1) or m.group(3)))
+    if not years or any(y <= mine for y in years):
+        return None
+    if re.search(r"recent(ly)? grad|graduated (with|in)|have graduated|already graduated", description or "", re.I):
+        return None
+    return min(years)
+
+
 def evaluate(title: str, tm: TitleMatch, description: str, employment_type: str | None,
              cfg: SenioritySettings, profile: Profile | None = None) -> Eligibility:
     reasons: list[str] = []
@@ -93,6 +117,9 @@ def evaluate(title: str, tm: TitleMatch, description: str, employment_type: str 
             reasons.append("security clearance required")
     if STUDENT_ONLY.search(d):
         reasons.append("student-only")
+    later = later_grad_class(title, d, profile)
+    if later:
+        reasons.append(f"only for the class of {later}")
     if PHD_REQUIRED.search(d):
         reasons.append("PhD required")
     if UNPAID.search(d[:3000]) and re.search(r"\bunpaid\b", d, re.I):

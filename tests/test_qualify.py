@@ -140,3 +140,22 @@ def test_evergreen_posting_on_employer_board_not_age_rejected(geo, profile):
     assert any("days ago" in r for r in stale.reasons)
     live = q.qualify(**kw, live_on_employer_board=True)
     assert not any("days ago" in r for r in live.reasons)
+
+
+def test_later_graduating_class_only(profile):
+    from job_agent.config import Education
+    from job_agent.qualify.eligibility import later_grad_class
+    p = profile.model_copy(update={"education": [Education(school="U", graduation="2026-05")]})
+    assert later_grad_class("Software Engineer (C++ or Python) - 2027 Grads", "", p) == 2027
+    assert later_grad_class("Software Engineer - New Grad", "You are a student graduating in the spring of 2027.", p) == 2027
+    assert later_grad_class("Junior Developer", "0-2 years, must be graduating by Jul 2027 or prior", p) is None
+    assert later_grad_class("New Grad 2027", "Open to recent graduates and the class of 2026.", p) is None
+    assert later_grad_class("Engineer", "apply for the entering class of 2028", p) is None
+
+
+@pytest.mark.parametrize("loc", ["New York, London, Singapore", "Chicago, New York, London", "Seattle, New York City",
+                                 "San Francisco, CA, New York, NY, Portland, OR"])
+def test_comma_separated_city_lists(geo, loc):
+    from job_agent.qualify.geo import evaluate_location
+    r = evaluate_location(loc, None, "", _loc(), geo)
+    assert r.priority == 1 and not r.excluded, (loc, r)

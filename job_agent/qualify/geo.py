@@ -23,6 +23,11 @@ ALIASES: dict[str, str] = _GAZ["aliases"]
 STATES: dict[str, str] = _GAZ["states"]
 STATE_BY_NAME = {v.lower(): k for k, v in STATES.items()}
 NON_US = set(_GAZ["non_us"])
+NON_US_COUNTRIES = {"canada", "united kingdom", "uk", "england", "ireland", "germany", "france", "netherlands", "spain",
+                    "portugal", "italy", "switzerland", "india", "singapore", "japan", "china", "hong kong", "australia",
+                    "brazil", "mexico", "israel", "poland", "sweden", "denmark", "belgium", "austria", "romania",
+                    "serbia", "ukraine", "korea", "south korea", "taiwan", "philippines", "argentina", "colombia",
+                    "ontario", "british columbia", "quebec", "uae", "united arab emirates", "czech republic"}
 
 REMOTE_RX = re.compile(r"\b(remote|anywhere|work from home|wfh|distributed|telecommute|virtual)\b", re.I)
 HYBRID_RX = re.compile(r"\bhybrid\b", re.I)
@@ -67,6 +72,42 @@ def region_contains(r: Region, lat: float, lon: float) -> bool:
         # coordinates stored [lat, lon]; shapely uses (x=lon, y=lat)
         return Polygon([(c[1], c[0]) for c in r.coordinates]).buffer(1e-9).contains(Point(lon, lat))
     return False
+
+
+def _qualifier(tok: str) -> bool:
+    """A comma token that qualifies the city before it (state, country) rather than naming a new city."""
+    t = tok.strip()
+    return t.upper() in STATES or t.lower() in STATE_BY_NAME or bool(US_RX.fullmatch(t)) or \
+        t.lower() in NON_US_COUNTRIES
+
+
+def _is_state(tok: str) -> bool:
+    t = tok.strip()
+    return t.upper() in STATES or t.lower() in STATE_BY_NAME
+
+
+def _city_groups(part: str) -> list[str]:
+    """'New York, London, Singapore' -> three places; 'Austin, TX, United States' stays one;
+    'San Francisco, CA, New York, NY' -> two; 'Chicago, New York' -> two (Chicago isn't in New York state)."""
+    toks = [t.strip() for t in part.split(",") if t.strip()]
+    groups: list[list[str]] = []
+    has_state: list[bool] = []
+    for t in toks:
+        if groups and _qualifier(t):
+            if _is_state(t):
+                city = groups[-1][0].lower()
+                st = t.upper() if t.upper() in STATES else STATE_BY_NAME[t.lower()]
+                known = [k.split("|")[1] for k in PLACES if k.split("|")[0] == city]
+                if has_state[-1] or (known and st not in known):
+                    groups.append([t])
+                    has_state.append(False)
+                    continue
+                has_state[-1] = True
+            groups[-1].append(t)
+        else:
+            groups.append([t])
+            has_state.append(False)
+    return [", ".join(g) for g in groups] or [part]
 
 
 def _workday_style(part: str) -> str:
@@ -179,9 +220,10 @@ class Geocoder:
             if not part:
                 continue
             part = _workday_style(part)
-            p = self._place(part)
-            if p:
-                places.append(p)
+            for group in _city_groups(part):
+                p = self._place(group)
+                if p:
+                    places.append(p)
         return places
 
     def _place(self, part: str) -> Optional[Place]:
