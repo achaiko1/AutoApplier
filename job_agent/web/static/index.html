@@ -89,11 +89,16 @@
 
 <section id="review">
   <div class="card">
+    <b>Applications that need you</b>
+    <p class="small muted">Everything else keeps applying in the background. Each item shows the exact reason and a direct link.</p>
+    <div id="attnCounts" class="row small"></div>
+    <div id="attn"></div>
+  </div>
+  <div class="card">
     <b>Questions waiting for an answer</b>
     <p class="small muted">Answer once; it is saved and reused on every future form, and the affected applications retry automatically. Only answer with true information.</p>
     <div id="questions"></div>
   </div>
-  <div class="card"><b>Applications in the exception queue</b><div id="reviewJobs"></div></div>
 </section>
 
 <section id="locations">
@@ -132,6 +137,7 @@
       <div><label class="f">Max years required (hard limit)</label><input id="sYears" type="number"></div>
       <div><label class="f">Max posting age (days)</label><input id="sAge" type="number"></div>
       <div><label class="f">Applications / company / day</label><input id="sPerCo" type="number"></div>
+      <div><label class="f">Application mode</label><select id="sMode"><option value="assisted">Assisted (AI where employers allow it)</option><option value="deterministic">Deterministic (never use AI for content)</option></select></div>
       <div><label class="f">AI writing</label><select id="sAi"><option value="none">Off (free: rule-based)</option><option value="claude_code">My Claude subscription (Claude Code)</option><option value="api">Anthropic API key (billed)</option></select></div>
       <div><label class="f">When the Claude limit is hit</label><select id="sOnLimit"><option value="wait">Wait for reset</option><option value="fallback">Keep going without AI</option></select></div>
       <div><label class="f">API $ / day cap</label><input id="sUsd" type="number" step="0.25"></div>
@@ -184,7 +190,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
 <script>
-const TABS = [["overview","Overview"],["apps","Applications"],["review","Exceptions"],["locations","Locations"],["search","Search rules"],["sources","Sources"],["profile","Profile"]];
+const TABS = [["overview","Overview"],["apps","Applications"],["review","Needs you"],["locations","Locations"],["search","Search rules"],["sources","Sources"],["profile","Profile"]];
 const qs = new URLSearchParams(location.search); const TOKEN = qs.get("token") || localStorage.getItem("ja_token") || "";
 if (qs.get("token")) localStorage.setItem("ja_token", qs.get("token"));
 const $ = (id) => document.getElementById(id);
@@ -245,7 +251,7 @@ async function openJob(id) {
   const j = await api("/api/jobs/" + id);
   const a = j.attempts_log.map(a => `<div class="card"><b>${a.mode}</b> ${esc(a.status)} <span class="muted small">${a.started_at}</span><div class="small">${esc(a.reason||"")}</div>
      ${a.questions.length ? "<b class='small'>Unresolved</b><ul class='small'>" + a.questions.map(q => `<li>${esc(q.label)} <span class="muted">(${esc(q.reason)})</span></li>`).join("") + "</ul>" : ""}
-     ${a.fields.length ? "<details><summary class='small'>Filled fields</summary><pre>" + esc(a.fields.map(f => f.label + " = " + f.value + "  [" + f.source + "]").join("\n")) + "</pre></details>" : ""}
+     ${a.fields.length ? "<details><summary class='small'>Filled fields</summary><pre>" + esc(a.fields.map(f => f.label + " = " + f.value + "  [" + (f.provenance || "") + " · " + f.source + "]").join("\n")) + "</pre></details>" : ""}
      ${a.screenshot ? `<a class="small" target="_blank" href="/files/screenshot/${encodeURIComponent(a.screenshot.split('/').pop())}${TOKEN ? '?token='+TOKEN : ''}">screenshot</a>` : ""}</div>`).join("");
   $("dlgBody").innerHTML = `<h3 style="margin-top:0">${esc(j.title)} · ${esc(j.company)}</h3>
     <div class="small">${esc(j.location)} · <span class="s-${j.status}">${j.status}</span> · score ${j.score ?? "–"} · ${esc(j.geo_label||"")}</div>
@@ -254,9 +260,14 @@ async function openJob(id) {
       ${j.status === "SUBMISSION_UNCERTAIN" ? `<button class="btn" onclick="jobAction(${j.id},'mark_submitted')">I verified it was submitted</button>` : ""}
       <select onchange="jobAction(${j.id},'interview',this.value)"><option value="">Interview status…</option><option>Recruiter screen</option><option>Technical interview</option><option>Onsite</option><option>Offer</option><option>Rejected</option></select></div>
     ${j.blocker ? `<p class="small"><b>Blocker:</b> ${esc(j.blocker)}</p>` : ""}
+    ${j.provenance ? `<p class="small"><b>How it was filled</b> (${esc(j.application_mode || "assisted")} mode): ${esc(provText(j.provenance))}</p>` : ""}
     <details><summary class="small">Score breakdown</summary><pre>${esc(JSON.stringify(j.score_detail, null, 1))}</pre></details>
     ${a}<details><summary class="small">Description</summary><pre>${esc((j.description||"").slice(0,6000))}</pre></details>`;
   dlg.showModal();
+}
+function provText(pv) {
+  try { pv = typeof pv === "string" ? JSON.parse(pv) : pv; } catch (e) { return ""; }
+  return `${pv.candidate||0} from your profile/answers, ${pv.deterministic||0} by rules, ${pv.ai_assisted||0} AI-assisted, ${pv.ai_generated||0} AI-written; resume ${String(pv.resume||"").replace("resume:","")}${pv.cover_letter ? "; cover letter " + pv.cover_letter.replace("cover:","") : ""}`;
 }
 async function jobAction(id, action, value = "") { await api(`/api/jobs/${id}/action`, {method: "POST", json: {action, value}}); toast("saved"); }
 
@@ -267,7 +278,23 @@ async function loadReview() {
      <div class="row" style="margin-top:6px">${q.options && q.options.length ? `<select id="qa${i}">${q.options.map(o => `<option>${esc(o)}</option>`).join("")}</select>` : `<input id="qa${i}" style="flex:1" placeholder="Your answer">`}
      <button class="btn primary" onclick="answerQ(${i})">Save answer</button></div></div>`).join("") : "<p class='muted'>Nothing waiting. 🎉</p>";
   window._QS = r.questions;
-  $("reviewJobs").innerHTML = "<table>" + r.jobs.map(j => `<tr class="click" onclick="openJob(${j.id})"><td>${esc(j.company)}</td><td>${esc(j.title)}</td><td class="s-${j.status} small">${j.status}</td><td class="small muted">${esc(j.blocker||"")}</td></tr>`).join("") + "</table>";
+  const a = await api("/api/attention");
+  $("attnCounts").innerHTML = Object.entries(a.counts).map(([k, n]) => `<span class="pill">${esc(a.labels[k] || k)}: ${n}</span>`).join(" ") || "<span class='muted'>Nothing needs you right now.</span>";
+  const tok = TOKEN ? "?token=" + TOKEN : "";
+  $("attn").innerHTML = a.items.map(i => `<div class="card">
+    <div><b>${esc(i.company)}</b> · ${esc(i.title)} <span class="pill">${esc(i.kind_label)}</span> <span class="muted small">${i.mode ? esc(i.mode) + " mode" : ""}</span></div>
+    <div class="small" style="margin:4px 0"><b>Why:</b> ${esc(i.reason)}</div>
+    ${i.clause ? `<div class="small muted" style="margin:4px 0">Employer wording: ${esc(i.clause)}</div>` : ""}
+    ${i.questions.length ? "<ul class='small'>" + i.questions.map(q => `<li>${esc(q.label)} <span class="muted">(${esc(q.reason)})</span></li>`).join("") + "</ul>" : ""}
+    ${i.prepared.length ? `<details><summary class="small">Prepared answers (${i.prepared.length})</summary><pre>${esc(i.prepared.map(f => f.label + ": " + f.value + "   [" + f.provenance + "]").join("\n"))}</pre></details>` : ""}
+    <div class="row small"><a class="btn primary" target="_blank" href="${esc(i.link)}">Open application</a>
+      <a target="_blank" href="${esc(i.posting)}">posting</a>
+      ${i.has_resume ? `<a target="_blank" href="/files/resume/${i.id}${tok}">resume to upload</a>` : ""}
+      ${i.screenshot ? `<a target="_blank" href="/files/screenshot/${encodeURIComponent(i.screenshot)}${tok}">screenshot</a>` : ""}
+      ${["submit_personally","verify_submission"].includes(i.kind) ? `<button class="btn" onclick="jobAction(${i.id},'mark_submitted').then(loadReview)">I submitted it</button>` : ""}
+      <button class="btn" onclick="jobAction(${i.id},'requeue').then(loadReview)">Retry</button>
+      <button class="btn" onclick="jobAction(${i.id},'skip').then(loadReview)">Skip</button>
+      <button class="btn" onclick="openJob(${i.id})">Details</button></div></div>`).join("");
 }
 async function answerQ(i) {
   const q = window._QS[i]; const v = $("qa" + i).value.trim(); if (!v) return;
@@ -344,7 +371,7 @@ async function loadSearch() {
   const s = SETTINGS = await api("/api/settings");
   $("sLimit").value = s.daily_limit; $("sInterval").value = s.scan_interval_minutes; $("sThresh").value = s.auto_submit_threshold;
   $("sYears").value = s.seniority.max_required_years; $("sAge").value = s.freshness.max_age_days; $("sPerCo").value = s.rate_limits.per_company_daily;
-  $("sAi").value = s.llm.backend; $("sOnLimit").value = s.llm.on_limit;
+  $("sMode").value = s.application_mode; $("sAi").value = s.llm.backend; $("sOnLimit").value = s.llm.on_limit;
   $("sUsd").value = s.api_budget.anthropic_daily_usd; $("sSerp").value = s.api_budget.serpapi_daily_searches;
   $("sTailor").checked = s.tailor_resume; $("sIntern").checked = s.seniority.include_internships; $("sContract").checked = s.seniority.include_contract;
   $("sUnknown").checked = s.freshness.process_unknown_date; $("sExclude").value = (s.titles.exclude_keywords || []).join(", ");
@@ -354,7 +381,7 @@ async function saveSearch() {
   const s = SETTINGS;
   s.daily_limit = +$("sLimit").value; s.scan_interval_minutes = +$("sInterval").value; s.auto_submit_threshold = +$("sThresh").value;
   s.seniority.max_required_years = +$("sYears").value; s.freshness.max_age_days = +$("sAge").value; s.rate_limits.per_company_daily = +$("sPerCo").value;
-  s.llm.backend = $("sAi").value; s.llm.on_limit = $("sOnLimit").value;
+  s.application_mode = $("sMode").value; s.llm.backend = $("sAi").value; s.llm.on_limit = $("sOnLimit").value;
   s.api_budget.anthropic_daily_usd = +$("sUsd").value; s.api_budget.serpapi_daily_searches = +$("sSerp").value;
   s.tailor_resume = $("sTailor").checked; s.seniority.include_internships = $("sIntern").checked; s.seniority.include_contract = $("sContract").checked;
   s.freshness.process_unknown_date = $("sUnknown").checked;

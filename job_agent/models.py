@@ -19,6 +19,7 @@ class JobStatus(str, Enum):
     SUBMITTED_CONFIRMED = "SUBMITTED_CONFIRMED"
     SUBMISSION_UNCERTAIN = "SUBMISSION_UNCERTAIN"
     NEEDS_REVIEW = "NEEDS_REVIEW"
+    CANDIDATE_ACTION = "CANDIDATE_ACTION"  # prepared, but the employer requires the candidate to submit personally
     BLOCKED = "BLOCKED"
     FAILED_RETRYABLE = "FAILED_RETRYABLE"
     FAILED = "FAILED"

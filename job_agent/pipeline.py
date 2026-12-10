@@ -199,8 +199,9 @@ class Pipeline:
         llm = LLM()
         if llm.waiting():
             return {"attempted": 0, "note": f"waiting for Claude usage limit to reset ({llm.waiting()['until']})"}
-        engine = AnswerEngine(prof, generator=llm.generate if llm.configured else None,
-                              classifier=llm.classify if llm.configured else None)
+        use_ai = llm.configured and s.application_mode != "deterministic"
+        engine = AnswerEngine(prof, generator=llm.generate if use_ai else None,
+                              classifier=llm.classify if use_ai else None)
         from .apply.worker import BrowserWorker  # playwright imported lazily
         out = {"attempted": 0}
         remaining = s.daily_limit - self.submitted_today() if live else limit
@@ -210,8 +211,10 @@ class Pipeline:
         if not todo:
             return out
         last_host: dict[str, float] = self.db.get_state("last_submit_by_host", {})
-        with BrowserWorker(prof, engine, cover_letter_fn=llm.cover_letter if llm.configured else None,
-                           experience_years=prof.professional_experience_years) as worker:
+        deterministic = s.application_mode == "deterministic"
+        with BrowserWorker(prof, engine, cover_letter_fn=None if deterministic else (llm.cover_letter if llm.configured else None),
+                           experience_years=prof.professional_experience_years,
+                           default_mode="deterministic" if deterministic else "assisted") as worker:
             for r in todo:
                 if out["attempted"] >= min(limit, remaining) or stop_check():
                     break
@@ -236,11 +239,13 @@ class Pipeline:
                                  description=r["description"] or "", geo_priority=r["geo_priority"])
                 llm.begin_application()
                 override = None
-                if s.tailor_resume and prof.experience and prof.default_resume():
+                from .profile.attestation import employer_policy
+                known_restricted = employer_policy(r["company"], r["ats_company"] or "").mode != "assisted"
+                if s.tailor_resume and prof.experience and prof.default_resume() and not known_restricted:
                     try:
                         from .profile.tailor import tailored_resume
                         path, t = tailored_resume(prof, app_id(r["id"]), r["company"], r["title"],
-                                                  r["description"] or "", llm)
+                                                  r["description"] or "", None if deterministic else llm)
                         override = (path, f"tailored-{t.method}:{path.name}")
                     except Exception as e:
                         log.warning("tailoring failed, using base resume: %s", e)
@@ -264,7 +269,8 @@ class Pipeline:
                 upd = dict(status=(JobStatus.QUALIFIED.value if status == JobStatus.FAILED_RETRYABLE else status.value),
                            blocker=(res.reason if status not in (JobStatus.SUBMITTED_CONFIRMED, JobStatus.DRY_RUN_OK) else None),
                            resume_version=res.resume_version, cover_letter_generated=int(res.cover_letter_generated),
-                           resume_path=str(override[0]) if override else None)
+                           resume_path=str(override[0]) if override and res.provenance.get("resume", "").startswith("resume:tailored") else None,
+                           application_mode=res.mode, provenance=res.provenance, intervention=res.intervention)
                 if status in (JobStatus.SUBMITTED_CONFIRMED, JobStatus.SUBMISSION_UNCERTAIN):
                     upd.update(applied_at=iso(utcnow()), confirmation=res.confirmation)
                     last_host[r["ats"] or ""] = time.time()

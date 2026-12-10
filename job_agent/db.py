@@ -86,6 +86,12 @@ SCHEMA = [
     ALTER TABLE jobs ADD COLUMN resume_path TEXT;
     ALTER TABLE jobs ADD COLUMN resume_url TEXT;
     """,
+    # v3: how each application was produced, and what the candidate needs to do
+    """
+    ALTER TABLE jobs ADD COLUMN application_mode TEXT;
+    ALTER TABLE jobs ADD COLUMN provenance TEXT;
+    ALTER TABLE jobs ADD COLUMN intervention TEXT;
+    """,
 ]
 
 

@@ -202,15 +202,3 @@ def test_api_budget_cap(monkeypatch):
     record_llm("claude-haiku-5-5", 100_000, 10_000)  # $0.015
     assert not llm_allowed(b)
 
-
-@pytest.mark.parametrize("label,options,expected", [
-    ("Did you use AI tools to help write your application?", ["Yes", "No"], "Yes"),
-    ("AI Policy for Application", ["Yes", "No"], "No"),
-    ("I confirm that I did not use AI assistance in my application responses", ["I confirm"], None),
-])
-def test_never_falsely_certify_no_ai(profile, label, options, expected):
-    r = ans(profile, label, options=options)
-    if expected is None:
-        assert isinstance(r, Unresolved) and r.reason.startswith("SKIP:")
-    else:
-        assert isinstance(r, Answer) and r.value == expected

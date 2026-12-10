@@ -30,12 +30,12 @@ COLUMNS = ["Application ID", "Company", "Job title", "Location", "Work arrangeme
            "Original job posting URL", "Direct application URL", "Resume match score", "Geographic priority",
            "Application status", "Submission confirmation", "Resume version used", "Cover letter generated",
            "Error or blocker", "Number of attempts", "Last updated", "Recruiter contact", "Interview status", "Notes",
-           "Qualification score"]
+           "Qualification score", "How it was filled"]
 
 TABS = {
     "Successfully Submitted": ("SUBMITTED_CONFIRMED",),
     "Pending": ("QUALIFIED", "IN_PROGRESS", "DRY_RUN_OK", "FAILED_RETRYABLE"),
-    "Needs Review": ("NEEDS_REVIEW", "SUBMISSION_UNCERTAIN"),
+    "Needs Review": ("NEEDS_REVIEW", "SUBMISSION_UNCERTAIN", "CANDIDATE_ACTION"),
     "Blocked": ("BLOCKED",),
     "Failed": ("FAILED", "CLOSED"),
     "Skipped": ("SKIPPED", "UNSUPPORTED"),
@@ -59,7 +59,7 @@ def _fmt(dt_s: Optional[str], tz: ZoneInfo, date_only: bool = False) -> str:
 
 
 def job_row(r, tz: ZoneInfo) -> list:
-    prio = {1: "1 - NYC", 2: "2 - New Jersey", 3: "3 - Remote", 4: "4 - Greater metro"}.get(r["geo_priority"],
+    prio = {1: "1 - NYC", 2: "2 - Hoboken / Jersey City / North NJ", 3: "3 - Other NYC metro", 4: "4 - Remote US"}.get(r["geo_priority"],
                                                                                              r["geo_label"] or "")
     if r["geo_priority"] == 1 and (r["geo_label"] or "") == "Manhattan":
         prio = "1 - NYC (Manhattan)"
@@ -70,7 +70,28 @@ def job_row(r, tz: ZoneInfo) -> list:
             prio, r["status"], r["confirmation"] or "", _resume_cell(r),
             "Yes" if r["cover_letter_generated"] else "No", (r["blocker"] or "")[:500], r["attempts"] or 0,
             _fmt(r["updated_at"], tz), r["recruiter_contact"] or "", r["interview_status"] or "", r["notes"] or "",
-            r["score"] if r["score"] is not None else ""]
+            r["score"] if r["score"] is not None else "", _provenance_cell(r)]
+
+
+def _provenance_cell(r) -> str:
+    """e.g. 'deterministic mode: 12 from your profile, 5 by rules, 0 AI; resume original; cover letter template'"""
+    keys = r.keys()
+    try:
+        pv = json.loads(r["provenance"] or "{}") if "provenance" in keys else {}
+    except (TypeError, json.JSONDecodeError):
+        pv = {}
+    if not pv:
+        return ""
+    ai = pv.get("ai_generated", 0) + pv.get("ai_assisted", 0)
+    out = (f"{r['application_mode'] or 'assisted'} mode: {pv.get('candidate', 0)} from your profile, "
+           f"{pv.get('deterministic', 0)} by rules, {ai} AI ({pv.get('ai_generated', 0)} written, {pv.get('ai_assisted', 0)} assisted)")
+    res = (pv.get("resume") or "").replace("resume:", "")
+    if res:
+        out += f"; resume {res}"
+    cov = (pv.get("cover_letter") or "")
+    if cov:
+        out += f"; cover letter {cov.replace('cover:', '')}"
+    return out
 
 
 def _resume_cell(r) -> str:

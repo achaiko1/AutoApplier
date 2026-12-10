@@ -150,6 +150,9 @@ class Settings(BaseModel):
     daily_limit: int = 100
     scan_interval_minutes: int = 20
     live_mode: bool = False  # dry-run by default
+    # assisted: AI writing per llm.backend, switched off per job when an employer restricts AI content.
+    # deterministic: never use an LLM for content; answers come only from candidate data and fixed rules.
+    application_mode: Literal["assisted", "deterministic"] = "assisted"
     tailor_resume: bool = True  # role-specific resume PDF per application (truthful reordering/rewording)
     auto_submit_threshold: float = 70
     max_attempts: int = 2

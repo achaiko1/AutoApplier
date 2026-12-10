@@ -47,6 +47,28 @@ mode (fills forms, never submits) until you enable live submissions with the con
 | `none` | free | reorder-only tailoring, template cover letter built from your resume bullets, open-ended questions go to the exception queue |
 | `api` | ~$0.30–0.50/day at 100 applications with Haiku | Anthropic API key, hard daily/monthly caps in `api_budget` |
 
+## Employer AI and automation policies
+
+Filling a form with your own facts through a browser is administrative automation, not AI-written
+content, and the agent keeps the two apart:
+
+- Every submitted answer carries its **provenance**: `candidate` (your profile, saved answers, your
+  original resume), `deterministic` (fixed rules over your data, tracker history), `ai_assisted`
+  (an LLM refined your material or picked which fact a question asks for), `ai_generated` (an LLM
+  wrote new text). It is shown per field in the dashboard and summarised in the Sheet.
+- Before producing any content, the agent reads each attestation's exact wording (form questions,
+  their help text, certification text in the form, and linked employer guidelines in
+  `config/employer_policies.yaml`) and derives only the restriction it states:
+  - no restriction: **assisted** mode (AI where configured);
+  - "don't use AI to write answers" / "no AI": **deterministic** mode for that job: original resume,
+    no LLM text, answers only from your data and saved answers;
+  - "complete/submit it yourself, no automated tools": **preserve** mode: the form is prepared but
+    not submitted, and it appears under *Needs you* with the employer's wording and a direct link.
+- Attestations are completed only when the statement is true for that application (for example
+  "I did not use AI to write my responses" after a deterministic fill). A "did you use AI?"
+  question is answered with what actually happened. A job that needs you never stops the others.
+- `application_mode: deterministic` turns AI content off everywhere.
+
 ## Commands
 
 ```

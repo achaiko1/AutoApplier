@@ -90,6 +90,9 @@ class ApplyResult:
     screenshot: Optional[str] = None
     cover_letter_generated: bool = False
     resume_version: Optional[str] = None
+    mode: str = "assisted"  # assisted | deterministic | preserve (see profile/attestation.py)
+    provenance: dict = field(default_factory=dict)  # counts per provenance + resume / cover letter origin
+    intervention: Optional[dict] = None  # what the candidate needs to do, when anything
 
 
 def ats_for_url(url: str) -> Optional[str]:
@@ -99,14 +102,29 @@ def ats_for_url(url: str) -> Optional[str]:
     return None
 
 
+CERT_JS = r"""() => {
+  const scope = document.querySelectorAll("form, [id*='application'], [class*='application-form'], [class*='ApplicationForm']");
+  const rx = /\b(AI|A\.I\.|artificial intelligence|ChatGPT|LLM|automated|automation|bots?|own words)\b/i;
+  const verb = /(certify|attest|confirm|agree|acknowledge|must|may not|must not|prohibit|not permitted|will be rejected|own words|by submitting|by clicking)/i;
+  const out = new Set();
+  scope.forEach(root => root.querySelectorAll("p, label, span, small, li, div").forEach(el => {
+    if (el.querySelector("input, select, textarea") || el.children.length > 4) return;
+    const t = (el.innerText || "").trim();
+    if (t.length >= 20 && t.length <= 700 && rx.test(t) && verb.test(t)) out.add(t);
+  }));
+  return Array.from(out).slice(0, 30);
+}"""
+
 KNOCKOUT_YEARS = re.compile(r"(minimum of|at least|\d+\s*\+|more than)\s*(\d{1,2})\+?\s*(years|yrs)", re.I)
 
 
 class BrowserWorker:
     def __init__(self, profile: Profile, engine: AnswerEngine, *, headless: Optional[bool] = None,
                  cover_letter_fn: Optional[Callable[[JobContext, Profile], Optional[str]]] = None,
-                 experience_years: Optional[float] = None):
+                 experience_years: Optional[float] = None, default_mode: str = "assisted"):
         self.profile = profile
+        self.default_mode = default_mode  # "deterministic" = never use an LLM for content
+        self._job: dict = {}
         self.engine = engine
         self.cover_letter_fn = cover_letter_fn
         self.experience_years = experience_years
@@ -142,6 +160,33 @@ class BrowserWorker:
     # ------------------------------------------------------------------ main entry
     def apply(self, *, url: str, ctx: JobContext, live: bool, on_submit_click: Callable[[], None],
               shot_name: str, resume_override: Optional[tuple[Path, str]] = None) -> ApplyResult:
+        self._job = {"mode": self.default_mode, "resume_src": "resume:original", "cover_src": None, "clause": ""}
+        saved = (self.engine.generator, self.engine.classifier)
+        try:
+            res = self._apply(url=url, ctx=ctx, live=live, on_submit_click=on_submit_click, shot_name=shot_name,
+                              resume_override=resume_override)
+        finally:
+            self.engine.generator, self.engine.classifier = saved
+        return self._annotate(res, url)
+
+    def _annotate(self, res: ApplyResult, url: str) -> ApplyResult:
+        from ..profile.attestation import provenance, summarize
+        for f in res.fields:
+            f.setdefault("provenance", provenance(f.get("source", "")))
+        res.mode = self._job.get("mode", "assisted")
+        res.provenance = {**summarize(res.fields), "resume": self._job.get("resume_src"),
+                          "cover_letter": self._job.get("cover_src")}
+        if res.intervention is None and res.status in (JobStatus.NEEDS_REVIEW, JobStatus.BLOCKED,
+                                                       JobStatus.SUBMISSION_UNCERTAIN):
+            kind = {JobStatus.BLOCKED: "blocked", JobStatus.SUBMISSION_UNCERTAIN: "verify_submission"}.get(res.status, "question")
+            res.intervention = {"kind": kind, "reason": res.reason, "url": url,
+                                "questions": [{"label": q.get("label"), "reason": q.get("reason")} for q in res.questions]}
+        return res
+
+    def _apply(self, *, url: str, ctx: JobContext, live: bool, on_submit_click: Callable[[], None],
+               shot_name: str, resume_override: Optional[tuple[Path, str]] = None) -> ApplyResult:
+        from ..profile.attestation import (analyze, answer_attestation, employer_policy, is_attestation_field,
+                                           provenance, summarize)
         ats = ats_for_url(url)
         if not ats:
             return ApplyResult(JobStatus.UNSUPPORTED, f"no submitter for {url[:80]}")
@@ -151,9 +196,11 @@ class BrowserWorker:
             return ApplyResult(JobStatus.NEEDS_REVIEW, "no resume uploaded",
                                questions=[{"label": "Upload a resume in the dashboard", "reason": "setup"}])
         resume_path = data_dir() / "resumes" / resume.filename
+        original = (resume_path, resume)
         if resume_override:
             resume_path, rid = resume_override
             resume = resume.model_copy(update={"id": rid})
+            self._job["resume_src"] = "resume:" + rid.split(":")[0]  # tailored-llm / tailored-reorder
         if not resume_path.exists():
             return ApplyResult(JobStatus.NEEDS_REVIEW, f"resume file missing: {resume.filename}")
 
@@ -186,13 +233,28 @@ class BrowserWorker:
                 return ApplyResult(JobStatus.FAILED_RETRYABLE, "no form fields found")
             self._load_combobox_options(page, fields)
 
-            plan, unresolved, cover_needed = [], [], False
+            # ---- employer attestations: read their exact wording before producing any content
+            cons = employer_policy(ctx.company)
+            att_fields = [f for f in fields if f.type != "file" and is_attestation_field(f.label, f.description)]
+            for f in att_fields:
+                cons.merge(analyze(f"{f.label}. {f.description}", f"form question \"{f.label[:80]}\""))
+            for t in self._certification_text(page):
+                cons.merge(analyze(t, "form text"))
+            mode = cons.mode if cons.mode != "assisted" else self.default_mode
+            self._job.update(mode=mode, clause=cons.reason())
+            if mode != "assisted":
+                # no LLM content for this application: candidate data, saved answers, original resume
+                self.engine.generator = self.engine.classifier = None
+                resume_path, resume = original
+                self._job["resume_src"] = "resume:original"
+
+            plan, unresolved = [], []
+            att_keys = {f.key for f in att_fields}
             for f in fields:
                 ko = self._knockout(f)
                 if ko:
                     return ApplyResult(JobStatus.SKIPPED, ko)
-                if f.type == "file":
-                    plan.append((f, Answer(None, "file")))
+                if f.type == "file" or f.key in att_keys:
                     continue
                 res = self.engine.resolve(f, ctx)
                 if isinstance(res, Unresolved):
@@ -200,10 +262,28 @@ class BrowserWorker:
                                        "reason": res.reason, "required": f.required})
                 else:
                     plan.append((f, res))
-            skip = next((u for u in unresolved if str(u.get("reason", "")).startswith("SKIP:")), None)
-            if skip:
-                return ApplyResult(JobStatus.SKIPPED, skip["reason"][5:].strip(), questions=[skip], screenshot=shot)
-            if unresolved:
+
+            # cover letter first, so its provenance is known before any attestation is answered
+            cover_path = None
+            if any(f.type == "file" and re.search(r"cover", f.label, re.I) for f in fields):
+                cover_path = self._cover_letter_file(ctx, shot_name, allow_ai=(mode == "assisted"))
+            used = summarize([{"source": a.source} for _, a in plan] + [{"source": self._job["resume_src"]}]
+                             + ([{"source": self._job["cover_src"]}] if cover_path else []))
+            for f in att_fields:
+                val, why = answer_attestation(f.label, f.description, f.options, mode, used, cons)
+                if val is None:
+                    if "automated" in why:
+                        mode = "preserve"
+                        self._job.update(mode=mode, clause=self._job["clause"] or f'form question "{f.label[:80]}"')
+                    if f.required or "automated" in why:
+                        unresolved.append({"label": f.label, "type": f.type, "options": f.options[:20],
+                                           "reason": f"attestation: {why}", "required": f.required})
+                else:
+                    fit = self.engine._fit(f, Answer(val, f"attestation:{why}"))
+                    plan.append((f, fit if isinstance(fit, Answer) else Answer(val, f"attestation:{why}")))
+            plan = [(f, Answer(None, "file")) for f in fields if f.type == "file"] + plan
+
+            if unresolved and mode != "preserve":
                 page.screenshot(path=shot, full_page=True)
                 return ApplyResult(JobStatus.NEEDS_REVIEW, f"{len(unresolved)} unresolved required question(s)",
                                    questions=unresolved, screenshot=shot, resume_version=resume.id)
@@ -215,17 +295,17 @@ class BrowserWorker:
                     if re.search(r"autofill|auto-fill|parse", lab) and not f.required:
                         continue  # resume-parsing widgets could overwrite answers
                     if re.search(r"cover", lab):
-                        path = self._cover_letter_file(ctx, shot_name)
+                        path = cover_path
                         if path:
                             self._set_file(page, f, path)
                             cover_generated = True
-                            filled.append({"label": f.label, "value": path.name, "source": "generated"})
+                            filled.append({"label": f.label, "value": path.name, "source": self._job["cover_src"]})
                         elif f.required:
                             return ApplyResult(JobStatus.NEEDS_REVIEW, "cover letter required but could not be generated",
                                                questions=[{"label": f.label, "reason": "cover letter"}], screenshot=shot)
-                    elif re.search(r"resume|\bcv\b|curriculum", lab) or not any(x["source"] == "resume" for x in filled):
+                    elif re.search(r"resume|\bcv\b|curriculum", lab) or not any(str(x["source"]).startswith("resume") for x in filled):
                         self._set_file(page, f, resume_path)
-                        filled.append({"label": f.label, "value": resume_path.name, "source": "resume"})
+                        filled.append({"label": f.label, "value": resume_path.name, "source": self._job["resume_src"]})
                     elif f.required:
                         return ApplyResult(JobStatus.NEEDS_REVIEW, f"unknown required upload: {f.label}",
                                            questions=[{"label": f.label, "reason": "upload"}], screenshot=shot)
@@ -258,10 +338,7 @@ class BrowserWorker:
                     self._fill(page, f, res.value)
                     filled.append({"label": f.label[:120], "value": "[redacted]" if res.sensitive else str(res.value)[:200],
                                    "source": res.source})
-            skip = next((u for u in unresolved if str(u.get("reason", "")).startswith("SKIP:")), None)
-            if skip:
-                return ApplyResult(JobStatus.SKIPPED, skip["reason"][5:].strip(), questions=[skip], screenshot=shot)
-            if unresolved:
+            if unresolved and mode != "preserve":
                 page.screenshot(path=shot, full_page=True)
                 return ApplyResult(JobStatus.NEEDS_REVIEW, "unresolved conditional question(s)", questions=unresolved,
                                    fields=filled, screenshot=shot, resume_version=resume.id)
@@ -272,6 +349,18 @@ class BrowserWorker:
                 log.info("resume filename not echoed on page (may still be attached)")
 
             page.screenshot(path=shot, full_page=True)
+            if mode == "preserve":
+                for x in filled:
+                    x.setdefault("provenance", provenance(x.get("source", "")))
+                return ApplyResult(
+                    JobStatus.CANDIDATE_ACTION, "employer requires the applicant to submit personally",
+                    fields=filled, questions=unresolved, screenshot=shot, resume_version=resume.id,
+                    cover_letter_generated=cover_generated,
+                    intervention={"kind": "submit_personally", "reason": "The employer's wording rules out automated submission.",
+                                  "clause": self._job.get("clause"), "url": url, "resume_file": str(resume_path),
+                                  "prepared": [{"label": x["label"], "value": x["value"], "provenance": x["provenance"]}
+                                               for x in filled],
+                                  "questions": [{"label": q["label"], "reason": q["reason"]} for q in unresolved]})
             if not live:
                 return ApplyResult(JobStatus.DRY_RUN_OK, "dry run: form completed, not submitted", fields=filled,
                                    screenshot=shot, cover_letter_generated=cover_generated, resume_version=resume.id)
@@ -345,20 +434,31 @@ class BrowserWorker:
             except Exception:
                 pass
 
+    def _certification_text(self, page) -> list[str]:
+        """Short statements inside the application form about AI or automated tools
+        (e.g. 'By submitting you certify ...'). The job description itself is not scanned."""
+        try:
+            return page.evaluate(CERT_JS) or []
+        except Exception:
+            return []
+
     def _set_file(self, page, f: Field, path: Path) -> None:
         page.locator(f'[data-ja="{f.key}"]').first.set_input_files(str(path))
         page.wait_for_timeout(1500)
 
-    def _cover_letter_file(self, ctx: JobContext, name: str) -> Optional[Path]:
+    def _cover_letter_file(self, ctx: JobContext, name: str, allow_ai: bool = True) -> Optional[Path]:
         p = self.profile
         text = None
-        if p.cover_letter_policy == "llm" and self.cover_letter_fn:
+        if allow_ai and p.cover_letter_policy == "llm" and self.cover_letter_fn:
             text = self.cover_letter_fn(ctx, p)
+            self._job["cover_src"] = "cover:ai" if text else None
         if not text and p.cover_letter_policy in ("llm", "template") and p.cover_letter_template:
             text = p.cover_letter_template.format(company=ctx.company, title=ctx.title, name=p.full_name)
+            self._job["cover_src"] = "cover:candidate"  # the candidate's own letter with names filled in
         if not text and p.cover_letter_policy in ("llm", "template"):
             from ..profile.coverletter import template_cover_letter  # grounded, no AI
             text = template_cover_letter(ctx, p)
+            self._job["cover_src"] = "cover:template"
         if not text:
             return None
         path = data_dir() / "exports" / f"cover_letter_{name}.pdf"

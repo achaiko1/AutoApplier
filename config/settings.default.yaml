@@ -321,6 +321,9 @@ rate_limits:
   discovery_requests_per_second: 4
 timezone: America/New_York
 sheets_spreadsheet_name: SWE Application Tracker
+# assisted: AI writing where employers allow it (switched off per job when an employer restricts AI content)
+# deterministic: never use an LLM for content; only your profile, saved answers and fixed rules
+application_mode: assisted
 tailor_resume: true
 api_budget:
   anthropic_daily_usd: 1.0     # hard cap; only used when llm.backend is api

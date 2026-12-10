@@ -162,6 +162,33 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
         common = sorted(questions.values(), key=lambda x: -x["count"])
         return {"jobs": out, "questions": common}
 
+    @app.get("/api/attention", dependencies=[Depends(auth)])
+    def attention() -> dict:
+        """Applications that need the candidate, with the exact reason and a direct link."""
+        from ..pipeline import form_url
+        labels = {"submit_personally": "Employer requires you to submit", "question": "Question needs your answer",
+                  "blocked": "Blocked (CAPTCHA or login)", "verify_submission": "Check whether it was submitted"}
+        items = []
+        for r in p.db.q("SELECT j.*, a.questions AS a_questions, a.screenshot AS a_screenshot FROM jobs j "
+                        "LEFT JOIN attempts a ON a.id = (SELECT max(id) FROM attempts WHERE job_id=j.id) "
+                        "WHERE j.status IN ('CANDIDATE_ACTION','NEEDS_REVIEW','BLOCKED','SUBMISSION_UNCERTAIN') "
+                        "ORDER BY j.updated_at DESC LIMIT 500"):
+            iv = json.loads(r["intervention"] or "null") or {}
+            kind = iv.get("kind") or {"CANDIDATE_ACTION": "submit_personally", "BLOCKED": "blocked",
+                                      "SUBMISSION_UNCERTAIN": "verify_submission"}.get(r["status"], "question")
+            qs = iv.get("questions") or [{"label": q.get("label"), "reason": q.get("reason")}
+                                         for q in json.loads(r["a_questions"] or "[]")]
+            items.append({"id": r["id"], "company": r["company"], "title": r["title"], "status": r["status"],
+                          "kind": kind, "kind_label": labels.get(kind, kind), "reason": iv.get("reason") or r["blocker"] or "",
+                          "clause": iv.get("clause") or "", "link": iv.get("url") or form_url(r), "posting": r["url"],
+                          "questions": qs, "prepared": iv.get("prepared") or [], "mode": r["application_mode"],
+                          "screenshot": (r["a_screenshot"] or "").split("/")[-1] or None,
+                          "has_resume": bool(r["resume_path"]), "updated_at": r["updated_at"]})
+        counts: dict = {}
+        for i in items:
+            counts[i["kind"]] = counts.get(i["kind"], 0) + 1
+        return {"items": items, "counts": counts, "labels": labels}
+
     @app.post("/api/review/answer", dependencies=[Depends(auth)])
     def answer(label: str = Body(...), answer: str = Body(...), requeue: bool = Body(True)) -> dict:
         prof = p.store.profile()

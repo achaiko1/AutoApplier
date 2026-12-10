@@ -251,26 +251,6 @@ def _seniority_level(p: Profile, fld: Field, ctx: JobContext):
     return Unresolved("no entry-level option")
 
 
-AI_DISCLOSE_OPT = re.compile(r"\b(i |we )?(used|use|have used|did use|with the help of|assisted by)\b.{0,40}\b(ai|artificial intelligence|"
-                             r"generative|chatgpt|claude|llm|tool)", re.I)
-
-
-def _ai_attestation(p: Profile, fld: Field, ctx: JobContext):
-    """Applications are prepared with an AI agent. Never certify otherwise: answer honestly where
-    the form allows it, and skip the job when the only accepted answer is a no-AI certification."""
-    q = norm_q(fld.label)
-    honest = [o for o in fld.options if AI_DISCLOSE_OPT.search(o) and not re.search(r"\b(not|never|without|didn.?t|did not)\b", o, re.I)]
-    if honest:
-        return Answer(honest[0], "rule:ai_disclosure")
-    if fld.options and all(YES.search(o) or NO.search(o) for o in fld.options) and any(NO.search(o) for o in fld.options):
-        asks_used = re.search(r"(did|have) you (use|used)|were .{0,20}(written|prepared|generated) (with|using|by)", q)
-        # "Did you use AI?" -> Yes.  "Do you agree to / confirm you did not use AI?" -> No.
-        return Answer(bool(asks_used), "rule:ai_disclosure")
-    if not fld.options and fld.type in ("text", "textarea"):
-        return Answer("I prepared this application with the help of an AI assistant; all facts are my own.", "rule:ai_disclosure")
-    return Unresolved("SKIP: form requires certifying that no AI was used")
-
-
 def _consent(p: Profile, fld: Field, ctx: JobContext):
     # Standard acknowledgements of the employer's privacy notice / data processing for the application.
     return Answer(True, "rule:privacy_ack")
@@ -454,12 +434,6 @@ RULES: list[Rule] = [
      _how_heard),
     ("languages", re.compile(r"languages? (do )?you (speak|are fluent)|fluent in|spoken languages?|language skill|languages? (spoken|proficien)"), _languages),
     ("arbitration", re.compile(r"arbitrat"), _disclosure("agree_to_arbitration")),
-    ("ai_use_ack", re.compile(r"(may|might|will) use ai (tools )?(to assist|in)"), _consent),
-    ("ai_attestation", re.compile(r"\bai policy\b|(use|used|using|assistance) (of )?(ai|artificial intelligence|generative|chatgpt|llms?)\b.{0,60}"
-                                  r"(application|apply|answers|responses)|(application|answers|responses).{0,60}"
-                                  r"(without|not) (the )?(use|using|help) (of )?(ai|artificial intelligence|generative)|"
-                                  r"(did|have) you (use|used) (ai|artificial intelligence|generative|chatgpt|an? (ai|llm))"),
-     _ai_attestation),
     ("available_before", re.compile(r"available to (begin|start).{0,40}(before|by|prior to)"),
      lambda p, f, c: Answer(True, "profile:earliest_start_date") if (p.earliest_start_date or "").lower()
      in ("immediately", "asap", "now") else Unresolved("start date vs deadline")),
@@ -539,6 +513,8 @@ class AnswerEngine:
             for rname, _, fn in RULES:
                 if rname == name:
                     res = fn(self.p, fld, ctx)
+                    if isinstance(res, Answer):  # the value is candidate data; the AI only picked which fact
+                        res = Answer(res.value, "ai_mapped:" + res.source, res.sensitive)
                     return self._fit(fld, res) if isinstance(res, Answer) else self._optional(fld, res)
         if fld.type in ("textarea", "text") and self.generator and self._is_open_prose(q):
             txt = self.generator(fld, ctx, self.p)
