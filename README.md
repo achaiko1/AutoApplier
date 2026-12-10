@@ -21,7 +21,21 @@ profile goes to an exception queue instead of being guessed.
 4. **Track** each attempt in Google Sheets (tabs per outcome, daily stats, private link to the exact
    resume PDF submitted) and in a local SQLite database that survives restarts.
 
-## Quick start
+## Quick start (Windows)
+
+In PowerShell, from the folder you cloned:
+
+```powershell
+git clone https://github.com/achaiko1/AutoApplier; cd AutoApplier
+powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -DataBundle "$HOME\Downloads\job-agent-data.zip" -KeepAwake
+```
+
+It installs everything into `.venv`, imports your profile bundle (optional), registers a
+**JobAgent** scheduled task that starts the agent in the background at every log-on and restarts
+it if it stops, and opens the dashboard at http://127.0.0.1:8000. Details in
+[docs/OPERATIONS.md](docs/OPERATIONS.md#windows).
+
+## Quick start (macOS / Linux)
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate

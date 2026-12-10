@@ -17,7 +17,7 @@ from shapely.geometry import Point, Polygon
 
 from ..config import LocationSettings, Region
 
-_GAZ = json.loads((Path(__file__).resolve().parent.parent / "data" / "gazetteer.json").read_text())
+_GAZ = json.loads((Path(__file__).resolve().parent.parent / "data" / "gazetteer.json").read_text(encoding="utf-8"))
 PLACES: dict[str, list[float]] = _GAZ["places"]
 ALIASES: dict[str, str] = _GAZ["aliases"]
 STATES: dict[str, str] = _GAZ["states"]

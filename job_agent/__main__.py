@@ -25,9 +25,12 @@ from .config import ConfigStore, data_dir, load_dotenv
 
 
 def _setup_logging() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-                        handlers=[logging.StreamHandler(),
-                                  logging.FileHandler(data_dir() / "logs" / "job_agent.log")])
+    from logging.handlers import RotatingFileHandler
+    handlers: list[logging.Handler] = [RotatingFileHandler(data_dir() / "logs" / "job_agent.log", maxBytes=5_000_000,
+                                                           backupCount=5, encoding="utf-8")]
+    if sys.stderr is not None:  # pythonw.exe (Windows background start) has no console
+        handlers.append(logging.StreamHandler())
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", handlers=handlers)
 
 
 def cmd_setup(store: ConfigStore) -> None:

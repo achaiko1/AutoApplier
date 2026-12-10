@@ -27,7 +27,7 @@ def _path():
 
 def _load() -> dict:
     try:
-        return json.loads(_path().read_text())
+        return json.loads(_path().read_text(encoding="utf-8"))
     except Exception:
         return {}
 
@@ -49,7 +49,7 @@ def record_llm(model: str, input_tokens: int, output_tokens: int) -> float:
             e["calls"] += 1
             e["in"] += input_tokens
             e["out"] += output_tokens
-        _path().write_text(json.dumps(u, indent=1))
+        _path().write_text(json.dumps(u, indent=1), encoding="utf-8")
     return cost
 
 
@@ -60,7 +60,7 @@ def record_serp(n: int = 1) -> None:
         for k in (f"day:{day}", f"month:{month}"):
             e = u.setdefault(k, {"usd": 0.0, "calls": 0, "in": 0, "out": 0, "serp": 0})
             e["serp"] += n
-        _path().write_text(json.dumps(u, indent=1))
+        _path().write_text(json.dumps(u, indent=1), encoding="utf-8")
 
 
 def today() -> dict:

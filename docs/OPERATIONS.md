@@ -57,8 +57,21 @@ WantedBy=default.target
 
 `systemctl --user enable --now job-agent && loginctl enable-linger $USER`
 
-**Windows**: Task Scheduler, "At log on", action `.venv\Scripts\python.exe -m job_agent serve`,
-start in the repo folder, restart on failure.
+<a id="windows"></a>**Windows**: `scripts\install-windows.ps1` does all of this. It registers a scheduled task
+named **JobAgent** that runs `.venv\Scripts\pythonw.exe -m job_agent serve` (no console window) at
+log-on, keeps running on battery, and restarts every minute if it stops. `-KeepAwake` sets
+"sleep when plugged in" to never (undo: `powercfg /change standby-timeout-ac 30`).
+
+```powershell
+Get-ScheduledTask JobAgent | Get-ScheduledTaskInfo   # status / last run
+Stop-ScheduledTask JobAgent; Start-ScheduledTask JobAgent
+Get-Content data\logs\job_agent.log -Tail 50 -Wait  # live log
+Unregister-ScheduledTask JobAgent                     # remove autostart
+```
+
+Claude Code on Windows: install with `irm https://claude.ai/install.ps1 | iex`, run `claude` once
+and sign in. The agent finds `claude.exe` (native install) or an npm install automatically and
+runs it without a console window.
 
 ## Credentials
 

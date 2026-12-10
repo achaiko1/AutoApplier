@@ -25,7 +25,7 @@ from ..profile.answers import Answer, AnswerEngine, Field, JobContext, Unresolve
 from .pdf import text_to_pdf
 
 log = logging.getLogger("job_agent.apply")
-EXTRACT_JS = (Path(__file__).parent / "extract.js").read_text()
+EXTRACT_JS = (Path(__file__).parent / "extract.js").read_text(encoding="utf-8")
 
 
 @dataclass

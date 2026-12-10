@@ -35,7 +35,7 @@ def load_dotenv(path: Path | None = None) -> None:
     path = path or REPO_ROOT / ".env"
     if not path.exists():
         return
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -287,12 +287,12 @@ class ConfigStore:
     def _read(path: Path) -> dict:
         if not path.exists():
             return {}
-        return yaml.safe_load(path.read_text()) or {}
+        return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
     @staticmethod
     def _write(path: Path, data: dict) -> None:
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+        tmp.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
         tmp.replace(path)
 
     def settings(self) -> Settings:

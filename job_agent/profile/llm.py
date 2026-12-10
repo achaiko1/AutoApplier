@@ -52,7 +52,7 @@ def _state_path():
 def limit_state() -> dict:
     """{"until": iso, "reason": str} while the backend is cooling down, else {}."""
     try:
-        st = json.loads(_state_path().read_text())
+        st = json.loads(_state_path().read_text(encoding="utf-8"))
         if datetime.fromisoformat(st["until"]) > datetime.now(timezone.utc):
             return st
     except Exception:
@@ -61,7 +61,7 @@ def limit_state() -> dict:
 
 
 def _set_limit(until: datetime, reason: str) -> None:
-    _state_path().write_text(json.dumps({"until": until.astimezone(timezone.utc).isoformat(), "reason": reason[:300]}))
+    _state_path().write_text(json.dumps({"until": until.astimezone(timezone.utc).isoformat(), "reason": reason[:300]}), encoding="utf-8")
     log.warning("Claude unavailable until %s: %s", until.isoformat(), reason[:200])
 
 
@@ -174,24 +174,26 @@ class _CliBackend:
 
     def __init__(self, cfg: LlmSettings):
         self.cfg = cfg
-        self.path = shutil.which(cfg.cli_path) or (cfg.cli_path if os.path.isfile(cfg.cli_path) else None)
+        self.launcher = _cli_launcher(cfg.cli_path)
 
     @property
     def ready(self) -> bool:
-        return self.path is not None
+        return self.launcher is not None
 
     def call(self, prompt: str, max_tokens: int, effort: str, schema: Optional[dict]) -> Optional[str]:
         from ..usage import record_llm
-        cmd = [self.path, "-p", "--model", self.cfg.cli_model, "--output-format", "json", "--tools", "",
-               "--no-session-persistence", "--system-prompt", SYSTEM]
-        if schema:
-            cmd += ["--json-schema", json.dumps(schema)]
         env = {k: v for k, v in os.environ.items()
                if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}  # force the subscription login
         with tempfile.TemporaryDirectory() as cwd:
+            # no shell is involved (see _cli_launcher), so arguments pass through unchanged on Windows too
+            cmd = self.launcher + ["-p", "--model", self.cfg.cli_model, "--output-format", "json", "--tools", "",
+                                   "--no-session-persistence", "--system-prompt", SYSTEM]
+            if schema:
+                cmd += ["--json-schema", json.dumps(schema, separators=(",", ":"))]
             try:
-                cp = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=cwd, env=env,
-                                    timeout=self.cfg.cli_timeout_seconds)
+                cp = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
+                                    errors="replace", cwd=cwd, env=env, timeout=self.cfg.cli_timeout_seconds,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             except subprocess.TimeoutExpired:
                 log.warning("claude CLI timed out")
                 return None
@@ -223,6 +225,28 @@ class _CliBackend:
             m = re.search(r"\{.*\}", text, re.S)
             text = m.group(0) if m else text
         return _clean(text)
+
+
+def _cli_launcher(cli_path: str) -> Optional[list[str]]:
+    """Command prefix that starts Claude Code. On Windows an npm install is a `claude.cmd` shim;
+    batch files re-parse arguments through cmd.exe, so run its Node entry point directly."""
+    path = shutil.which(cli_path) or (cli_path if os.path.isfile(cli_path) else None)
+    if not path and os.name == "nt":
+        for cand in (os.path.expandvars(r"%USERPROFILE%\.local\bin\claude.exe"),
+                     os.path.expandvars(r"%APPDATA%\npm\claude.cmd")):
+            if os.path.isfile(cand):
+                path = cand
+                break
+    if not path:
+        return None
+    if path.lower().endswith((".cmd", ".bat")):
+        js = os.path.join(os.path.dirname(path), "node_modules", "@anthropic-ai", "claude-code", "cli.js")
+        node = shutil.which("node")
+        if os.path.isfile(js) and node:
+            return [node, js]
+        log.warning("found %s but not its cli.js; install Claude Code with the native installer", path)
+        return None
+    return [path]
 
 
 class _Limited(Exception):

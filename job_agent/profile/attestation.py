@@ -195,7 +195,7 @@ def registry() -> dict:
     if _REG is None:
         p = Path(__file__).resolve().parents[2] / "config" / "employer_policies.yaml"
         try:
-            _REG = yaml.safe_load(p.read_text()) or {}
+            _REG = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
         except FileNotFoundError:
             _REG = {}
     return _REG

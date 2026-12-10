@@ -232,5 +232,5 @@ def tailored_resume(p: Profile, app_id: str, company: str, title: str, jd: str, 
     render_pdf(p, t, path)
     (path.with_suffix(".json")).write_text(json.dumps(
         {"method": t.method, "changes": t.changes, "summary": t.summary, "skills": t.skills,
-         "experience": t.experience, "projects": t.projects}, indent=1))
+         "experience": t.experience, "projects": t.projects}, indent=1), encoding="utf-8")
     return path, t

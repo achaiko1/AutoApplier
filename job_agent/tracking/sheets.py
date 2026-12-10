@@ -169,7 +169,7 @@ class Tracker:
     def write_csv(self) -> Path:
         out = data_dir() / "exports"
         for name, rows in self.snapshot().items():
-            with open(out / f"{name.replace(' ', '_').replace('&', 'and')}.csv", "w", newline="") as fh:
+            with open(out / f"{name.replace(' ', '_').replace('&', 'and')}.csv", "w", newline="", encoding="utf-8-sig") as fh:
                 csv.writer(fh).writerows(rows)
         return out
 

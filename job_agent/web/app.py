@@ -40,7 +40,7 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
-        return (STATIC / "index.html").read_text()
+        return (STATIC / "index.html").read_text(encoding="utf-8")
 
     # ---------------------------------------------------------------- status & control
     @app.get("/api/status", dependencies=[Depends(auth)])

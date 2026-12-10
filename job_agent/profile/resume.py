@@ -36,7 +36,7 @@ def extract_text(path: Path) -> str:
             t = re.sub(r" (?=- [A-Z])", "\n", t)
         return re.sub(r"[ \t]+", " ", t).strip()
     if path.suffix.lower() in (".txt", ".md"):
-        return path.read_text(errors="replace")
+        return path.read_text(encoding="utf-8", errors="replace")
     if path.suffix.lower() == ".docx":
         import zipfile
         xml = zipfile.ZipFile(path).read("word/document.xml").decode("utf-8", "replace")
