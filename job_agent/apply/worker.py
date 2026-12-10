@@ -200,6 +200,9 @@ class BrowserWorker:
                                        "reason": res.reason, "required": f.required})
                 else:
                     plan.append((f, res))
+            skip = next((u for u in unresolved if str(u.get("reason", "")).startswith("SKIP:")), None)
+            if skip:
+                return ApplyResult(JobStatus.SKIPPED, skip["reason"][5:].strip(), questions=[skip], screenshot=shot)
             if unresolved:
                 page.screenshot(path=shot, full_page=True)
                 return ApplyResult(JobStatus.NEEDS_REVIEW, f"{len(unresolved)} unresolved required question(s)",
@@ -255,6 +258,9 @@ class BrowserWorker:
                     self._fill(page, f, res.value)
                     filled.append({"label": f.label[:120], "value": "[redacted]" if res.sensitive else str(res.value)[:200],
                                    "source": res.source})
+            skip = next((u for u in unresolved if str(u.get("reason", "")).startswith("SKIP:")), None)
+            if skip:
+                return ApplyResult(JobStatus.SKIPPED, skip["reason"][5:].strip(), questions=[skip], screenshot=shot)
             if unresolved:
                 page.screenshot(path=shot, full_page=True)
                 return ApplyResult(JobStatus.NEEDS_REVIEW, "unresolved conditional question(s)", questions=unresolved,
