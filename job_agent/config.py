@@ -1,0 +1,331 @@
+"""Typed configuration, persisted as YAML in the data directory.
+
+Two documents are kept:
+  * settings.yaml          - search, geography, scheduling, sources, limits
+  * candidate_profile.yaml - candidate facts and confirmed answers
+
+Both are seeded from config/*.yaml templates on first run and can be edited
+from the dashboard or by hand. Nothing user-specific is hardcoded in code.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import threading
+from pathlib import Path
+from typing import Any, Literal, Optional
+
+import yaml
+from pydantic import BaseModel, Field
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TEMPLATE_DIR = REPO_ROOT / "config"
+
+
+def data_dir() -> Path:
+    d = Path(os.environ.get("JOB_AGENT_DATA_DIR", REPO_ROOT / "data")).resolve()
+    d.mkdir(parents=True, exist_ok=True)
+    for sub in ("resumes", "screenshots", "exports", "logs"):
+        (d / sub).mkdir(exist_ok=True)
+    return d
+
+
+def load_dotenv(path: Path | None = None) -> None:
+    """Minimal .env loader (no dependency). Existing env vars win."""
+    path = path or REPO_ROOT / ".env"
+    if not path.exists():
+        return
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+# ---------------------------------------------------------------- settings
+class Region(BaseModel):
+    """A geographic area. kind=polygon uses `coordinates` [[lat, lon], ...];
+    kind=circle uses `center` [lat, lon] and `radius_km`."""
+
+    id: str
+    name: str
+    kind: Literal["polygon", "circle"] = "polygon"
+    coordinates: list[list[float]] = Field(default_factory=list)
+    center: Optional[list[float]] = None
+    radius_km: float = 0.0
+    priority: int = 1  # 1 = best
+    mode: Literal["include", "exclude"] = "include"
+    enabled: bool = True
+    bonus: float = 0.0  # extra geography points inside this region (e.g. Manhattan)
+
+
+class RemotePolicy(BaseModel):
+    enabled: bool = True
+    priority: int = 3
+    accept_us_wide: bool = True
+    accepted_states: list[str] = Field(default_factory=lambda: ["NY", "NJ"])
+    reject_non_us_only: bool = True
+
+
+class LocationSettings(BaseModel):
+    regions: list[Region] = Field(default_factory=list)
+    remote: RemotePolicy = Field(default_factory=RemotePolicy)
+    accept_onsite: bool = True
+    accept_hybrid: bool = True
+    # points awarded per priority level (priority -> points out of geography weight)
+    priority_points: dict[int, float] = Field(
+        default_factory=lambda: {1: 1.0, 2: 0.8, 3: 0.65, 4: 0.5, 5: 0.35}
+    )
+    geocode_online: bool = True  # fall back to OpenStreetMap Nominatim, cached
+
+
+class TitleSettings(BaseModel):
+    families: dict[str, list[str]] = Field(default_factory=dict)
+    exclude_keywords: list[str] = Field(default_factory=list)
+    extra_include_patterns: list[str] = Field(default_factory=list)
+
+
+class SenioritySettings(BaseModel):
+    max_required_years: int = 3  # hard gate: postings requiring more are excluded
+    soft_penalty_years: int = 2  # postings requiring >= this get partial seniority points
+    allow_level_ii: bool = True
+    include_internships: bool = False  # only internships that accept graduates
+    include_contract: bool = True
+    exclude_clearance_required: bool = True
+
+
+class ScoringWeights(BaseModel):
+    geography: float = 35
+    role_fit: float = 30
+    seniority: float = 20
+    recency: float = 15
+
+
+class FreshnessSettings(BaseModel):
+    tiers_hours: list[int] = Field(default_factory=lambda: [24, 72, 168])
+    max_age_days: int = 14
+    process_older: bool = False
+    process_unknown_date: bool = True
+
+
+class SourceToggle(BaseModel):
+    enabled: bool = True
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+class RateLimits(BaseModel):
+    per_host_min_seconds: float = 45.0  # between submissions on the same ATS host
+    per_company_daily: int = 3  # applications per company per day
+    discovery_requests_per_second: float = 4.0
+
+
+class LlmSettings(BaseModel):
+    """Which Claude backend writes free text (tailoring, cover letters, open questions).
+
+    none        - no AI at all: rule-based tailoring, grounded template cover letters,
+                  unknown questions go to the exception queue. Costs nothing.
+    claude_code - the Claude Code CLI on this computer, signed in with the user's own
+                  Claude subscription. No API billing; when the plan's usage limit is hit
+                  the agent waits for the reset (or falls back, see on_limit).
+    api         - Anthropic API key, billed per token, hard-capped by api_budget.
+    """
+    backend: Literal["none", "claude_code", "api"] = "claude_code"
+    api_model: str = "claude-haiku-5-5"  # cheapest current model; tailoring output is validated anyway
+    cli_model: str = "haiku"  # alias passed to `claude --model`; small model stretches subscription limits
+    cli_path: str = "claude"
+    cli_timeout_seconds: int = 180
+    on_limit: Literal["wait", "fallback"] = "wait"  # wait: pause applications until the limit resets
+    default_wait_minutes: int = 60  # when the reset time can't be read from the CLI message
+
+
+class ApiBudget(BaseModel):
+    anthropic_daily_usd: float = 1.0
+    anthropic_monthly_usd: float = 15.0
+    serpapi_daily_searches: int = 40
+    max_llm_calls_per_application: int = 6
+
+
+class Settings(BaseModel):
+    daily_limit: int = 100
+    scan_interval_minutes: int = 20
+    live_mode: bool = False  # dry-run by default
+    tailor_resume: bool = True  # role-specific resume PDF per application (truthful reordering/rewording)
+    auto_submit_threshold: float = 70
+    max_attempts: int = 2
+    concurrency: int = 1
+    weights: ScoringWeights = Field(default_factory=ScoringWeights)
+    freshness: FreshnessSettings = Field(default_factory=FreshnessSettings)
+    seniority: SenioritySettings = Field(default_factory=SenioritySettings)
+    titles: TitleSettings = Field(default_factory=TitleSettings)
+    location: LocationSettings = Field(default_factory=LocationSettings)
+    sources: dict[str, SourceToggle] = Field(default_factory=dict)
+    rate_limits: RateLimits = Field(default_factory=RateLimits)
+    api_budget: ApiBudget = Field(default_factory=ApiBudget)
+    llm: LlmSettings = Field(default_factory=LlmSettings)
+    timezone: str = "America/New_York"
+    sheets_spreadsheet_name: str = "SWE Application Tracker"
+
+
+# ---------------------------------------------------------------- profile
+class Education(BaseModel):
+    school: str = ""
+    degree: str = ""
+    field: str = ""
+    start: str = ""
+    graduation: str = ""  # e.g. 2026-05
+    gpa: Optional[str] = None  # only if candidate chose to share
+    honors: str = ""
+
+
+class Experience(BaseModel):
+    company: str = ""
+    title: str = ""
+    start: str = ""
+    end: str = ""
+    location: str = ""
+    bullets: list[str] = Field(default_factory=list)
+
+
+class ResumeVersion(BaseModel):
+    id: str
+    filename: str
+    label: str = "default"
+    uploaded_at: str = ""
+    default: bool = False
+
+
+class Profile(BaseModel):
+    first_name: str = ""
+    last_name: str = ""
+    preferred_name: str = ""
+    email: str = ""
+    phone: str = ""
+    city: str = ""
+    state: str = ""
+    country: str = "United States"
+    postal_code: str = ""
+    street_address: str = ""  # only used when a form requires a street address
+    linkedin: str = ""
+    github: str = ""
+    website: str = ""
+    pronouns: str = ""
+
+    # confirmed legal / eligibility facts (None = not confirmed -> review)
+    us_citizen: Optional[bool] = None
+    authorized_us: Optional[bool] = None
+    sponsorship_now: Optional[bool] = None
+    sponsorship_future: Optional[bool] = None
+    willing_to_relocate_nyc: Optional[bool] = None
+    open_to_onsite: Optional[bool] = None
+    open_to_hybrid: Optional[bool] = None
+    open_to_remote: Optional[bool] = None
+    over_18: Optional[bool] = None
+    security_clearance: Optional[str] = None  # never inferred
+    salary_expectation: Optional[str] = None  # None -> leave optional blank / review
+    earliest_start_date: Optional[str] = None
+    notice_period: Optional[str] = None
+    professional_experience_years: Optional[float] = None  # confirmed; used for 'at least N years?' knockouts
+
+    # disclosures must be confirmed individually; key -> {"answer": bool|str, "confirmed": bool}
+    disclosures: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    # companies the candidate has previously worked for (exact names)
+    previous_employers: list[str] = Field(default_factory=list)
+    # EEO preference: "decline" or a dict of explicit answers
+    eeo_policy: str = "decline"
+    eeo_answers: dict[str, str] = Field(default_factory=dict)
+    how_did_you_hear_default: str = "Company website"
+
+    education: list[Education] = Field(default_factory=list)
+    experience: list[Experience] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+    languages: list[str] = Field(default_factory=list)  # spoken languages, e.g. [English]
+    preferred_work_locations: list[str] = Field(default_factory=list)  # for 'which offices?' questions
+    projects: list[dict[str, Any]] = Field(default_factory=list)
+    summary: str = ""
+    resume_text: str = ""
+    resumes: list[ResumeVersion] = Field(default_factory=list)
+
+    # reusable answers to recurring questions: normalized question -> answer
+    saved_answers: dict[str, str] = Field(default_factory=dict)
+    cover_letter_policy: Literal["llm", "template", "never"] = "llm"
+    cover_letter_template: str = ""
+
+    @property
+    def full_name(self) -> str:
+        return f"{self.first_name} {self.last_name}".strip()
+
+    def default_resume(self) -> Optional[ResumeVersion]:
+        for r in self.resumes:
+            if r.default:
+                return r
+        return self.resumes[0] if self.resumes else None
+
+
+# ---------------------------------------------------------------- store
+class ConfigStore:
+    """Loads and saves settings/profile YAML with a lock (dashboard + worker share it)."""
+
+    def __init__(self, root: Path | None = None):
+        self.root = root or data_dir()
+        self._lock = threading.RLock()
+        self.settings_path = self.root / "settings.yaml"
+        self.profile_path = self.root / "candidate_profile.yaml"
+        self.companies_path = self.root / "companies.yaml"
+        for path, tmpl in (
+            (self.settings_path, "settings.default.yaml"),
+            (self.profile_path, "candidate_profile.template.yaml"),
+            (self.companies_path, "companies.yaml"),
+        ):
+            if not path.exists() and (TEMPLATE_DIR / tmpl).exists():
+                shutil.copy(TEMPLATE_DIR / tmpl, path)
+
+    @staticmethod
+    def _read(path: Path) -> dict:
+        if not path.exists():
+            return {}
+        return yaml.safe_load(path.read_text()) or {}
+
+    @staticmethod
+    def _write(path: Path, data: dict) -> None:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+        tmp.replace(path)
+
+    def settings(self) -> Settings:
+        with self._lock:
+            return Settings.model_validate(self._read(self.settings_path))
+
+    def save_settings(self, s: Settings) -> None:
+        with self._lock:
+            self._write(self.settings_path, s.model_dump(mode="json"))
+
+    def profile(self) -> Profile:
+        with self._lock:
+            return Profile.model_validate(self._read(self.profile_path))
+
+    def save_profile(self, p: Profile) -> None:
+        with self._lock:
+            self._write(self.profile_path, p.model_dump(mode="json"))
+
+    def companies(self) -> dict[str, list[dict]]:
+        """ATS company registry: {"greenhouse": [{"slug":..., "name":...}], ...}"""
+        with self._lock:
+            return self._read(self.companies_path)
+
+    def save_companies(self, data: dict) -> None:
+        with self._lock:
+            self._write(self.companies_path, data)
+
+    def add_company(self, ats: str, slug: str, name: str = "", note: str = "") -> bool:
+        with self._lock:
+            data = self.companies()
+            lst = data.setdefault(ats, [])
+            if any(c.get("slug", "").lower() == slug.lower() for c in lst):
+                return False
+            entry = {"slug": slug, "name": name or slug}
+            if note:
+                entry["note"] = note
+            lst.append(entry)
+            self.save_companies(data)
+            return True

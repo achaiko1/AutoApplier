@@ -1,0 +1,85 @@
+# Operations
+
+## Rollout
+
+1. **Dry runs.** Default mode. The agent fills real forms and stops before submitting. Review
+   Applications and Exceptions in the dashboard; answer exception questions once and the answer is
+   saved for every later form that asks the same thing.
+2. **Live pilot.** Enable live mode (dashboard button, phrase `SUBMIT REAL APPLICATIONS`, or
+   `python -m job_agent live on`) with `daily_limit: 5`. Check each confirmation in the Sheet.
+3. **Scale.** Raise `daily_limit` to 100 once confirmations are verified.
+
+Safety rails that stay on in live mode:
+
+- A durable "submit clicked" marker is written before every submit. After a crash those attempts
+  become *Submission uncertain* and are never retried automatically.
+- Duplicate detection across sources and against everything already submitted.
+- At most `rate_limits.per_company_daily` applications per company per day, spacing per ATS host.
+- CAPTCHA, bot check or login wall: the job is marked Blocked; nothing is bypassed.
+- `data/KILL` stops all applying at the start of the next job.
+
+## Running continuously
+
+The scheduler runs inside `serve`. Keep it alive with your OS service manager.
+
+**macOS (launchd)**, `~/Library/LaunchAgents/com.jobagent.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.jobagent</string>
+  <key>ProgramArguments</key><array>
+    <string>/PATH/TO/auto-applier/.venv/bin/python</string><string>-m</string><string>job_agent</string><string>serve</string>
+  </array>
+  <key>WorkingDirectory</key><string>/PATH/TO/auto-applier</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>/PATH/TO/auto-applier/data/logs/launchd.err</string>
+</dict></plist>
+```
+
+`launchctl load ~/Library/LaunchAgents/com.jobagent.plist`. Also stop the Mac from sleeping
+while plugged in (System Settings > Battery > Options), or the agent pauses with it.
+
+**Linux (systemd --user)**, `~/.config/systemd/user/job-agent.service`:
+
+```ini
+[Unit]
+Description=Job agent
+[Service]
+WorkingDirectory=/PATH/TO/auto-applier
+ExecStart=/PATH/TO/auto-applier/.venv/bin/python -m job_agent serve
+Restart=always
+[Install]
+WantedBy=default.target
+```
+
+`systemctl --user enable --now job-agent && loginctl enable-linger $USER`
+
+**Windows**: Task Scheduler, "At log on", action `.venv\Scripts\python.exe -m job_agent serve`,
+start in the repo folder, restart on failure.
+
+## Credentials
+
+All secrets live in `.env` and `secrets/`, both git-ignored, and are never written to logs, the
+Sheet or application records.
+
+- **Claude subscription (default AI)**: install Claude Code, run `claude` once and sign in with
+  your Claude account. Then `python -m job_agent ai-test`. Usage is shared with your own chats.
+- **Anthropic API (optional)**: `ANTHROPIC_API_KEY`, set `llm.backend: api`. Caps:
+  `api_budget.anthropic_daily_usd` (default $1) and `anthropic_monthly_usd` (default $15).
+- **SerpApi**: `SERPAPI_API_KEY`. Daily search cap `api_budget.serpapi_daily_searches`.
+- **Job-alert email**: create LinkedIn / Indeed / Glassdoor alerts that go to a Gmail inbox; set
+  `ALERTS_IMAP_USER` and an app password in `ALERTS_IMAP_PASSWORD` (Google Account > Security >
+  App passwords). The mailbox is opened read-only.
+- **Google Sheets + Drive**: create a Google Cloud service account, download its JSON key to
+  `secrets/service_account.json`, share the spreadsheet and a Drive folder (for resume PDFs) with
+  the service account's email, then set `GOOGLE_SHEET_ID` and `GOOGLE_DRIVE_FOLDER_ID`. Without
+  these the tracker is written to `data/exports/*.csv`.
+
+## Data
+
+`JOB_AGENT_DATA_DIR` (default `./data`) holds settings, your profile, resumes, tailored resume
+versions (`resumes/tailored/`, never overwriting the original), screenshots and the SQLite database.
+Back it up; never commit it.

@@ -1,0 +1,340 @@
+# Default settings. Copied to data/settings.yaml on first run; edit there or in the dashboard.
+# Region coordinates are [lat, lon]. Priority 1 is best. Regions are fully user-editable.
+daily_limit: 100
+scan_interval_minutes: 20
+live_mode: false
+auto_submit_threshold: 60
+max_attempts: 2
+concurrency: 1
+weights:
+  geography: 35
+  role_fit: 30
+  seniority: 20
+  recency: 15
+freshness:
+  tiers_hours:
+  - 24
+  - 72
+  - 168
+  max_age_days: 14
+  process_older: false
+  process_unknown_date: true
+seniority:
+  max_required_years: 3
+  soft_penalty_years: 2
+  allow_level_ii: true
+  include_internships: false
+  include_contract: true
+  exclude_clearance_required: true
+titles:
+  families:
+    software:
+    - Software Engineer
+    - Software Engineer I
+    - Software Engineer 1
+    - Software Engineer New Grad
+    - Junior Software Engineer
+    - Associate Software Engineer
+    - Entry-Level Software Engineer
+    - Graduate Software Engineer
+    - Software Developer
+    - Junior Software Developer
+    - Application Developer
+    - Application Engineer
+    - Backend Engineer
+    - Backend Developer
+    - Full Stack Engineer
+    - Full Stack Developer
+    - Frontend Engineer
+    - Frontend Developer
+    - Platform Engineer
+    - Infrastructure Engineer
+    - Systems Engineer
+    - Systems Software Engineer
+    - Integration Engineer
+    - API Engineer
+    - Product Engineer
+    - Founding Engineer
+    - Software Development Engineer
+    language:
+    - C++ Software Engineer
+    - C++ Developer
+    - Python Developer
+    - Python Engineer
+    - Java Developer
+    - Java Software Engineer
+    - Golang Developer
+    - C Developer
+    trading:
+    - Trading Systems Engineer
+    - Trading Systems Developer
+    - Trading Technology Analyst
+    - Low-Latency Software Engineer
+    - Exchange Systems Developer
+    - Market Data Engineer
+    - Quantitative Developer
+    - Junior Quantitative Developer
+    - Quantitative Software Engineer
+    - Financial Software Developer
+    - Fintech Software Engineer
+    - Execution Systems Engineer
+    - Electronic Trading Developer
+    - Trading Software Engineer
+    ai_ml:
+    - AI Engineer
+    - Junior AI Engineer
+    - Applied AI Engineer
+    - Agentic AI Engineer
+    - AI Agent Developer
+    - AI Automation Engineer
+    - AI Implementation Engineer
+    - AI Integration Engineer
+    - AI Solutions Engineer
+    - Generative AI Engineer
+    - LLM Engineer
+    - RAG Engineer
+    - Machine Learning Engineer
+    - Junior Machine Learning Engineer
+    - ML Infrastructure Engineer
+    - AI Application Developer
+    - AI Software Engineer
+    - Prompt Engineer
+    - AI Forward Deployed Engineer
+    - Forward Deployed Software Engineer
+    - Forward Deployed Engineer
+    - MLOps Engineer
+    - ML Software Engineer
+    adjacent:
+    - Data Engineer
+    - Junior Data Engineer
+    - DevOps Engineer
+    - Cloud Engineer
+    - Site Reliability Engineer
+    - Automation Engineer
+    - Software Development Engineer in Test
+    - QA Automation Engineer
+    - Technical Solutions Engineer
+    - Technical Implementation Engineer
+    - Solutions Engineer
+    - Technical Consultant
+    - Technology Analyst
+    - Technology Associate
+    - Application Support Engineer
+    - Production Support Engineer
+    - Technical Business Analyst
+    - Implementation Engineer
+  exclude_keywords: []
+  extra_include_patterns: []
+location:
+  regions:
+  - id: manhattan
+    name: Manhattan
+    kind: polygon
+    coordinates:
+    - - 40.7003
+      - -74.0193
+    - - 40.709
+      - -73.998
+    - - 40.7106
+      - -73.9776
+    - - 40.729
+      - -73.9712
+    - - 40.744
+      - -73.9718
+    - - 40.759
+      - -73.958
+    - - 40.7766
+      - -73.942
+    - - 40.7975
+      - -73.927
+    - - 40.804
+      - -73.929
+    - - 40.835
+      - -73.934
+    - - 40.873
+      - -73.91
+    - - 40.879
+      - -73.926
+    - - 40.868
+      - -73.933
+    - - 40.827
+      - -73.953
+    - - 40.8
+      - -73.97
+    - - 40.77
+      - -73.995
+    - - 40.745
+      - -74.01
+    - - 40.715
+      - -74.017
+    priority: 1
+    mode: include
+    enabled: true
+    bonus: 0.05
+  - id: brooklyn
+    name: Brooklyn
+    kind: circle
+    center:
+    - 40.65
+    - -73.95
+    radius_km: 9
+    priority: 1
+    mode: include
+    enabled: true
+    bonus: 0
+  - id: queens
+    name: Queens
+    kind: circle
+    center:
+    - 40.7282
+    - -73.7949
+    radius_km: 13
+    priority: 1
+    mode: include
+    enabled: true
+    bonus: 0
+  - id: bronx
+    name: Bronx
+    kind: circle
+    center:
+    - 40.8448
+    - -73.8648
+    radius_km: 6.5
+    priority: 1
+    mode: include
+    enabled: true
+    bonus: 0
+  - id: staten_island
+    name: Staten Island
+    kind: circle
+    center:
+    - 40.5795
+    - -74.1502
+    radius_km: 8
+    priority: 1
+    mode: include
+    enabled: true
+    bonus: 0
+  - id: northern_nj
+    name: Northern New Jersey
+    kind: polygon
+    coordinates:
+    - - 41.1
+      - -74.3
+    - - 41.0
+      - -73.905
+    - - 40.86
+      - -73.945
+    - - 40.8
+      - -73.985
+    - - 40.75
+      - -74.02
+    - - 40.7
+      - -74.035
+    - - 40.65
+      - -74.08
+    - - 40.55
+      - -74.25
+    - - 40.62
+      - -74.6
+    - - 40.9
+      - -74.6
+    priority: 2
+    mode: include
+    enabled: true
+    bonus: 0
+  - id: greater_metro
+    name: Greater NYC metro (commutable)
+    kind: circle
+    center:
+    - 40.7549
+    - -73.984
+    radius_km: 75
+    priority: 3
+    mode: include
+    enabled: true
+    bonus: 0
+  remote:
+    enabled: true
+    priority: 4
+    accept_us_wide: true
+    accepted_states:
+    - NY
+    - NJ
+    reject_non_us_only: true
+  accept_onsite: true
+  accept_hybrid: true
+  priority_points:
+    1: 0.95
+    2: 0.85
+    3: 0.72
+    4: 0.65
+    5: 0.4
+  geocode_online: true
+sources:
+  greenhouse:
+    enabled: true
+    options: {}
+  lever:
+    enabled: true
+    options: {}
+  ashby:
+    enabled: true
+    options: {}
+  smartrecruiters:
+    enabled: true
+    options: {}
+  workable:
+    enabled: true
+    options: {}
+  remoteok:
+    enabled: true
+    options: {}
+  remotive:
+    enabled: true
+    options:
+      categories:
+      - software-dev
+      - data
+      - devops
+  hn_whoishiring:
+    enabled: true
+    options:
+      min_interval_minutes: 180
+  usajobs:
+    enabled: true
+    options: {}
+  adzuna:
+    enabled: true
+    options: {}
+  google_jobs:
+    enabled: true
+    options:
+      max_pages: 2
+  email_alerts:
+    enabled: true
+    options:
+      days: 3
+rate_limits:
+  per_host_min_seconds: 45
+  per_company_daily: 3
+  discovery_requests_per_second: 4
+timezone: America/New_York
+sheets_spreadsheet_name: SWE Application Tracker
+tailor_resume: true
+api_budget:
+  anthropic_daily_usd: 1.0     # hard cap; only used when llm.backend is api
+  anthropic_monthly_usd: 15.0
+  serpapi_daily_searches: 40
+  max_llm_calls_per_application: 6
+# AI writing (resume rewording, cover letters, open questions).
+#   none        - free; rule-based tailoring, grounded template cover letters, odd questions -> exception queue
+#   claude_code - your own Claude subscription through the Claude Code CLI (`claude` must be signed in);
+#                 no per-token billing; at the plan's usage limit the agent waits for the reset
+#   api         - Anthropic API key, cheapest model, capped by api_budget
+llm:
+  backend: claude_code   # falls back to none if the `claude` CLI is missing
+  api_model: claude-haiku-5-5
+  cli_model: haiku
+  on_limit: wait        # wait | fallback
+  default_wait_minutes: 60

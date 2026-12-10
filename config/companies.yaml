@@ -1,0 +1,291 @@
+# Employer registry: the ATS job boards polled directly (employer postings are preferred
+# over aggregator listings). Every slug here was verified against the public ATS API.
+# Boards found later (HN links, resolver) are appended automatically.
+# Add a board:   - {slug: <board-slug>, name: <Company>}    Disable: enabled: false
+greenhouse:
+- slug: stripe
+  name: Stripe
+- slug: datadog
+  name: Datadog
+- slug: mongodb
+  name: MongoDB
+- slug: squarespace
+  name: Squarespace
+- slug: peloton
+  name: Peloton
+- slug: figma
+  name: Figma
+- slug: betterment
+  name: Betterment
+- slug: oscar
+  name: Oscar Health
+- slug: flatironhealth
+  name: Flatiron Health
+- slug: anthropic
+  name: Anthropic
+- slug: mercury
+  name: Mercury
+- slug: brex
+  name: Brex
+- slug: robinhood
+  name: Robinhood
+- slug: coinbase
+  name: Coinbase
+- slug: discord
+  name: Discord
+- slug: duolingo
+  name: Duolingo
+- slug: seatgeek
+  name: SeatGeek
+- slug: justworks
+  name: Justworks
+- slug: taboola
+  name: Taboola
+- slug: yext
+  name: Yext
+- slug: cockroachlabs
+  name: Cockroach Labs
+- slug: launchdarkly
+  name: LaunchDarkly
+- slug: janestreet
+  name: Jane Street
+- slug: wehrtyou
+  name: Hudson River Trading
+- slug: jumptrading
+  name: Jump Trading
+- slug: virtu
+  name: Virtu Financial
+- slug: towerresearchcapital
+  name: Tower Research Capital
+- slug: akunacapital
+  name: Akuna Capital
+- slug: drweng
+  name: DRW
+- slug: optiverus
+  name: Optiver
+- slug: imc
+  name: IMC
+- slug: point72
+  name: Point72
+- slug: squarepointcapital
+  name: Squarepoint Capital
+- slug: schonfeld
+  name: Schonfeld
+- slug: clearstreet
+  name: Clear Street
+- slug: nasdaq
+  name: Nasdaq
+- slug: iex
+  name: IEX Group
+- slug: vercel
+  name: Vercel
+- slug: airtable
+  name: Airtable
+- slug: asana
+  name: Asana
+- slug: dropbox
+  name: Dropbox
+- slug: lyft
+  name: Lyft
+- slug: instacart
+  name: Instacart
+- slug: affirm
+  name: Affirm
+- slug: chime
+  name: Chime
+- slug: sofi
+  name: SoFi
+- slug: toast
+  name: Toast
+- slug: block
+  name: Block
+- slug: gemini
+  name: Gemini
+- slug: zocdoc
+  name: Zocdoc
+- slug: dataiku
+  name: Dataiku
+- slug: collibra
+  name: Collibra
+- slug: braze
+  name: Braze
+- slug: buzzfeed
+  name: BuzzFeed
+- slug: ziprecruiter
+  name: ZipRecruiter
+- slug: yipitdata
+  name: YipitData
+- slug: scaleai
+  name: Scale AI
+- slug: lattice
+  name: Lattice
+- slug: gusto
+  name: Gusto
+- slug: carta
+  name: Carta
+- slug: pagerduty
+  name: PagerDuty
+- slug: twilio
+  name: Twilio
+- slug: okta
+  name: Okta
+- slug: cloudflare
+  name: Cloudflare
+- slug: fastly
+  name: Fastly
+- slug: databricks
+  name: Databricks
+- slug: grafanalabs
+  name: Grafana Labs
+- slug: gitlab
+  name: GitLab
+- slug: alloy
+  name: Alloy
+- slug: fireblocks
+  name: Fireblocks
+- slug: galaxy
+  name: Galaxy Integrated Technologies
+- slug: ripple
+  name: Ripple
+- slug: consensys
+  name: MetaMask
+- slug: attentive
+  name: Attentive
+- slug: klaviyo
+  name: Klaviyo
+- slug: payoneer
+  name: Payoneer
+- slug: n26
+  name: N26
+- slug: monzo
+  name: Monzo
+- slug: bitgo
+  name: BitGo
+- slug: blockchain
+  name: Blockchain.com
+- slug: nuro
+  name: Nuro
+- slug: waymo
+  name: Waymo
+- slug: motional
+  name: Motional
+- slug: sigmacomputing
+  name: Sigma Computing
+- slug: fivetran
+  name: Fivetran
+- slug: chainguard
+  name: Chainguard
+- slug: newsela
+  name: Newsela
+- slug: kickstarter
+  name: Kickstarter PBC
+- slug: glossier
+  name: Glossier
+lever:
+- slug: palantir
+  name: Palantir
+- slug: ro
+  name: Ro
+- slug: wealthfront
+  name: Wealthfront
+- slug: alloy
+  name: Alloy
+- slug: anchorage
+  name: Anchorage Digital
+- slug: nium
+  name: Nium
+- slug: zoox
+  name: Zoox
+- slug: olo
+  name: Olo
+ashby:
+- slug: ramp
+  name: Ramp
+- slug: plaid
+  name: Plaid
+- slug: harvey
+  name: Harvey
+- slug: openai
+  name: OpenAI
+- slug: cohere
+  name: Cohere
+- slug: notion
+  name: Notion
+- slug: uipath
+  name: UiPath
+- slug: paxos
+  name: Paxos
+- slug: sentry
+  name: Sentry
+- slug: pinecone
+  name: Pinecone
+- slug: headway
+  name: Headway
+- slug: capsule
+  name: Capsule
+- slug: lemonade
+  name: Lemonade
+- slug: amplitude
+  name: Amplitude
+- slug: runway
+  name: Runway
+- slug: elevenlabs
+  name: ElevenLabs
+- slug: perplexity
+  name: Perplexity
+- slug: modal
+  name: Modal
+- slug: replit
+  name: Replit
+- slug: sierra
+  name: Sierra
+- slug: decagon
+  name: Decagon
+- slug: snowflake
+  name: Snowflake
+- slug: acorns
+  name: Acorns
+- slug: moderntreasury
+  name: Modern Treasury
+- slug: unit
+  name: Unit
+- slug: column
+  name: Column
+- slug: socure
+  name: Socure
+- slug: persona
+  name: Persona
+- slug: sardine
+  name: Sardine
+- slug: circle
+  name: Circle
+- slug: consensys
+  name: Consensys
+- slug: uniswap
+  name: Uniswap Labs
+- slug: temporal
+  name: Temporal
+- slug: hex
+  name: Hex
+- slug: airbyte
+  name: Airbyte
+- slug: hightouch
+  name: Hightouch
+- slug: snyk
+  name: Snyk
+- slug: vanta
+  name: Vanta
+- slug: drata
+  name: Drata
+- slug: away
+  name: Away
+smartrecruiters:
+- slug: NBCUniversal3
+  name: NBCUniversal
+- slug: Experian
+  name: Experian
+- slug: WesternDigital
+  name: Western Digital
+- slug: Canva
+  name: Canva
+workable: []

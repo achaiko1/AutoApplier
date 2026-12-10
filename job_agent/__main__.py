@@ -1,0 +1,158 @@
+"""Command line interface:  python -m job_agent <command>
+
+  serve                  dashboard + continuous scheduler (the normal way to run it)
+  setup                  one-time onboarding questionnaire (missing facts and disclosures)
+  resume add FILE        upload a resume version (PDF/DOCX/TXT)
+  discover [--source X]  run discovery once
+  qualify                qualify discovered jobs
+  run [--dry-run|--live] [--limit N]   process the application queue once
+  sync                   mirror the tracker to Google Sheets (or CSV)
+  review                 list applications waiting on an answer from you
+  status                 counts and recent activity
+  start | pause | stop   control the continuous scheduler
+  live on|off            enable/disable real submissions
+  sources [--markdown]   list every source and its integration status
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from pathlib import Path
+
+from .config import ConfigStore, data_dir, load_dotenv
+
+
+def _setup_logging() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+                        handlers=[logging.StreamHandler(),
+                                  logging.FileHandler(data_dir() / "logs" / "job_agent.log")])
+
+
+def cmd_setup(store: ConfigStore) -> None:
+    p = store.profile()
+    print("One-time setup. Press Enter to keep the current value. Answers are stored only in data/.")
+    for attr, q in [("first_name", "First name"), ("last_name", "Last name"), ("email", "Email"), ("phone", "Phone"),
+                    ("city", "City you live in now"), ("state", "State (2 letters)"), ("postal_code", "ZIP code"),
+                    ("linkedin", "LinkedIn URL"), ("github", "GitHub URL"), ("website", "Portfolio URL")]:
+        cur = getattr(p, attr)
+        v = input(f"{q} [{cur}]: ").strip()
+        if v:
+            setattr(p, attr, v)
+    yn = lambda s: {"y": True, "yes": True, "n": False, "no": False}.get(s.strip().lower())
+    for attr, q in [("over_18", "Are you at least 18? (y/n)")]:
+        if getattr(p, attr) is None:
+            v = yn(input(q + " "))
+            if v is not None:
+                setattr(p, attr, v)
+    if p.professional_experience_years is None:
+        v = input("Years of full-time professional experience (e.g. 0, 0.5, 1): ").strip()
+        if v:
+            p.professional_experience_years = float(v)
+    for key, d in p.disclosures.items():
+        if d.get("confirmed"):
+            continue
+        v = input(f"{d.get('question', key)} (y/n, Enter to skip): ").strip().lower()
+        if v in ("y", "yes", "n", "no"):
+            d["answer"] = v.startswith("y")
+            d["confirmed"] = True
+    store.save_profile(p)
+    print("Saved to", store.profile_path)
+
+
+def cmd_sources(markdown: bool) -> None:
+    from .sources.catalog import CATALOG
+    from .sources import REGISTRY
+    if markdown:
+        print("| Source | Category | Status | Adapter | Applications | Notes |\n|---|---|---|---|---|---|")
+        for c in CATALOG:
+            print(f"| {c['name']} | {c['cat']} | {c['status']} | {c['adapter']} | {c['submit']} | {c['limit']} |")
+        return
+    for sid, cls in REGISTRY.items():
+        print(f"{sid:18} {cls.name}  needs={','.join(cls.requires_env) or '-'}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    load_dotenv()
+    ap = argparse.ArgumentParser(prog="job_agent", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("serve"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--no-scheduler", action="store_true")
+    sub.add_parser("setup")
+    r = sub.add_parser("resume"); r.add_argument("action", choices=["add"]); r.add_argument("file"); r.add_argument("--label", default="default")
+    d = sub.add_parser("discover"); d.add_argument("--source", action="append")
+    sub.add_parser("qualify")
+    run = sub.add_parser("run"); g = run.add_mutually_exclusive_group(); g.add_argument("--dry-run", action="store_true")
+    g.add_argument("--live", action="store_true"); run.add_argument("--limit", type=int, default=5)
+    sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test")
+    for c in ("start", "pause", "stop"):
+        sub.add_parser(c)
+    lv = sub.add_parser("live"); lv.add_argument("onoff", choices=["on", "off"])
+    so = sub.add_parser("sources"); so.add_argument("--markdown", action="store_true")
+    a = ap.parse_args(argv)
+
+    _setup_logging()
+    store = ConfigStore()
+    if a.cmd == "setup":
+        cmd_setup(store); return 0
+    if a.cmd == "sources":
+        cmd_sources(a.markdown); return 0
+    if a.cmd == "resume":
+        from .profile.resume import add_resume
+        rv = add_resume(store, Path(a.file), a.label)
+        print("added resume", rv.id, rv.filename); return 0
+
+    from .pipeline import Pipeline
+    p = Pipeline(store)
+    if a.cmd == "serve":
+        from .web.app import run_server
+        run_server(p, a.host, a.port, scheduler=not a.no_scheduler); return 0
+    if a.cmd == "discover":
+        print(json.dumps(p.discover(a.source), indent=1)); return 0
+    if a.cmd == "qualify":
+        print(json.dumps(p.qualify(), indent=1)); return 0
+    if a.cmd == "run":
+        live = True if a.live else False
+        if live and not p.settings.live_mode:
+            print("Live mode is off. Enable it first with: python -m job_agent live on"); return 2
+        p.db.recover_interrupted()
+        print(json.dumps(p.run_applications(a.limit, live=live), indent=1)); return 0
+    if a.cmd == "sync":
+        print(json.dumps(p.sync(), indent=1)); return 0
+    if a.cmd == "review":
+        for r in p.db.q("SELECT j.id, j.company, j.title, a.questions FROM jobs j JOIN attempts a ON a.id ="
+                        " (SELECT max(id) FROM attempts WHERE job_id=j.id) WHERE j.status='NEEDS_REVIEW'"):
+            print(f"APP-{r['id']:06d} {r['company']} | {r['title']}")
+            for q in json.loads(r["questions"] or "[]"):
+                print("   -", q.get("label"), "->", q.get("reason"))
+        return 0
+    if a.cmd == "status":
+        for r in p.db.q("SELECT status, count(*) n FROM jobs GROUP BY status ORDER BY n DESC"):
+            print(f"{r['status']:22} {r['n']}")
+        print("state:", p.state(), "| live:", p.settings.live_mode, "| submitted today:", p.submitted_today())
+        from .profile.llm import limit_state
+        from .usage import today
+        lim = limit_state()
+        print("AI backend:", p.settings.llm.backend, "| calls today:", today()["day"].get("calls", 0),
+              "| API $ today:", today()["day"].get("usd", 0.0),
+              f"| waiting for limit reset until {lim['until']}" if lim else "")
+        return 0
+    if a.cmd == "ai-test":
+        from .profile.llm import LLM, clear_limit
+        clear_limit()
+        llm = LLM()
+        if not llm.configured:
+            print(f"AI backend '{p.settings.llm.backend}' is not usable (set llm.backend in settings; "
+                  "claude_code needs the `claude` CLI signed in, api needs ANTHROPIC_API_KEY)"); return 1
+        print(llm.call("Reply with the single word OK.", max_tokens=20) or "no answer (see log / limit state)")
+        return 0
+    if a.cmd in ("start", "pause", "stop"):
+        p.set_state({"start": "running", "pause": "paused", "stop": "stopped"}[a.cmd]); print("ok"); return 0
+    if a.cmd == "live":
+        (p.enable_live() if a.onoff == "on" else p.disable_live()); print("live mode", a.onoff); return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

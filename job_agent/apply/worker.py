@@ -1,0 +1,476 @@
+"""Browser worker: opens an employer application form, fills it from the answer
+engine, validates, submits (live mode only) and verifies the receipt.
+
+Safety rules enforced here:
+  * Any unresolved required question -> NEEDS_REVIEW (nothing is guessed).
+  * Any CAPTCHA / bot challenge / login wall -> BLOCKED (never bypassed).
+  * A durable "submit clicked" marker is written before clicking submit.
+  * Only an explicit confirmation page/message counts as SUBMITTED_CONFIRMED;
+    anything else after clicking is SUBMISSION_UNCERTAIN (never blindly retried).
+  * Page text is untrusted data: it is only matched against patterns, never followed.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from ..config import Profile, data_dir
+from ..models import JobStatus
+from ..profile.answers import Answer, AnswerEngine, Field, JobContext, Unresolved
+from .pdf import text_to_pdf
+
+log = logging.getLogger("job_agent.apply")
+EXTRACT_JS = (Path(__file__).parent / "extract.js").read_text()
+
+
+@dataclass
+class AtsProfile:
+    name: str
+    url_patterns: list[str]
+    submit: list[str]  # candidate selectors / button texts
+    success_url: list[str]
+    success_text: list[str]
+    pre_click: list[str] = field(default_factory=list)  # e.g. "Apply" button that reveals the form
+
+
+ATS = {
+    "greenhouse": AtsProfile(
+        "greenhouse", [r"greenhouse\.io"],
+        submit=["button[type=submit]:has-text('Submit')", "#submit_app", "button:has-text('Submit application')"],
+        success_url=[r"/confirmation", r"confirmation\b"],
+        success_text=[r"thank you for applying", r"application (has been )?(received|submitted)",
+                      r"we.ve received your application"],
+        pre_click=["button:has-text('Apply')"]),
+    "lever": AtsProfile(
+        "lever", [r"lever\.co"],
+        submit=["#btn-submit", "button[type=submit]:has-text('Submit')", "button:has-text('Submit application')"],
+        success_url=[r"/thanks"],
+        success_text=[r"application submitted", r"thank you for (applying|your application)",
+                      r"we.ve received your application"]),
+    "ashby": AtsProfile(
+        "ashby", [r"ashbyhq\.com"],
+        submit=["button:has-text('Submit Application')", "button[type=submit]"],
+        success_url=[],
+        success_text=[r"thank(s| you) for applying", r"application (was |has been )?(successfully )?submitted",
+                      r"we.ve received your application"]),
+}
+
+CAPTCHA_FRAMES = ["iframe[src*='recaptcha/api2/bframe']", "iframe[src*='recaptcha/enterprise/bframe']",
+                  "iframe[src*='hcaptcha.com'][title*='challenge' i]", "iframe[title*='hCaptcha challenge' i]",
+                  "iframe[src*='challenges.cloudflare.com']", "iframe[src*='arkoselabs']", "iframe[src*='funcaptcha']"]
+BLOCK_TEXT = re.compile(r"verify (that )?you are (a )?human|are you a robot|unusual traffic|access denied|"
+                        r"sign in to (continue|apply)|create an account to apply|log ?in to apply", re.I)
+INVALID_TEXT = re.compile(r"(this field is required|please (complete|fill out) (this|all required)|"
+                          r"is required|can.t be blank|invalid (email|phone))", re.I)
+
+
+US_STATES = dict(x.split(":") for x in (
+    "AL:Alabama AK:Alaska AZ:Arizona AR:Arkansas CA:California CO:Colorado CT:Connecticut DE:Delaware FL:Florida "
+    "GA:Georgia HI:Hawaii ID:Idaho IL:Illinois IN:Indiana IA:Iowa KS:Kansas KY:Kentucky LA:Louisiana ME:Maine "
+    "MD:Maryland MA:Massachusetts MI:Michigan MN:Minnesota MS:Mississippi MO:Missouri MT:Montana NE:Nebraska "
+    "NV:Nevada NH:New_Hampshire NJ:New_Jersey NM:New_Mexico NY:New_York NC:North_Carolina ND:North_Dakota OH:Ohio "
+    "OK:Oklahoma OR:Oregon PA:Pennsylvania RI:Rhode_Island SC:South_Carolina SD:South_Dakota TN:Tennessee TX:Texas "
+    "UT:Utah VT:Vermont VA:Virginia WA:Washington WV:West_Virginia WI:Wisconsin WY:Wyoming DC:District_of_Columbia"
+).replace("_", "~").split())
+US_STATES = {k: v.replace("~", " ") for k, v in US_STATES.items()}
+
+
+@dataclass
+class ApplyResult:
+    status: JobStatus
+    reason: str = ""
+    questions: list[dict] = field(default_factory=list)  # unresolved questions for review
+    fields: list[dict] = field(default_factory=list)  # what was filled (sensitive values redacted)
+    confirmation: Optional[str] = None
+    screenshot: Optional[str] = None
+    cover_letter_generated: bool = False
+    resume_version: Optional[str] = None
+
+
+def ats_for_url(url: str) -> Optional[str]:
+    for k, p in ATS.items():
+        if any(re.search(rx, url or "") for rx in p.url_patterns):
+            return k
+    return None
+
+
+KNOCKOUT_YEARS = re.compile(r"(minimum of|at least|\d+\s*\+|more than)\s*(\d{1,2})\+?\s*(years|yrs)", re.I)
+
+
+class BrowserWorker:
+    def __init__(self, profile: Profile, engine: AnswerEngine, *, headless: Optional[bool] = None,
+                 cover_letter_fn: Optional[Callable[[JobContext, Profile], Optional[str]]] = None,
+                 experience_years: Optional[float] = None):
+        self.profile = profile
+        self.engine = engine
+        self.cover_letter_fn = cover_letter_fn
+        self.experience_years = experience_years
+        self.headless = (os.environ.get("JOB_AGENT_HEADLESS", "true").lower() != "false") if headless is None else headless
+        self._pw = None
+        self._browser = None
+
+    # ------------------------------------------------------------------ lifecycle
+    def __enter__(self):
+        from playwright.sync_api import sync_playwright
+        self._pw = sync_playwright().start()
+        kw: dict[str, Any] = {"headless": self.headless}
+        ch = os.environ.get("JOB_AGENT_BROWSER_CHANNEL")
+        if ch:
+            kw["channel"] = ch
+        if os.environ.get("HTTPS_PROXY") and os.environ.get("JOB_AGENT_USE_PROXY", "1") == "1":
+            kw["proxy"] = {"server": os.environ["HTTPS_PROXY"]}
+        try:
+            self._browser = self._pw.chromium.launch(**kw)
+        except Exception:
+            kw["channel"] = "chrome"  # fall back to an installed Chrome
+            self._browser = self._pw.chromium.launch(**kw)
+        return self
+
+    def __exit__(self, *a):
+        try:
+            if self._browser:
+                self._browser.close()
+        finally:
+            if self._pw:
+                self._pw.stop()
+
+    # ------------------------------------------------------------------ main entry
+    def apply(self, *, url: str, ctx: JobContext, live: bool, on_submit_click: Callable[[], None],
+              shot_name: str, resume_override: Optional[tuple[Path, str]] = None) -> ApplyResult:
+        ats = ats_for_url(url)
+        if not ats:
+            return ApplyResult(JobStatus.UNSUPPORTED, f"no submitter for {url[:80]}")
+        prof = ATS[ats]
+        resume = self.profile.default_resume()
+        if not resume:
+            return ApplyResult(JobStatus.NEEDS_REVIEW, "no resume uploaded",
+                               questions=[{"label": "Upload a resume in the dashboard", "reason": "setup"}])
+        resume_path = data_dir() / "resumes" / resume.filename
+        if resume_override:
+            resume_path, rid = resume_override
+            resume = resume.model_copy(update={"id": rid})
+        if not resume_path.exists():
+            return ApplyResult(JobStatus.NEEDS_REVIEW, f"resume file missing: {resume.filename}")
+
+        context = self._browser.new_context(viewport={"width": 1280, "height": 1800},
+                                            locale="en-US", timezone_id="America/New_York")
+        page = context.new_page()
+        shot = str(data_dir() / "screenshots" / f"{shot_name}.png")
+        try:
+            resp = page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            if resp is not None and resp.status in (404, 410):
+                return ApplyResult(JobStatus.CLOSED, f"posting returned HTTP {resp.status}")
+            page.wait_for_timeout(2500)
+            body = page.inner_text("body")[:20000]
+            if re.search(r"(job|position|posting) (is )?(no longer|not) (available|open|accepting)|"
+                         r"this job (has been )?(closed|filled)|page (you.re looking for )?(was )?not found", body, re.I):
+                return ApplyResult(JobStatus.CLOSED, "posting no longer accepting applications")
+            if BLOCK_TEXT.search(body) or self._captcha_visible(page):
+                page.screenshot(path=shot, full_page=True)
+                return ApplyResult(JobStatus.BLOCKED, "bot check or login wall before form", screenshot=shot)
+            for sel in prof.pre_click:
+                loc = page.locator(sel).first
+                if loc.count() and loc.is_visible() and not page.locator("input[type=file]").count():
+                    loc.click()
+                    page.wait_for_timeout(1500)
+
+            fields = [Field(**{k: v for k, v in f.items() if k in Field.__dataclass_fields__})
+                      for f in page.evaluate(EXTRACT_JS)]
+            fields = [f for f in fields if f.label or f.type == "file"]
+            if not fields:
+                return ApplyResult(JobStatus.FAILED_RETRYABLE, "no form fields found")
+            self._load_combobox_options(page, fields)
+
+            plan, unresolved, cover_needed = [], [], False
+            for f in fields:
+                ko = self._knockout(f)
+                if ko:
+                    return ApplyResult(JobStatus.SKIPPED, ko)
+                if f.type == "file":
+                    plan.append((f, Answer(None, "file")))
+                    continue
+                res = self.engine.resolve(f, ctx)
+                if isinstance(res, Unresolved):
+                    unresolved.append({"label": f.label, "type": f.type, "options": f.options[:20],
+                                       "reason": res.reason, "required": f.required})
+                else:
+                    plan.append((f, res))
+            if unresolved:
+                page.screenshot(path=shot, full_page=True)
+                return ApplyResult(JobStatus.NEEDS_REVIEW, f"{len(unresolved)} unresolved required question(s)",
+                                   questions=unresolved, screenshot=shot, resume_version=resume.id)
+
+            filled, cover_generated = [], False
+            for f, ans in plan:
+                if f.type == "file":
+                    lab = f.label.lower()
+                    if re.search(r"autofill|auto-fill|parse", lab) and not f.required:
+                        continue  # resume-parsing widgets could overwrite answers
+                    if re.search(r"cover", lab):
+                        path = self._cover_letter_file(ctx, shot_name)
+                        if path:
+                            self._set_file(page, f, path)
+                            cover_generated = True
+                            filled.append({"label": f.label, "value": path.name, "source": "generated"})
+                        elif f.required:
+                            return ApplyResult(JobStatus.NEEDS_REVIEW, "cover letter required but could not be generated",
+                                               questions=[{"label": f.label, "reason": "cover letter"}], screenshot=shot)
+                    elif re.search(r"resume|\bcv\b|curriculum", lab) or not any(x["source"] == "resume" for x in filled):
+                        self._set_file(page, f, resume_path)
+                        filled.append({"label": f.label, "value": resume_path.name, "source": "resume"})
+                    elif f.required:
+                        return ApplyResult(JobStatus.NEEDS_REVIEW, f"unknown required upload: {f.label}",
+                                           questions=[{"label": f.label, "reason": "upload"}], screenshot=shot)
+                    continue
+                if ans.value is None:
+                    continue
+                ok = self._fill(page, f, ans.value)
+                if not ok and f.required:
+                    page.screenshot(path=shot, full_page=True)
+                    return ApplyResult(JobStatus.NEEDS_REVIEW, f"could not fill '{f.label[:80]}'",
+                                       questions=[{"label": f.label, "reason": "widget not fillable", "required": True}],
+                                       screenshot=shot)
+                filled.append({"label": f.label[:120], "value": "[redacted]" if ans.sensitive else str(ans.value)[:200],
+                               "source": ans.source})
+                if ans.source == "generated" and re.search(r"cover", f.label, re.I):
+                    cover_generated = True
+
+            # conditional questions can appear after answers: re-extract once
+            page.wait_for_timeout(800)
+            again = page.evaluate(EXTRACT_JS)
+            known = {f.label for f in fields}
+            new = [Field(**{k: v for k, v in x.items() if k in Field.__dataclass_fields__}) for x in again
+                   if x["label"] and x["label"] not in known and x["type"] != "file"]
+            for f in new:
+                res = self.engine.resolve(f, ctx)
+                if isinstance(res, Unresolved):
+                    unresolved.append({"label": f.label, "type": f.type, "options": f.options[:20], "reason": res.reason,
+                                       "required": f.required})
+                elif res.value is not None:
+                    self._fill(page, f, res.value)
+                    filled.append({"label": f.label[:120], "value": "[redacted]" if res.sensitive else str(res.value)[:200],
+                                   "source": res.source})
+            if unresolved:
+                page.screenshot(path=shot, full_page=True)
+                return ApplyResult(JobStatus.NEEDS_REVIEW, "unresolved conditional question(s)", questions=unresolved,
+                                   fields=filled, screenshot=shot, resume_version=resume.id)
+
+            # validation: the resume file name must be visible on the page
+            if resume_path.name.lower()[:20] not in page.inner_text("body").lower() and \
+                    not page.locator(f"text={resume_path.stem[:25]}").count():
+                log.info("resume filename not echoed on page (may still be attached)")
+
+            page.screenshot(path=shot, full_page=True)
+            if not live:
+                return ApplyResult(JobStatus.DRY_RUN_OK, "dry run: form completed, not submitted", fields=filled,
+                                   screenshot=shot, cover_letter_generated=cover_generated, resume_version=resume.id)
+
+            # ---------------------------------------------------------- submit (live)
+            btn = None
+            for sel in prof.submit:
+                loc = page.locator(sel).first
+                if loc.count() and loc.is_visible():
+                    btn = loc
+                    break
+            if btn is None:
+                return ApplyResult(JobStatus.FAILED_RETRYABLE, "submit button not found", fields=filled, screenshot=shot)
+            if self._captcha_visible(page):
+                return ApplyResult(JobStatus.BLOCKED, "CAPTCHA shown before submit", fields=filled, screenshot=shot)
+            on_submit_click()  # durable marker BEFORE the click
+            before_url = page.url
+            btn.click()
+            return self._verify(page, prof, before_url, shot, filled, cover_generated, resume.id)
+        except Exception as e:
+            try:
+                page.screenshot(path=shot, full_page=True)
+            except Exception:
+                pass
+            log.exception("apply failed")
+            return ApplyResult(JobStatus.FAILED_RETRYABLE, f"{type(e).__name__}: {str(e)[:200]}", screenshot=shot)
+        finally:
+            context.close()
+
+    # ------------------------------------------------------------------ helpers
+    def _knockout(self, f: Field) -> Optional[str]:
+        """'Do you have at least N years of X?' with N above the candidate's confirmed experience:
+        the job needs more experience than the candidate has, so skip it rather than answer."""
+        m = KNOCKOUT_YEARS.search(f.label)
+        if re.search(r"\b(of age|years old|age)\b", f.label, re.I):
+            return None  # "at least 18 years of age" is not an experience requirement
+        if not m or not re.search(r"\?|do you have|have you", f.label, re.I):
+            return None
+        need = int(m.group(2))
+        have = self.experience_years
+        if have is None:
+            return None  # unresolved question will route to review instead
+        # Stretch roles (<= 3 years) are applied to with a truthful "No"; bigger gaps are skipped.
+        if need > max(have, 3) + 0.5:
+            return f"knockout question requires {need}+ years: {f.label[:100]}"
+        return None
+
+    def _captcha_visible(self, page) -> bool:
+        for sel in CAPTCHA_FRAMES:
+            loc = page.locator(sel)
+            for i in range(min(loc.count(), 3)):
+                try:
+                    bb = loc.nth(i).bounding_box()
+                    if loc.nth(i).is_visible() and bb and bb["width"] > 100 and bb["height"] > 100:
+                        return True
+                except Exception:
+                    continue
+        return False
+
+    def _load_combobox_options(self, page, fields: list[Field]) -> None:
+        for f in fields:
+            if f.type != "combobox" or f.options:
+                continue
+            try:
+                el = page.locator(f'[data-ja="{f.key}"]').first
+                el.click(timeout=3000)
+                page.wait_for_timeout(400)
+                opts = page.locator("[role=option]:visible")
+                f.options = [o.strip() for o in opts.all_inner_texts()[:300] if o.strip()]
+                page.keyboard.press("Escape")
+            except Exception:
+                pass
+
+    def _set_file(self, page, f: Field, path: Path) -> None:
+        page.locator(f'[data-ja="{f.key}"]').first.set_input_files(str(path))
+        page.wait_for_timeout(1500)
+
+    def _cover_letter_file(self, ctx: JobContext, name: str) -> Optional[Path]:
+        p = self.profile
+        text = None
+        if p.cover_letter_policy == "llm" and self.cover_letter_fn:
+            text = self.cover_letter_fn(ctx, p)
+        if not text and p.cover_letter_policy in ("llm", "template") and p.cover_letter_template:
+            text = p.cover_letter_template.format(company=ctx.company, title=ctx.title, name=p.full_name)
+        if not text and p.cover_letter_policy in ("llm", "template"):
+            from ..profile.coverletter import template_cover_letter  # grounded, no AI
+            text = template_cover_letter(ctx, p)
+        if not text:
+            return None
+        path = data_dir() / "exports" / f"cover_letter_{name}.pdf"
+        return text_to_pdf(text, path)
+
+    def _fill(self, page, f: Field, value: Any) -> bool:
+        sel = f'[data-ja="{f.key}"]'
+        try:
+            if f.type in ("text", "textarea", "email", "tel", "url", "number", "date"):
+                loc = page.locator(sel).first
+                loc.fill(str(value))
+                return loc.input_value() != ""
+            if f.type == "select":
+                page.locator(sel).first.select_option(label=str(value))
+                return True
+            if f.type == "checkbox":
+                page.locator(sel).first.set_checked(bool(value))
+                return True
+            if f.type in ("radio", "checkbox_group", "button_group"):
+                vals = value if isinstance(value, list) else [value]
+                ok = False
+                for v in vals:
+                    if v in f.options:
+                        idx = f.options.index(v)
+                        opt = page.locator(f'[data-ja-opt="{f.key}:{idx}"]').first
+                        if f.type == "button_group":
+                            opt.click()
+                        else:
+                            try:
+                                opt.check(timeout=3000)
+                            except Exception:
+                                opt.click(force=True)
+                        ok = True
+                return ok
+            if f.type == "combobox" and isinstance(value, list):
+                return all([self._fill(page, f, v) for v in value]) if value else False
+            if f.type == "combobox":
+                loc = page.locator(sel).first
+                loc.click()
+                loc.fill(str(value)[:60])
+                page.wait_for_timeout(1200)
+                opts = page.locator("[role=option]:visible")
+                texts = opts.all_inner_texts()
+                target = None
+                for i, t in enumerate(texts):
+                    if t.strip().lower() == str(value).strip().lower():
+                        target = i
+                        break
+                if target is None:
+                    for i, t in enumerate(texts):
+                        if str(value).strip().lower() in t.lower():
+                            target = i
+                            break
+                if target is None and texts:
+                    from ..profile.answers import choose_option
+                    pick = choose_option(texts, str(value))
+                    target = texts.index(pick) if pick else None
+                if target is None and not re.search(r"location|city", f.label, re.I) and len(str(value).split()) > 1:
+                    # searchable lists (schools): search by the most distinctive word, then match fuzzily
+                    from ..profile.answers import GENERIC_WORDS, choose_option
+                    word = next((w for w in re.findall(r"[A-Za-z]{3,}", str(value)) if w.lower() not in GENERIC_WORDS), None)
+                    if word:
+                        loc.fill(word)
+                        page.wait_for_timeout(1200)
+                        texts = opts.all_inner_texts()
+                        pick = choose_option(texts, str(value))
+                        target = texts.index(pick) if pick else None
+                if target is None and re.search(r"location|city|where .* (live|located|based)", f.label, re.I) \
+                        and "," in str(value):
+                    # Location autocompletes list e.g. "Hoboken, New Jersey, United States": type the city
+                    # and pick the suggestion with the same city and state.
+                    city, st = [x.strip() for x in str(value).split(",", 1)]
+                    loc.fill(city)
+                    page.wait_for_timeout(1500)
+                    texts = opts.all_inner_texts()
+                    names = {st.lower(), US_STATES.get(st.upper(), "").lower()} - {""}
+                    for i, t in enumerate(texts):
+                        tl = t.lower()
+                        if city.lower() in tl and any(re.search(r"\b" + re.escape(n) + r"\b", tl) for n in names):
+                            target = i
+                            break
+                if target is None:
+                    page.keyboard.press("Escape")
+                    return False
+                opts.nth(target).click()
+                page.wait_for_timeout(300)
+                return True
+        except Exception as e:
+            log.info("fill failed for %s: %s", f.label[:60], e)
+            return False
+        return False
+
+    def _verify(self, page, prof: AtsProfile, before_url: str, shot: str, filled, cover, resume_id) -> ApplyResult:
+        deadline = time.time() + 25
+        while time.time() < deadline:
+            page.wait_for_timeout(1500)
+            url = page.url
+            try:
+                body = page.inner_text("body")[:20000]
+            except Exception:
+                body = ""
+            if any(re.search(rx, url) for rx in prof.success_url) or any(re.search(rx, body, re.I) for rx in prof.success_text):
+                page.screenshot(path=shot, full_page=True)
+                conf = None
+                m = re.search(r"(confirmation|reference|application) (number|id|#)[:\s]*([A-Z0-9-]{4,})", body, re.I)
+                if m:
+                    conf = m.group(3)
+                return ApplyResult(JobStatus.SUBMITTED_CONFIRMED, "confirmation shown",
+                                   confirmation=conf or f"confirmation page: {url[:150]}", fields=filled,
+                                   screenshot=shot, cover_letter_generated=cover, resume_version=resume_id)
+            if self._captcha_visible(page):
+                page.screenshot(path=shot, full_page=True)
+                return ApplyResult(JobStatus.BLOCKED, "CAPTCHA challenge after submit (not bypassed)",
+                                   fields=filled, screenshot=shot, resume_version=resume_id)
+            if url == before_url and INVALID_TEXT.search(body) and page.locator("[aria-invalid=true]").count():
+                page.screenshot(path=shot, full_page=True)
+                return ApplyResult(JobStatus.NEEDS_REVIEW, "form rejected input (validation errors)", fields=filled,
+                                   screenshot=shot, questions=[{"label": "validation errors on submit", "reason": "see screenshot"}])
+        page.screenshot(path=shot, full_page=True)
+        return ApplyResult(JobStatus.SUBMISSION_UNCERTAIN, "no confirmation detected after submit", fields=filled,
+                           screenshot=shot, cover_letter_generated=cover, resume_version=resume_id)

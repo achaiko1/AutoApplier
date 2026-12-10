@@ -1,0 +1,315 @@
+"""The processing pipeline:
+discover -> normalize/dedupe -> qualify -> resolve to employer ATS -> prioritize ->
+apply (fill, validate, submit, verify) -> persist -> sync tracker.
+
+Every step persists its state in SQLite, so a restart resumes where it stopped.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from .config import ConfigStore, Settings
+from .db import DB, iso, parse_iso
+from .http import Http
+from .models import JobStatus, RawJob, utcnow
+from .profile.answers import AnswerEngine, JobContext
+from .profile.llm import LLM
+from .qualify.geo import Geocoder
+from .qualify.scoring import Qualifier
+from .qualify.titles import TitleMatcher
+from .resolver import Resolver
+from .sources import REGISTRY, SourceContext, parse_ats_url
+from .tracking.sheets import Tracker, app_id
+
+log = logging.getLogger("job_agent.pipeline")
+SUBMITTABLE = {"greenhouse", "lever", "ashby"}
+
+
+def form_url(r) -> str:
+    """The URL of the employer's actual application form (computed at apply time, because
+    re-discovery refreshes apply_url with whatever the source lists)."""
+    ats, slug, jid, url = r["ats"], r["ats_company"], r["ats_job_id"], r["apply_url"] or r["url"]
+    if ats == "greenhouse" and slug and jid:
+        return f"https://job-boards.greenhouse.io/embed/job_app?for={slug}&token={jid}"
+    if ats == "ashby" and slug and jid:
+        return f"https://jobs.ashbyhq.com/{slug}/{jid}/application"
+    if ats == "lever" and slug and jid:
+        return f"https://jobs.lever.co/{slug}/{jid}/apply"
+    return url
+
+
+class Pipeline:
+    def __init__(self, store: Optional[ConfigStore] = None, db: Optional[DB] = None):
+        self.store = store or ConfigStore()
+        self.db = db or DB()
+        self.http = Http(rps_per_host=self.settings.rate_limits.discovery_requests_per_second)
+        self.resolver = Resolver(self.http, self.store)
+
+    @property
+    def settings(self) -> Settings:
+        return self.store.settings()
+
+    # ------------------------------------------------------------------ control state
+    def state(self) -> str:
+        return self.db.get_state("run_state", "stopped")
+
+    def set_state(self, s: str) -> None:
+        self.db.set_state("run_state", s)
+        self.db.log("control", f"state -> {s}")
+
+    def killed(self) -> bool:
+        return (self.store.root / "KILL").exists() or self.state() == "stopped"
+
+    # ------------------------------------------------------------------ discovery
+    def discover(self, only: Optional[list[str]] = None) -> dict:
+        s = self.settings
+        tm = TitleMatcher(s.titles.families, s.titles.exclude_keywords, s.titles.extra_include_patterns)
+        found_boards: list[tuple[str, str, str]] = []
+        ctx = SourceContext(http=self.http, store=self.store, settings=s, title_filter=tm.quick_filter,
+                            on_ats_found=lambda a, slug, name: found_boards.append((a, slug, name)),
+                            max_age_days=s.freshness.max_age_days)
+        summary = {}
+        last_runs = self.db.get_state("source_last_run", {})
+        for sid, cls in REGISTRY.items():
+            toggle = s.sources.get(sid)
+            if only and sid not in only:
+                continue
+            if not only and (toggle is not None and not toggle.enabled):
+                continue
+            src = cls(ctx, (toggle.options if toggle else {}))
+            missing = src.missing_requirements()
+            if missing:
+                summary[sid] = {"skipped": f"needs {', '.join(missing)}"}
+                continue
+            min_int = float(src.options.get("min_interval_minutes", getattr(cls, "min_interval_minutes", 0)))
+            last = parse_iso(last_runs.get(sid))
+            if not only and min_int and last and utcnow() - last < timedelta(minutes=min_int):
+                summary[sid] = {"skipped": "rate interval"}
+                continue
+            started = iso(utcnow())
+            n = new = 0
+            err = None
+            try:
+                for raw in src.fetch():
+                    n += 1
+                    _, is_new = self.db.upsert_job(raw)
+                    new += int(is_new)
+            except Exception as e:
+                err = f"{type(e).__name__}: {e}"
+                log.warning("source %s failed: %s", sid, err)
+            self.db.x("INSERT INTO source_runs(source,started_at,finished_at,ok,found,new,error) VALUES(?,?,?,?,?,?,?)",
+                      (sid, started, iso(utcnow()), int(err is None), n, new, err))
+            last_runs[sid] = started
+            summary[sid] = {"found": n, "new": new, **({"error": err[:200]} if err else {}), **ctx.stats.get(sid, {})}
+        self.db.set_state("source_last_run", last_runs)
+        added = sum(self.store.add_company(a, slug, name, note="found in HN Who Is Hiring") for a, slug, name in found_boards)
+        if added:
+            summary["registry"] = {"boards_added": added}
+        self.db.log("discover", json.dumps(summary)[:1900])
+        return summary
+
+    # ------------------------------------------------------------------ qualification
+    def qualify(self, limit: int = 5000) -> dict:
+        s = self.settings
+        prof = self.store.profile()
+        q = Qualifier(s, prof, Geocoder(self.db, online=s.location.geocode_online, http=self.http))
+        counts = {"qualified": 0, "rejected": 0, "skipped": 0}
+        rows = self.db.q("SELECT * FROM jobs WHERE status='DISCOVERED' AND duplicate_of IS NULL ORDER BY id LIMIT ?", (limit,))
+        for r in rows:
+            res = q.qualify(title=r["title"], description=r["description"], location=r["location"],
+                            workplace_type=r["workplace_type"], employment_type=r["employment_type"],
+                            posted_at=parse_iso(r["posted_at"]))
+            detail = res.to_dict()
+            upd = dict(score=res.score, score_detail=detail, geo_priority=res.geo_priority, geo_label=res.geo_label,
+                       seniority=res.seniority, workplace_type=r["workplace_type"] or res.workplace)
+            if not res.qualified:
+                self.db.update_job(r["id"], status=JobStatus.REJECTED.value, blocker="; ".join(res.reasons)[:500], **upd)
+                counts["rejected"] += 1
+                continue
+            ats, apply_url = r["ats"], r["apply_url"]
+            if not ats:
+                links = [r["apply_url"], r["url"]] + [o.get("link", "") for o in json.loads(r["extra"] or "{}").get("apply_options", [])]
+                hit = self.resolver.resolve(r["company"], r["title"], [l for l in links if l])
+                if hit:
+                    ats, slug, jid, apply_url = hit
+                    key = f"ats:{ats}:{slug.lower()}:{jid}"
+                    other = self.db.one("SELECT job_id FROM dedupe_keys WHERE key=?", (key,))
+                    if other and other[0] != r["id"]:
+                        self.db.update_job(r["id"], status=JobStatus.DUPLICATE.value, duplicate_of=other[0], **upd)
+                        self.db.x("UPDATE jobs SET sources=json_insert(sources,'$[#]',?) WHERE id=?", (r["source"], other[0]))
+                        continue
+                    self.db.x("INSERT OR IGNORE INTO dedupe_keys(key,job_id) VALUES(?,?)", (key, r["id"]))
+                    upd.update(ats=ats, ats_company=slug, ats_job_id=jid)
+            gh_slug = upd.get("ats_company") or r["ats_company"]
+            gh_id = upd.get("ats_job_id") or r["ats_job_id"]
+            if ats == "greenhouse" and gh_slug and gh_id:
+                # the embed form works even when the employer hosts its own careers page
+                apply_url = f"https://job-boards.greenhouse.io/embed/job_app?for={gh_slug}&token={gh_id}"
+            if not ats:
+                self.db.update_job(r["id"], status=JobStatus.SKIPPED.value,
+                                   blocker="no employer application form found for this listing", **upd)
+                counts["skipped"] += 1
+                continue
+            if ats not in SUBMITTABLE:
+                self.db.update_job(r["id"], status=JobStatus.UNSUPPORTED.value, apply_url=apply_url,
+                                   blocker=f"{ats} submissions not automated yet", **upd)
+                counts["skipped"] += 1
+                continue
+            self.db.update_job(r["id"], status=JobStatus.QUALIFIED.value, apply_url=apply_url, blocker=None, **upd)
+            self.db.enqueue("job", app_id(r["id"]), {"status": "QUALIFIED"})
+            counts["qualified"] += 1
+        self.db.log("qualify", json.dumps(counts))
+        return counts
+
+    def requalify_all(self) -> int:
+        """Re-run qualification after settings change (titles, regions, weights)."""
+        n = self.db.x("UPDATE jobs SET status='DISCOVERED' WHERE status IN ('REJECTED','QUALIFIED') AND duplicate_of IS NULL")
+        return n
+
+    # ------------------------------------------------------------------ queue
+    def queue(self, limit: int = 50) -> list:
+        s = self.settings
+        tiers = s.freshness.tiers_hours
+        return self.db.q(
+            """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL ORDER BY
+               COALESCE(geo_priority, 9),
+               CASE WHEN posted_at IS NULL THEN 9
+                    WHEN posted_at >= ? THEN 0 WHEN posted_at >= ? THEN 1 WHEN posted_at >= ? THEN 2 ELSE 3 END,
+               score DESC LIMIT ?""",
+            (iso(utcnow() - timedelta(hours=tiers[0])), iso(utcnow() - timedelta(hours=tiers[1])),
+             iso(utcnow() - timedelta(hours=tiers[2])), limit))
+
+    def _tz_offset(self) -> float:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo(self.settings.timezone)).utcoffset().total_seconds() / 3600
+
+    def submitted_today(self) -> int:
+        return self.db.count_today(("SUBMITTED_CONFIRMED", "SUBMISSION_UNCERTAIN"), self._tz_offset())
+
+    # ------------------------------------------------------------------ apply
+    def run_applications(self, limit: int, live: Optional[bool] = None, stop_check=lambda: False) -> dict:
+        s = self.settings
+        live = s.live_mode if live is None else live
+        prof = self.store.profile()
+        llm = LLM()
+        if llm.waiting():
+            return {"attempted": 0, "note": f"waiting for Claude usage limit to reset ({llm.waiting()['until']})"}
+        engine = AnswerEngine(prof, generator=llm.generate if llm.configured else None,
+                              classifier=llm.classify if llm.configured else None)
+        from .apply.worker import BrowserWorker  # playwright imported lazily
+        out = {"attempted": 0}
+        remaining = s.daily_limit - self.submitted_today() if live else limit
+        if remaining <= 0:
+            return {"attempted": 0, "note": "daily limit reached"}
+        todo = self.queue(limit=max(limit * 3, 30))
+        if not todo:
+            return out
+        last_host: dict[str, float] = self.db.get_state("last_submit_by_host", {})
+        with BrowserWorker(prof, engine, cover_letter_fn=llm.cover_letter if llm.configured else None,
+                           experience_years=prof.professional_experience_years) as worker:
+            for r in todo:
+                if out["attempted"] >= min(limit, remaining) or stop_check():
+                    break
+                if llm.waiting():  # subscription/budget limit hit mid-run: pause until reset
+                    out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
+                    break
+                if self.db.already_applied(r["company"], r["title"],
+                                           f"ats:{r['ats']}:{(r['ats_company'] or '').lower()}:{r['ats_job_id']}"):
+                    self.db.update_job(r["id"], status=JobStatus.SKIPPED.value, blocker="already applied")
+                    continue
+                if live:
+                    per_co = self.db.one("SELECT count(*) FROM jobs WHERE lower(company)=lower(?) AND status IN "
+                                         "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at>=?",
+                                         (r["company"], iso(utcnow() - timedelta(hours=24))))[0]
+                    if per_co >= s.rate_limits.per_company_daily:
+                        continue
+                    host = r["ats"] or ""
+                    wait = last_host.get(host, 0) + s.rate_limits.per_host_min_seconds - time.time()
+                    if wait > 0:
+                        time.sleep(min(wait, 120))
+                ctx = JobContext(company=r["company"], title=r["title"], location=r["location"],
+                                 description=r["description"] or "", geo_priority=r["geo_priority"])
+                llm.begin_application()
+                override = None
+                if s.tailor_resume and prof.experience and prof.default_resume():
+                    try:
+                        from .profile.tailor import tailored_resume
+                        path, t = tailored_resume(prof, app_id(r["id"]), r["company"], r["title"],
+                                                  r["description"] or "", llm)
+                        override = (path, f"tailored-{t.method}:{path.name}")
+                    except Exception as e:
+                        log.warning("tailoring failed, using base resume: %s", e)
+                if llm.waiting():  # limit hit while tailoring: leave this job queued, try after reset
+                    out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
+                    break
+                aid = self.db.start_attempt(r["id"], "live" if live else "dry")
+                res = worker.apply(url=form_url(r), ctx=ctx, live=live,
+                                   on_submit_click=lambda: self.db.mark_submit_clicked(aid),
+                                   shot_name=f"{app_id(r['id'])}_{aid}", resume_override=override)
+                self.db.finish_attempt(aid, res.status, res.reason, res.questions, res.fields, res.confirmation,
+                                       res.screenshot)
+                status = res.status
+                if status == JobStatus.NEEDS_REVIEW and llm.waiting():
+                    # the open question may only have failed because Claude hit its limit: retry after reset
+                    self.db.update_job(r["id"], status=JobStatus.QUALIFIED.value, blocker="waiting for Claude limit reset")
+                    out["requeued_for_limit"] = out.get("requeued_for_limit", 0) + 1
+                    break
+                if status == JobStatus.FAILED_RETRYABLE and (r["attempts"] or 0) + 1 >= s.max_attempts:
+                    status = JobStatus.FAILED
+                upd = dict(status=(JobStatus.QUALIFIED.value if status == JobStatus.FAILED_RETRYABLE else status.value),
+                           blocker=(res.reason if status not in (JobStatus.SUBMITTED_CONFIRMED, JobStatus.DRY_RUN_OK) else None),
+                           resume_version=res.resume_version, cover_letter_generated=int(res.cover_letter_generated),
+                           resume_path=str(override[0]) if override else None)
+                if status in (JobStatus.SUBMITTED_CONFIRMED, JobStatus.SUBMISSION_UNCERTAIN):
+                    upd.update(applied_at=iso(utcnow()), confirmation=res.confirmation)
+                    last_host[r["ats"] or ""] = time.time()
+                    self.db.set_state("last_submit_by_host", last_host)
+                self.db.update_job(r["id"], **upd)
+                self.db.enqueue("job", app_id(r["id"]), {"status": status.value})
+                self.db.log("apply", f"{app_id(r['id'])} {r['company']} | {r['title']}: {status.value} {res.reason}",
+                            job_id=r["id"])
+                out["attempted"] += 1
+                out[status.value] = out.get(status.value, 0) + 1
+        return out
+
+    def requeue_reviews(self) -> int:
+        """After the candidate answers review questions, retry those applications."""
+        return self.db.x("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'") or 0
+
+    def enable_live(self) -> None:
+        s = self.settings
+        s.live_mode = True
+        self.store.save_settings(s)
+        # jobs completed in dry run should now actually be submitted
+        self.db.x("UPDATE jobs SET status='QUALIFIED' WHERE status='DRY_RUN_OK'")
+        self.db.log("control", "LIVE MODE ENABLED")
+
+    def disable_live(self) -> None:
+        s = self.settings
+        s.live_mode = False
+        self.store.save_settings(s)
+        self.db.log("control", "live mode disabled (dry run)")
+
+    def sync(self) -> dict:
+        s = self.settings
+        return Tracker(self.db, s.timezone, s.sheets_spreadsheet_name).sync()
+
+    # ------------------------------------------------------------------ one full cycle
+    def cycle(self, stop_check=lambda: False) -> dict:
+        out = {"discover": self.discover(), "qualify": self.qualify()}
+        if not stop_check():
+            s = self.settings
+            per_cycle = max(1, min(25, s.daily_limit))
+            try:
+                out["apply"] = self.run_applications(per_cycle, stop_check=stop_check)
+            except Exception as e:
+                log.exception("apply phase failed")
+                out["apply"] = {"error": str(e)[:300]}
+        out["sync"] = self.sync()
+        self.db.set_state("last_cycle", {"at": iso(utcnow()), "summary": json.loads(json.dumps(out, default=str))})
+        return out

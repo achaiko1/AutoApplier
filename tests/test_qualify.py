@@ -1,0 +1,100 @@
+import pytest
+
+from job_agent.config import LocationSettings, SenioritySettings, Settings
+from job_agent.qualify.eligibility import evaluate, required_years
+from job_agent.qualify.titles import TitleMatcher
+
+
+@pytest.fixture(scope="module")
+def tm():
+    s = Settings()
+    return TitleMatcher(s.titles.families or None, s.titles.exclude_keywords or None)
+
+
+@pytest.mark.parametrize("title", [
+    "Software Engineer", "Software Engineer, New Grad", "Junior Backend Engineer", "C++ Developer",
+    "Software Engineer I", "Associate Software Engineer", "AI Engineer", "Full Stack Engineer",
+    "Software Engineer II",
+])
+def test_target_titles_match(tm, title):
+    m = tm.match(title)
+    assert m.family is not None and not m.excluded_by, (title, m)
+
+
+@pytest.mark.parametrize("title", [
+    "Senior Software Engineer", "Staff Engineer", "Principal Software Engineer", "Engineering Manager",
+    "Software Engineer 3", "Software Engineer III", "Director of Engineering", "Account Executive",
+])
+def test_senior_or_unrelated_titles_rejected(tm, title):
+    m = tm.match(title)
+    assert m.family is None or m.excluded_by, (title, m)
+
+
+@pytest.mark.parametrize("text,req", [
+    ("Requirements: 2+ years of experience in software development.", 2),
+    ("You have 0-2 years of professional experience.", 0),
+    ("Minimum of three years of experience with Python.", 3),
+    ("Our founder spent 18 years at Google before starting the company.", None),
+    ("The firm was founded 20 years ago in Chicago.", None),
+    ("We have been building for 10 years.", None),
+])
+def test_required_years(text, req):
+    assert required_years(text)[0] == req
+
+
+def test_stretch_two_to_three_years_allowed(tm):
+    d = "Requirements: 3+ years of experience building backend services."
+    e = evaluate("Software Engineer", tm.match("Software Engineer"), d, None, SenioritySettings())
+    assert e.eligible, e.reasons
+
+
+def test_five_years_rejected(tm):
+    d = "Requirements: 5+ years of experience building backend services."
+    e = evaluate("Software Engineer", tm.match("Software Engineer"), d, None, SenioritySettings())
+    assert not e.eligible
+
+
+def test_clearance_required_rejected(tm, profile):
+    d = "Must hold an active TS/SCI security clearance."
+    e = evaluate("Software Engineer", tm.match("Software Engineer"), d, None, SenioritySettings(), profile)
+    assert not e.eligible
+
+
+# ---------------------------------------------------------------- geography
+@pytest.fixture(scope="module")
+def geo():
+    from job_agent.qualify.geo import Geocoder
+    return Geocoder(db=None, online=False)
+
+
+def _loc():
+    from job_agent.config import ConfigStore
+    return ConfigStore().settings().location
+
+
+@pytest.mark.parametrize("loc,prio", [
+    ("New York, NY", 1), ("Manhattan, New York", 1), ("Jersey City, NJ", 2), ("Hoboken, NJ", 2),
+    ("Stamford, CT", 3),
+])
+def test_location_priorities(geo, loc, prio):
+    from job_agent.qualify.geo import evaluate_location
+    r = evaluate_location(loc, None, "", _loc(), geo)
+    assert r.priority == prio, (loc, r)
+
+
+def test_remote_us_is_priority_four(geo):
+    from job_agent.qualify.geo import evaluate_location
+    r = evaluate_location("Remote - US", "remote", "", _loc(), geo)
+    assert r.priority == 4 and not r.excluded
+
+
+def test_far_onsite_not_preferred(geo):
+    from job_agent.qualify.geo import evaluate_location
+    r = evaluate_location("San Francisco, CA", None, "", _loc(), geo)
+    assert r.priority is None or r.priority > 4 or r.excluded
+
+
+def test_non_us_excluded(geo):
+    from job_agent.qualify.geo import evaluate_location
+    r = evaluate_location("London, United Kingdom", None, "", _loc(), geo)
+    assert r.excluded or r.priority is None

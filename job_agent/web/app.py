@@ -1,0 +1,306 @@
+"""Dashboard + JSON API (FastAPI). Binds to localhost by default.
+
+Set JOB_AGENT_DASHBOARD_TOKEN to require `Authorization: Bearer <token>` (or
+?token=) when exposing it beyond localhost (e.g. on a server).
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+
+from ..config import Profile, Settings, data_dir
+from ..db import iso
+from ..models import utcnow
+from ..pipeline import Pipeline
+from ..profile.answers import norm_q
+from ..scheduler import Scheduler
+from ..sources import REGISTRY
+from ..sources.catalog import CATALOG
+
+STATIC = Path(__file__).parent / "static"
+
+
+def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
+    app = FastAPI(title="Job Agent", docs_url=None, redoc_url=None)
+    token = os.environ.get("JOB_AGENT_DASHBOARD_TOKEN")
+
+    def auth(request: Request) -> None:
+        if not token:
+            return
+        got = request.headers.get("authorization", "").removeprefix("Bearer ").strip() or request.query_params.get("token")
+        if got != token:
+            raise HTTPException(401, "unauthorized")
+
+    @app.get("/", response_class=HTMLResponse)
+    def index() -> str:
+        return (STATIC / "index.html").read_text()
+
+    # ---------------------------------------------------------------- status & control
+    @app.get("/api/status", dependencies=[Depends(auth)])
+    def status() -> dict:
+        s = p.settings
+        counts = {r["status"]: r["n"] for r in p.db.q("SELECT status, count(*) n FROM jobs GROUP BY status")}
+        att = p.db.one("SELECT count(*) FROM attempts")[0]
+        ok = counts.get("SUBMITTED_CONFIRMED", 0)
+        fails = sum(counts.get(k, 0) for k in ("FAILED", "BLOCKED", "SUBMISSION_UNCERTAIN"))
+        events = [dict(r) for r in p.db.q("SELECT ts, level, kind, message, job_id FROM events ORDER BY id DESC LIMIT 40")]
+        return {"state": p.state(), "live_mode": s.live_mode, "daily_limit": s.daily_limit,
+                "submitted_today": p.submitted_today(), "counts": counts, "attempts": att,
+                "success_rate": round(100 * ok / (ok + fails), 1) if ok + fails else None,
+                "next_cycle_at": p.db.get_state("next_cycle_at"), "last_cycle": p.db.get_state("last_cycle"),
+                "busy": bool(sched and sched.busy), "events": events, "kill_file": (p.store.root / "KILL").exists(),
+                "scan_interval_minutes": s.scan_interval_minutes, "ai": _ai_status(s)}
+
+    def _ai_status(s) -> dict:
+        from ..profile.llm import LLM, limit_state
+        from ..usage import today
+        llm = LLM(s.llm, s.api_budget.max_llm_calls_per_application)
+        t = today()
+        return {"backend": s.llm.backend, "ready": llm.configured, "on_limit": s.llm.on_limit,
+                "limited_until": limit_state().get("until"), "limit_reason": limit_state().get("reason"),
+                "calls_today": t["day"].get("calls", 0), "usd_today": t["day"].get("usd", 0.0),
+                "usd_month": t["month"].get("usd", 0.0), "daily_cap_usd": s.api_budget.anthropic_daily_usd,
+                "monthly_cap_usd": s.api_budget.anthropic_monthly_usd}
+
+    @app.post("/api/control", dependencies=[Depends(auth)])
+    def control(action: str = Body(..., embed=True)) -> dict:
+        if action in ("start", "pause", "stop"):
+            p.set_state({"start": "running", "pause": "paused", "stop": "stopped"}[action])
+            if action == "start" and sched:
+                sched.poke()
+        elif action == "run_now":
+            if p.state() == "stopped":
+                p.set_state("paused")  # discovery only until started
+            sched and sched.poke()
+        elif action == "requalify":
+            p.requalify_all()
+            sched and sched.poke()
+        else:
+            raise HTTPException(400, "unknown action")
+        return {"ok": True, "state": p.state()}
+
+    @app.post("/api/live", dependencies=[Depends(auth)])
+    def live(enabled: bool = Body(...), confirm: str = Body("")) -> dict:
+        if enabled:
+            if confirm != "SUBMIT REAL APPLICATIONS":
+                raise HTTPException(400, "type the confirmation phrase to enable live mode")
+            p.enable_live()
+        else:
+            p.disable_live()
+        return {"live_mode": p.settings.live_mode}
+
+    # ---------------------------------------------------------------- jobs
+    @app.get("/api/jobs", dependencies=[Depends(auth)])
+    def jobs(status: str = "", q: str = "", limit: int = 100, offset: int = 0) -> dict:
+        where, args = ["duplicate_of IS NULL"], []
+        if status:
+            st = status.split(",")
+            where.append(f"status IN ({','.join('?' * len(st))})")
+            args += st
+        if q:
+            where.append("(company LIKE ? OR title LIKE ? OR location LIKE ?)")
+            args += [f"%{q}%"] * 3
+        w = " AND ".join(where)
+        total = p.db.one(f"SELECT count(*) FROM jobs WHERE {w}", args)[0]
+        rows = p.db.q(f"SELECT id, company, title, location, status, score, geo_priority, geo_label, posted_at, "
+                      f"first_seen_at, applied_at, ats, apply_url, url, blocker, sources, workplace_type, seniority, "
+                      f"resume_path FROM jobs WHERE {w} ORDER BY COALESCE(applied_at, first_seen_at) DESC, score DESC "
+                      f"LIMIT ? OFFSET ?", (*args, limit, offset))
+        return {"total": total, "jobs": [dict(r) for r in rows]}
+
+    @app.get("/api/jobs/{job_id}", dependencies=[Depends(auth)])
+    def job(job_id: int) -> dict:
+        r = p.db.job(job_id)
+        if not r:
+            raise HTTPException(404)
+        d = dict(r)
+        d["score_detail"] = json.loads(d.get("score_detail") or "null")
+        d["attempts_log"] = [dict(a) | {"questions": json.loads(a["questions"] or "[]"), "fields": json.loads(a["fields"] or "[]")}
+                             for a in p.db.q("SELECT * FROM attempts WHERE job_id=? ORDER BY id DESC", (job_id,))]
+        return d
+
+    @app.post("/api/jobs/{job_id}/action", dependencies=[Depends(auth)])
+    def job_action(job_id: int, action: str = Body(..., embed=True), value: str = Body("", embed=True)) -> dict:
+        if action == "skip":
+            p.db.update_job(job_id, status="SKIPPED", blocker="skipped from dashboard")
+        elif action == "requeue":
+            p.db.update_job(job_id, status="QUALIFIED")
+        elif action == "mark_submitted":  # manual verification of an uncertain submission
+            p.db.update_job(job_id, status="SUBMITTED_CONFIRMED", confirmation="verified manually",
+                            applied_at=p.db.job(job_id)["applied_at"] or iso(utcnow()))
+        elif action == "interview":
+            p.db.update_job(job_id, interview_status=value)
+        elif action == "notes":
+            p.db.update_job(job_id, notes=value)
+        else:
+            raise HTTPException(400)
+        p.db.enqueue("job", f"APP-{job_id:06d}", {"action": action})
+        return {"ok": True}
+
+    # ---------------------------------------------------------------- review queue (exceptions only)
+    @app.get("/api/review", dependencies=[Depends(auth)])
+    def review() -> dict:
+        out, questions = [], {}
+        for r in p.db.q("SELECT j.id, j.company, j.title, j.location, j.status, j.blocker, j.apply_url, a.questions, a.screenshot "
+                        "FROM jobs j LEFT JOIN attempts a ON a.id = (SELECT max(id) FROM attempts WHERE job_id=j.id) "
+                        "WHERE j.status IN ('NEEDS_REVIEW','SUBMISSION_UNCERTAIN') ORDER BY j.updated_at DESC LIMIT 300"):
+            qs = json.loads(r["questions"] or "[]")
+            out.append(dict(r) | {"questions": qs})
+            for q in qs:
+                k = norm_q(q.get("label", ""))
+                if k:
+                    e = questions.setdefault(k, {"label": q.get("label"), "options": q.get("options", []),
+                                                 "reason": q.get("reason"), "count": 0, "type": q.get("type")})
+                    e["count"] += 1
+        common = sorted(questions.values(), key=lambda x: -x["count"])
+        return {"jobs": out, "questions": common}
+
+    @app.post("/api/review/answer", dependencies=[Depends(auth)])
+    def answer(label: str = Body(...), answer: str = Body(...), requeue: bool = Body(True)) -> dict:
+        prof = p.store.profile()
+        prof.saved_answers[norm_q(label)] = answer
+        p.store.save_profile(prof)
+        n = p.requeue_reviews() if requeue else 0
+        return {"ok": True, "requeued": n}
+
+    # ---------------------------------------------------------------- settings & profile
+    @app.get("/api/settings", dependencies=[Depends(auth)])
+    def get_settings() -> dict:
+        return p.settings.model_dump(mode="json")
+
+    @app.put("/api/settings", dependencies=[Depends(auth)])
+    def put_settings(data: dict = Body(...)) -> dict:
+        cur = p.settings
+        data["live_mode"] = cur.live_mode  # live mode only via /api/live
+        s = Settings.model_validate(data)
+        p.store.save_settings(s)
+        return {"ok": True}
+
+    @app.get("/api/profile", dependencies=[Depends(auth)])
+    def get_profile() -> dict:
+        d = p.store.profile().model_dump(mode="json")
+        d["resume_text"] = d["resume_text"][:2000]
+        return d
+
+    @app.put("/api/profile", dependencies=[Depends(auth)])
+    def put_profile(data: dict = Body(...)) -> dict:
+        cur = p.store.profile().model_dump(mode="json")
+        data["resume_text"] = cur["resume_text"]  # managed by uploads
+        data["resumes"] = cur["resumes"]
+        p.store.save_profile(Profile.model_validate(data))
+        return {"ok": True}
+
+    @app.post("/api/resume", dependencies=[Depends(auth)])
+    async def upload_resume(file: UploadFile = File(...), label: str = Form("default")) -> dict:
+        from ..profile.resume import add_resume
+        suffix = Path(file.filename or "resume.pdf").suffix.lower()
+        if suffix not in (".pdf", ".docx", ".txt"):
+            raise HTTPException(400, "PDF, DOCX or TXT only")
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            shutil.copyfileobj(file.file, tmp)
+        rv = add_resume(p.store, Path(tmp.name), label)
+        os.unlink(tmp.name)
+        return rv.model_dump()
+
+    @app.post("/api/resume/default", dependencies=[Depends(auth)])
+    def default_resume(id: str = Body(..., embed=True)) -> dict:
+        prof = p.store.profile()
+        for r in prof.resumes:
+            r.default = r.id == id
+        p.store.save_profile(prof)
+        return {"ok": True}
+
+    @app.get("/files/resume/{job_id}", dependencies=[Depends(auth)])
+    def tailored_file(job_id: int):
+        r = p.db.job(job_id)
+        if not r or not r["resume_path"] or not Path(r["resume_path"]).exists():
+            raise HTTPException(404)
+        return FileResponse(r["resume_path"], media_type="application/pdf")
+
+    @app.get("/files/screenshot/{name}", dependencies=[Depends(auth)])
+    def screenshot(name: str):
+        f = (data_dir() / "screenshots" / Path(name).name)
+        if not f.exists():
+            raise HTTPException(404)
+        return FileResponse(f)
+
+    # ---------------------------------------------------------------- sources
+    @app.get("/api/sources", dependencies=[Depends(auth)])
+    def sources() -> dict:
+        s = p.settings
+        last = {r["source"]: dict(r) for r in p.db.q(
+            "SELECT source, max(started_at) started_at, found, new, ok, error FROM source_runs GROUP BY source")}
+        adapters = []
+        for sid, cls in REGISTRY.items():
+            t = s.sources.get(sid)
+            adapters.append({"id": sid, "name": cls.name, "kind": cls.kind, "category": cls.category, "notes": cls.notes,
+                             "enabled": t.enabled if t else cls.default_enabled,
+                             "missing": [k for k in cls.requires_env if not os.environ.get(k)],
+                             "last_run": last.get(sid)})
+        comps = p.store.companies()
+        return {"adapters": adapters, "catalog": CATALOG,
+                "registry": {k: len(v or []) for k, v in comps.items()}}
+
+    @app.get("/api/companies", dependencies=[Depends(auth)])
+    def companies() -> dict:
+        return p.store.companies()
+
+    @app.post("/api/companies", dependencies=[Depends(auth)])
+    def add_company(ats: str = Body(...), slug: str = Body(...), name: str = Body("")) -> dict:
+        if ats not in ("greenhouse", "lever", "ashby", "smartrecruiters", "workable"):
+            raise HTTPException(400, "unknown ATS")
+        jobs = p.resolver.board_jobs(ats, slug) if ats in ("greenhouse", "lever", "ashby") else [1]
+        if not jobs:
+            raise HTTPException(400, f"no open jobs found on {ats} board '{slug}'")
+        added = p.store.add_company(ats, slug, name or slug, note="added from dashboard")
+        return {"ok": True, "added": added, "jobs": len(jobs)}
+
+    @app.post("/api/geocode", dependencies=[Depends(auth)])
+    def geocode(q: str = Body(..., embed=True)) -> Any:
+        try:
+            res = p.http.get_json("https://nominatim.openstreetmap.org/search",
+                                  params={"q": q, "format": "json", "limit": 5, "polygon_geojson": 1,
+                                          "countrycodes": "us", "polygon_threshold": 0.005}, retries=1)
+        except Exception as e:
+            raise HTTPException(502, str(e))
+        out = []
+        for r in res:
+            g = r.get("geojson") or {}
+            poly = None
+            if g.get("type") == "Polygon":
+                poly = [[c[1], c[0]] for c in g["coordinates"][0]]
+            elif g.get("type") == "MultiPolygon":
+                biggest = max(g["coordinates"], key=lambda pg: len(pg[0]))
+                poly = [[c[1], c[0]] for c in biggest[0]]
+            if poly and len(poly) > 400:
+                step = len(poly) // 400 + 1
+                poly = poly[::step]
+            out.append({"name": r.get("display_name"), "lat": float(r["lat"]), "lon": float(r["lon"]), "polygon": poly})
+        return out
+
+    @app.get("/api/stats", dependencies=[Depends(auth)])
+    def stats() -> dict:
+        from ..tracking.sheets import STATS_COLUMNS, Tracker
+        t = Tracker(p.db, p.settings.timezone)
+        return {"columns": STATS_COLUMNS, "rows": t.daily_stats(30)}
+
+    @app.post("/api/sync", dependencies=[Depends(auth)])
+    def sync() -> dict:
+        return p.sync()
+
+    return app
+
+
+def run_server(p: Pipeline, host: str = "127.0.0.1", port: int = 8000, scheduler: bool = True) -> None:
+    import uvicorn
+    sched = Scheduler(p) if scheduler else None
+    if sched:
+        sched.start_thread()
+    uvicorn.run(create_app(p, sched), host=host, port=port, log_level="warning")

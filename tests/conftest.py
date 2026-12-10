@@ -1,0 +1,45 @@
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+
+@pytest.fixture(autouse=True)
+def data_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("JOB_AGENT_DATA_DIR", str(tmp_path / "data"))
+    for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+    return tmp_path / "data"
+
+
+def _disc(ans):
+    return {"answer": ans, "confirmed": True}
+
+
+@pytest.fixture
+def profile():
+    """A fictional candidate. Never put the real user's data in tests."""
+    from job_agent.config import Education, Experience, Profile
+    return Profile(
+        first_name="Test", last_name="Candidate", email="test@example.com", phone="(555) 010-0000",
+        city="Hoboken", state="NJ", postal_code="07030",
+        us_citizen=True, authorized_us=True, sponsorship_now=False, sponsorship_future=False,
+        willing_to_relocate_nyc=True, open_to_onsite=True, open_to_hybrid=True, open_to_remote=True,
+        over_18=True, security_clearance=None, earliest_start_date="Immediately",
+        professional_experience_years=0.0,
+        disclosures={"criminal_record": _disc(False), "previously_terminated": _disc(False),
+                     "non_compete": _disc(False), "related_to_employee": _disc(False),
+                     "background_check_consent": _disc(True), "sms_consent": _disc(True),
+                     "has_no_clearance": _disc(True)},
+        education=[Education(school="Example University", degree="Bachelor of Science", field="Computer Science",
+                             graduation="2026-05", gpa="3.5")],
+        experience=[Experience(company="Acme Trading", title="Software Engineer Intern",
+                               start="2025-06", end="2025-08",
+                               bullets=["Built a C++ market data handler processing 2M messages per second with <1ms latency.",
+                                        "Wrote Python tooling that cut deploy time by 40%."])],
+        skills=["C++", "Python", "SQL", "Linux", "Git"],
+    )

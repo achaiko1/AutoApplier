@@ -1,0 +1,257 @@
+"""Location parsing, geocoding and region matching (point-in-polygon / radius).
+
+Regions are user-defined (drawn on the dashboard map). Nothing here assumes NYC.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+from shapely.geometry import Point, Polygon
+
+from ..config import LocationSettings, Region
+
+_GAZ = json.loads((Path(__file__).resolve().parent.parent / "data" / "gazetteer.json").read_text())
+PLACES: dict[str, list[float]] = _GAZ["places"]
+ALIASES: dict[str, str] = _GAZ["aliases"]
+STATES: dict[str, str] = _GAZ["states"]
+STATE_BY_NAME = {v.lower(): k for k, v in STATES.items()}
+NON_US = set(_GAZ["non_us"])
+
+REMOTE_RX = re.compile(r"\b(remote|anywhere|work from home|wfh|distributed|telecommute|virtual)\b", re.I)
+HYBRID_RX = re.compile(r"\bhybrid\b", re.I)
+US_RX = re.compile(r"\b(us|usa|u\.s\.a?\.?|united states|america|north america|us only|us-based|nationwide)\b", re.I)
+SPLIT_RX = re.compile(r"\s*(?:;|\||\n|/| or |•| and (?=[A-Z]))\s*")
+NOISE_RX = re.compile(r"\((hq|headquarters|office|in[- ]office|on[- ]?site|onsite|hybrid|remote[^)]*)\)|"
+                      r"\b(hq|headquarters|office|in[- ]office|on[- ]?site|onsite|hybrid)\b|^\s*-\s*|\s*-\s*$", re.I)
+
+
+@dataclass
+class Place:
+    label: str
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    state: Optional[str] = None
+    country: str = "US"  # "US", "non-US" or "unknown"
+    remote: bool = False
+    remote_scope: str = ""  # "us" | "non-us" | "states:NY,NJ" | "unspecified"
+
+
+@dataclass
+class GeoResult:
+    priority: Optional[int]  # best (lowest) matching priority, None = outside all regions
+    label: str
+    score: float  # 0..1 geography component
+    places: list[Place] = field(default_factory=list)
+    workplace: str = "unknown"  # onsite | hybrid | remote | unknown
+    excluded: bool = False
+    reason: str = ""
+
+
+def haversine_km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    lat1, lon1, lat2, lon2 = map(math.radians, (*a, *b))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 6371 * 2 * math.asin(math.sqrt(h))
+
+
+def region_contains(r: Region, lat: float, lon: float) -> bool:
+    if r.kind == "circle" and r.center:
+        return haversine_km((lat, lon), (r.center[0], r.center[1])) <= r.radius_km
+    if r.kind == "polygon" and len(r.coordinates) >= 3:
+        # coordinates stored [lat, lon]; shapely uses (x=lon, y=lat)
+        return Polygon([(c[1], c[0]) for c in r.coordinates]).buffer(1e-9).contains(Point(lon, lat))
+    return False
+
+
+class Geocoder:
+    """Offline gazetteer first; optional OSM Nominatim fallback (1 req/s, cached in SQLite)."""
+
+    def __init__(self, db=None, online: bool = False, http=None):
+        self.db = db
+        self.online = online and http is not None
+        self.http = http
+        self._lock = threading.Lock()
+        self._last = 0.0
+
+    def lookup(self, city: str, state: Optional[str]) -> Optional[tuple[float, float, Optional[str]]]:
+        c = re.sub(r"[^a-z .'-]", "", city.lower()).strip()
+        c = re.sub(r"\s+", " ", c)
+        if c in ALIASES:
+            k = ALIASES[c]
+            lat, lon = PLACES[k]
+            return lat, lon, k.split("|")[1]
+        if state and f"{c}|{state}" in PLACES:
+            lat, lon = PLACES[f"{c}|{state}"]
+            return lat, lon, state
+        if not state:
+            hits = [k for k in PLACES if k.split("|")[0] == c]
+            if len(hits) == 1 or (hits and c == "new york"):
+                k = "new york|NY" if c == "new york" else hits[0]
+                lat, lon = PLACES[k]
+                return lat, lon, k.split("|")[1]
+        return self._online(f"{city}, {state}, USA" if state else f"{city}, USA", state)
+
+    def _online(self, query: str, state: Optional[str]) -> Optional[tuple[float, float, Optional[str]]]:
+        key = query.lower()
+        if self.db is not None:
+            r = self.db.one("SELECT lat, lon, label FROM geocache WHERE query=?", (key,))
+            if r:
+                return (r["lat"], r["lon"], r["label"] or state) if r["lat"] is not None else None
+        if not self.online:
+            return None
+        with self._lock:
+            wait = self._last + 1.1 - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            self._last = time.monotonic()
+        try:
+            res = self.http.get_json("https://nominatim.openstreetmap.org/search",
+                                     params={"q": query.replace(", USA", ""), "format": "json", "limit": 1,
+                                             "addressdetails": 1}, retries=1)
+            if res and (res[0].get("address") or {}).get("country_code") != "us":
+                res = []  # a foreign city: never map it onto a US region
+        except Exception:
+            return None
+        out = None
+        if res:
+            st = None
+            iso = (res[0].get("address") or {}).get("ISO3166-2-lvl4", "")
+            if iso.startswith("US-"):
+                st = iso[3:]
+            out = (float(res[0]["lat"]), float(res[0]["lon"]), st or state)
+        if self.db is not None:
+            from ..db import iso as _iso
+            from ..models import utcnow
+            self.db.x("INSERT OR REPLACE INTO geocache(query,lat,lon,label,created_at) VALUES(?,?,?,?,?)",
+                      (key, out[0] if out else None, out[1] if out else None, out[2] if out else None, _iso(utcnow())))
+        return out
+
+    # ------------------------------------------------------------------ parsing
+    def parse(self, location: str, workplace_type: Optional[str] = None) -> list[Place]:
+        places: list[Place] = []
+        text = (location or "").strip()
+        if not text:
+            return places
+        for part in SPLIT_RX.split(text):
+            part = part.strip(" ,-")
+            if not part:
+                continue
+            low = part.lower()
+            if REMOTE_RX.search(low):
+                scope = "unspecified"
+                if any(re.search(r"\b" + re.escape(n) + r"\b", low) for n in NON_US) and not US_RX.search(low):
+                    scope = "non-us"
+                elif US_RX.search(low):
+                    scope = "us"
+                else:
+                    sts = [s for s in STATES if re.search(r"\b" + s + r"\b", part)] + \
+                          [STATE_BY_NAME[n] for n in STATE_BY_NAME if n in low]
+                    if sts:
+                        scope = "states:" + ",".join(sorted(set(sts)))
+                places.append(Place(label=part, remote=True, remote_scope=scope,
+                                    country="non-US" if scope == "non-us" else "US"))
+                rest = REMOTE_RX.sub("", part).strip(" ,-()")
+                if not rest or US_RX.fullmatch(rest.strip()) or len(rest) < 3:
+                    continue
+                part = rest
+                low = part.lower()
+            part = NOISE_RX.sub("", part).strip(" ,-")
+            if not part:
+                continue
+            p = self._place(part)
+            if p:
+                places.append(p)
+        return places
+
+    def _place(self, part: str) -> Optional[Place]:
+        low = part.lower().strip()
+        tokens = [t.strip() for t in part.split(",") if t.strip()]
+        if any(re.fullmatch(re.escape(n), t.lower()) for t in tokens for n in NON_US) or \
+                (low in NON_US):
+            return Place(label=part, country="non-US")
+        city, state = tokens[0], None
+        for t in tokens[1:]:
+            tt = t.strip().upper()
+            if tt in STATES:
+                state = tt
+            elif t.lower() in STATE_BY_NAME:
+                state = STATE_BY_NAME[t.lower()]
+            elif t.lower() in NON_US:
+                return Place(label=part, country="non-US")
+        if not state and city.lower() in STATE_BY_NAME and city.lower() not in ("new york", "washington"):
+            st = STATE_BY_NAME[city.lower()]
+            return Place(label=part, state=st, country="US")  # whole state, no point
+        if city.upper() in STATES and len(tokens) == 1:
+            return Place(label=part, state=city.upper(), country="US")
+        hit = self.lookup(city, state)
+        if hit:
+            return Place(label=part, lat=hit[0], lon=hit[1], state=hit[2], country="US")
+        if state:
+            return Place(label=part, state=state, country="US")
+        return Place(label=part, country="unknown")
+
+
+def evaluate_location(location: str, workplace_type: Optional[str], description: str,
+                      cfg: LocationSettings, geocoder: Geocoder) -> GeoResult:
+    places = geocoder.parse(location, workplace_type)
+    wt = (workplace_type or "").lower()
+    if not places and description:
+        # last resort: look for a remote statement in the description head
+        if REMOTE_RX.search(description[:600]) and re.search(r"fully remote|100% remote|remote[- ]first", description, re.I):
+            places = [Place(label="Remote (from description)", remote=True, remote_scope="unspecified")]
+    workplace = ("remote" if wt == "remote" or (places and all(p.remote for p in places)) else
+                 "hybrid" if wt == "hybrid" or HYBRID_RX.search(location or "") else
+                 "onsite" if wt in ("onsite", "on-site", "in-office") or any(p.lat for p in places) else "unknown")
+    if workplace == "hybrid" and not cfg.accept_hybrid:
+        return GeoResult(None, "hybrid not accepted", 0, places, workplace, True, "hybrid disabled")
+    if workplace == "onsite" and not cfg.accept_onsite:
+        return GeoResult(None, "onsite not accepted", 0, places, workplace, True, "onsite disabled")
+
+    regions = [r for r in cfg.regions if r.enabled]
+    best: Optional[tuple[int, float, str]] = None  # (priority, score, label)
+
+    def consider(prio: int, label: str, bonus: float = 0.0) -> None:
+        nonlocal best
+        pts = min(1.0, cfg.priority_points.get(prio, 0.3) + bonus)
+        if best is None or prio < best[0] or (prio == best[0] and pts > best[1]):
+            best = (prio, pts, label)
+
+    for p in places:
+        if p.remote:
+            rp = cfg.remote
+            if not rp.enabled:
+                continue
+            ok = (p.remote_scope == "us" and rp.accept_us_wide) or \
+                 (p.remote_scope.startswith("states:") and
+                  set(p.remote_scope[7:].split(",")) & set(rp.accepted_states)) or \
+                 (p.remote_scope == "unspecified" and rp.accept_us_wide)
+            if p.remote_scope == "non-us" and rp.reject_non_us_only:
+                ok = False
+            if ok:
+                consider(rp.priority, f"Remote ({p.remote_scope})")
+            continue
+        if p.lat is None:
+            # state-level match: regions flagged with a state name in their id/name (e.g. "state:NJ")
+            for r in regions:
+                if r.mode == "include" and p.state and r.id.lower() == f"state:{p.state.lower()}":
+                    consider(r.priority, r.name, r.bonus)
+            continue
+        if any(r.mode == "exclude" and region_contains(r, p.lat, p.lon) for r in regions):
+            continue
+        for r in regions:
+            if r.mode == "include" and region_contains(r, p.lat, p.lon):
+                consider(r.priority, r.name, r.bonus)
+
+    if best:
+        return GeoResult(best[0], best[2], best[1], places, workplace)
+    if not places or all(p.country == "unknown" or (p.lat is None and not p.remote and p.country == "US")
+                         for p in places):
+        return GeoResult(None, "unknown location", 0.1, places, workplace, False, "location unknown")
+    return GeoResult(None, "outside target areas", 0.0, places, workplace, True,
+                     "outside target areas: " + (location or "")[:80])

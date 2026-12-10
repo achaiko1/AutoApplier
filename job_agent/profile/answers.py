@@ -1,0 +1,565 @@
+"""Answer engine: maps each application question to a truthful answer from the
+confirmed profile, or marks it unresolved so the application goes to review.
+
+Rules:
+  * Every answer comes from the confirmed profile, resume facts, saved answers,
+    or a grounded generator. Nothing is invented.
+  * Authorization answers never leak into unrelated questions (clearance,
+    export control, affiliations): each has its own explicit rule.
+  * Disclosures (conflicts, non-competes, relatives...) need individual confirmation.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
+
+from ..config import Profile
+from ..models import norm_text
+
+
+@dataclass
+class Field:
+    key: str  # unique id within the form (name / id / generated)
+    label: str
+    type: str  # text, textarea, email, tel, url, number, date, select, radio, checkbox, checkbox_group, file, combobox
+    required: bool = False
+    options: list[str] = field(default_factory=list)
+    description: str = ""  # helper text near the question
+    max_length: Optional[int] = None
+
+
+@dataclass
+class Answer:
+    value: Any  # str | bool | list[str] | Path for files | None (leave blank)
+    source: str  # profile:<attr> | saved | rule:<name> | generated | default | skip
+    sensitive: bool = False
+
+
+@dataclass
+class Unresolved:
+    reason: str
+
+
+@dataclass
+class JobContext:
+    company: str
+    title: str
+    location: str
+    description: str = ""
+    geo_priority: Optional[int] = None  # None = outside configured regions (remote etc.)
+    applied_before: bool = False
+
+
+YES = re.compile(r"^\s*(yes|y|true|i am|i do|i have|i will|i can|i agree|i acknowledge|i consent|authorized|agree|"
+                 r"confirmed?|acknowledged?|i understand|understood|accept(ed)?|i confirm)\b", re.I)
+NO = re.compile(r"^\s*(no|n|false|i am not|i do not|i don.?t|i will not|i won.?t|i cannot|not|never|i have not|"
+                r"i haven.?t|i have never|none of the above)\b", re.I)
+GENERIC_WORDS = {"university", "college", "of", "the", "and", "at", "in", "institute", "school", "state", "degree",
+                 "s", "a", "an", "for", "campus", "main", "new"}
+DECLINE = re.compile(r"decline|prefer not|do not wish|don.?t wish|not to (say|disclose|answer|self)|choose not|"
+                     r"rather not|not specified|i don.?t want", re.I)
+
+EEO_RX = re.compile(r"\b(gender|sex\b|race|ethnicity|hispanic|latino|veteran|military status|disability|disabled|sexual orientation|"
+                    r"transgender|lgbt|pronoun)", re.I)
+
+
+NEGATED = re.compile(r"\b(are|do|did|have|will|would|were|can|could) you (not|never)\b|"
+                     r"\bnot (legally )?(authori[sz]ed|eligible|permitted|over)\b|\bwill not require\b|"
+                     r"\bdo not (require|need)\b")
+
+
+def norm_q(label: str) -> str:
+    return norm_text(re.sub(r"\*|\(required\)|\(optional\)", "", label or ""))[:300]
+
+
+def choose_option(options: list[str], value: Any) -> Optional[str]:
+    """Pick the option that expresses `value` (bool, 'decline', or text)."""
+    opts = [o for o in options if o and o.strip() and not re.match(r"^(select|choose|please select|--)", o.strip(), re.I)]
+    if not opts:
+        return None
+    if value == "decline":
+        return next((o for o in opts if DECLINE.search(o)), None)
+    if isinstance(value, bool):
+        rx = YES if value else NO
+        hit = [o for o in opts if rx.search(o)]
+        if value is False:
+            # "No" must not match "Not a protected veteran"-style answers to unrelated questions
+            hit = sorted(hit, key=len)
+        return hit[0] if hit else None
+    sval = norm_text(str(value))
+    for o in opts:
+        if norm_text(o) == sval:
+            return o
+    for o in opts:
+        no = norm_text(o)
+        if sval and (sval in no or (no in sval and len(no) >= 0.7 * len(sval))):
+            return o
+    # Fuzzy: best overlap of distinctive words ("Rutgers University - New Brunswick" ->
+    # "Rutgers, The State University of New Jersey - New Brunswick"; "Bachelor of Science" -> "Bachelor's Degree").
+    want = {w for w in sval.split() if w not in GENERIC_WORDS and len(w) > 1}
+    if not want:
+        return None
+    best, score = None, 0
+    for o in opts:
+        have = set(norm_text(o).split())
+        sc = len(want & have)
+        if sc > score or (sc == score and best is not None and sc and len(o) < len(best)):
+            best, score = o, sc
+    return best if score >= max(1, (len(want) + 1) // 2) else None
+
+
+Rule = tuple[str, re.Pattern, Callable[[Profile, Field, JobContext], Any]]
+
+
+def _bool_fact(attr: str):
+    def f(p: Profile, fld: Field, ctx: JobContext):
+        v = getattr(p, attr)
+        return Unresolved(f"profile.{attr} not confirmed") if v is None else Answer(v, f"profile:{attr}")
+    return f
+
+
+def _text_fact(attr: str, sensitive: bool = False):
+    def f(p: Profile, fld: Field, ctx: JobContext):
+        v = getattr(p, attr)
+        if v in (None, ""):
+            return Unresolved(f"profile.{attr} missing")
+        return Answer(v, f"profile:{attr}", sensitive)
+    return f
+
+
+def _disclosure(key: str):
+    def f(p: Profile, fld: Field, ctx: JobContext):
+        d = p.disclosures.get(key) or {}
+        if not d.get("confirmed") or d.get("answer") is None:
+            return Unresolved(f"disclosure '{key}' not confirmed")
+        return Answer(d["answer"], f"disclosure:{key}", sensitive=True)
+    return f
+
+
+def _previous_employee(p: Profile, fld: Field, ctx: JobContext):
+    d = p.disclosures.get("previous_employers_complete") or {}
+    names = {norm_text(n) for n in p.previous_employers}
+    if norm_text(ctx.company) in names:
+        return Answer(True, "profile:previous_employers")
+    if d.get("confirmed"):
+        return Answer(False, "profile:previous_employers")
+    return Unresolved("previous employer list not confirmed")
+
+
+def _applied_before(p: Profile, fld: Field, ctx: JobContext):
+    d = p.disclosures.get("previously_applied_policy") or {}
+    if not d.get("confirmed") or not d.get("answer"):
+        return Unresolved("'applied before' policy not confirmed")
+    return Answer(bool(ctx.applied_before), "tracker:history")
+
+
+def _relocate(p: Profile, fld: Field, ctx: JobContext):
+    if p.willing_to_relocate_nyc and ctx.geo_priority in (1, 2, 4):
+        return Answer(True, "profile:willing_to_relocate_nyc")
+    return Unresolved("relocation outside configured area not confirmed")
+
+
+def _onsite(p: Profile, fld: Field, ctx: JobContext):
+    v = p.open_to_onsite if not re.search(r"hybrid", fld.label, re.I) else p.open_to_hybrid
+    if v is None:
+        return Unresolved("onsite/hybrid willingness not confirmed")
+    if ctx.geo_priority not in (1, 2, 4):
+        return Unresolved("onsite commitment outside target area")
+    return Answer(v, "profile:open_to_onsite")
+
+
+def _clearance_have(p: Profile, fld: Field, ctx: JobContext):
+    if p.security_clearance:
+        return Answer(p.security_clearance, "profile:security_clearance")
+    d = p.disclosures.get("has_no_clearance") or {}
+    if d.get("confirmed"):
+        return Answer(False, "disclosure:has_no_clearance")
+    return Unresolved("security clearance status not confirmed")
+
+
+def _edu(attr: str):
+    def f(p: Profile, fld: Field, ctx: JobContext):
+        if not p.education:
+            return Unresolved("education missing from profile")
+        v = getattr(p.education[0], attr)
+        if not v:
+            return Unresolved(f"education.{attr} missing")
+        if attr == "graduation" and re.search(r"\byear\b", fld.label, re.I):
+            v = v[:4]
+        return Answer(v, f"profile:education.{attr}")
+    return f
+
+
+RACE_RX = re.compile(r"\brace\b|racial|ethnic", re.I)
+
+
+def _eeo(p: Profile, fld: Field, ctx: JobContext):
+    lab = fld.label.lower()
+    if p.eeo_policy == "answers" and RACE_RX.search(lab) and not re.search(r"hispanic|latin", lab):
+        multi = p.eeo_answers.get("race_multi") or []
+        single = p.eeo_answers.get("race")
+        if fld.type == "checkbox_group" and multi and fld.options:
+            picks = [o for o in fld.options if any(re.search(m, o, re.I) for m in multi)]
+            if picks:
+                return Answer(picks, "profile:eeo_answers", sensitive=True)
+        if single and fld.options:
+            opt = choose_option(fld.options, single) or next(
+                (o for o in fld.options if re.search(r"two or more|multi", o, re.I)), None)
+            if opt:
+                return Answer(opt, "profile:eeo_answers", sensitive=True)
+    if p.eeo_policy == "answers":
+        for k, v in p.eeo_answers.items():
+            if k in ("race", "race_multi", "ethnicity"):
+                continue
+            if k.lower() in lab:
+                return Answer(v, "profile:eeo_answers", sensitive=True)
+    if fld.options:
+        opt = choose_option(fld.options, "decline")
+        if opt:
+            return Answer(opt, "rule:eeo_decline", sensitive=True)
+    if not fld.required:
+        return Answer(None, "skip")
+    return Unresolved("EEO question without a decline option")
+
+
+def _min_years(p: Profile, fld: Field, ctx: JobContext):
+    """'Do you have at least N years of experience?' answered truthfully from confirmed full-time years."""
+    m = re.search(r"(\d{1,2})\s*\+?\s*(?:or more )?(years|yrs)", fld.label, re.I)
+    if not m or p.professional_experience_years is None:
+        return Unresolved("experience-years question")
+    return Answer(p.professional_experience_years >= int(m.group(1)), "profile:professional_experience_years")
+
+
+def _local_to(p: Profile, fld: Field, ctx: JobContext):
+    # NYC metro residents (NY/NJ/CT) are local for NYC questions; anything else needs review.
+    if (p.state or "").upper() in ("NY", "NJ", "CT"):
+        if fld.options and any(re.search(r"^(i am |i.m )?local to", o, re.I) for o in fld.options):
+            o = next((o for o in fld.options if re.search(r"^(i am |i.m )?local to .{0,20}(nyc|new york)", o, re.I)), None)
+            return Answer(o, "profile:state_in_nyc_metro") if o else Unresolved("no 'local to NYC' option")
+        return Answer(True, "profile:state_in_nyc_metro")
+    return Unresolved("not clearly local")
+
+
+def _seniority_level(p: Profile, fld: Field, ctx: JobContext):
+    if not fld.options or p.professional_experience_years is None or p.professional_experience_years > 2:
+        return Unresolved("seniority level")
+    for want in (r"new grad|entry|junior|graduate", r"trainee|intern|associate"):
+        o = next((o for o in fld.options if re.search(want, o, re.I)), None)
+        if o:
+            return Answer(o, "rule:seniority_level")
+    return Unresolved("no entry-level option")
+
+
+def _consent(p: Profile, fld: Field, ctx: JobContext):
+    # Standard acknowledgements of the employer's privacy notice / data processing for the application.
+    return Answer(True, "rule:privacy_ack")
+
+
+def _accuracy_cert(p: Profile, fld: Field, ctx: JobContext):
+    return Answer(True, "rule:accuracy_certification")
+
+
+def _skill_experience(p: Profile, fld: Field, ctx: JobContext):
+    m = re.search(r"experience (with|in|using) ([a-z0-9+#. ]{1,30})\??", fld.label.lower())
+    if not m or not p.skills:
+        return Unresolved("skill question without evidence")
+    skill = m.group(2).strip(" ?.")
+    if any(norm_text(s) == norm_text(skill) for s in p.skills):
+        return Answer(True, "resume:skills")
+    return Unresolved(f"no resume evidence for '{skill}'")
+
+
+def _languages(p: Profile, fld: Field, ctx: JobContext):
+    if not p.languages:
+        return Unresolved("spoken languages not in profile")
+    if fld.options:
+        picks = [o for o in fld.options if any(norm_text(l) in norm_text(o) for l in p.languages)]
+        if not picks:
+            return Unresolved("no language option matches profile")
+        return Answer(picks if fld.type in ("checkbox_group",) else picks[0], "profile:languages")
+    return Answer(", ".join(p.languages), "profile:languages")
+
+
+def _work_cities(p: Profile, fld: Field, ctx: JobContext):
+    prefs = p.preferred_work_locations
+    if not prefs:
+        return Unresolved("preferred work locations not in profile")
+    if fld.options:
+        picks = [o for o in fld.options if any(norm_text(x) == norm_text(o) or norm_text(x) in norm_text(o).split(",")[0]
+                                               for x in prefs)]
+        if not picks:
+            return Unresolved("none of the offered locations are in the preferred list")
+        multi = fld.type in ("checkbox_group", "combobox")
+        return Answer(picks if multi else picks[0], "profile:preferred_work_locations")
+    return Answer(", ".join(prefs[:3]), "profile:preferred_work_locations")
+
+
+def _work_auth(p: Profile, fld: Field, ctx: JobContext):
+    lab = norm_text(fld.label)
+    other_country = re.search(r"\b(canada|uk|united kingdom|singapore|india|germany|ireland|eu|european|australia|israel)\b", lab)
+    if other_country and not re.search(r"united states|\bus\b|\bu s\b", lab):
+        return Unresolved("work authorization for a non-US country")
+    if re.search(r"country where (this|the) (job|role|position)", lab) and ctx.geo_priority is None:
+        return Unresolved("job country not confirmed as US")
+    return _bool_fact("authorized_us")(p, fld, ctx)
+
+
+def _years(p: Profile, fld: Field, ctx: JobContext):
+    y = p.professional_experience_years
+    if y is None:
+        return Unresolved("years of experience not confirmed")
+    n = int(y)
+    if fld.options:
+        for o in fld.options:
+            nums = [int(x) for x in re.findall(r"\d+", o)]
+            if not nums:
+                continue
+            lo, hi = nums[0], (nums[1] if len(nums) > 1 else nums[0])
+            if "+" in o and n >= lo or lo <= n <= hi or (re.search(r"less than|under|<", o, re.I) and n < lo):
+                return Answer(o, "profile:professional_experience_years")
+        return Unresolved("no experience option fits")
+    return Answer(str(n), "profile:professional_experience_years")
+
+
+def _state_resident(p: Profile, fld: Field, ctx: JobContext):
+    from_states = {"california": "CA", "new york": "NY", "new jersey": "NJ", "washington": "WA", "colorado": "CO",
+                   "illinois": "IL", "massachusetts": "MA", "texas": "TX", "connecticut": "CT", "pennsylvania": "PA"}
+    lab = fld.label.lower()
+    if re.search(r"which (u\.?s\.? )?state|what state", lab) and p.state:
+        # "Which state do you reside in?" asks for the state itself
+        from ..apply.worker import US_STATES
+        full = US_STATES.get(p.state.upper(), p.state)
+        if fld.options:
+            o = choose_option(fld.options, full) or choose_option(fld.options, p.state)
+            return Answer(o, "profile:state") if o else Unresolved("state option not found")
+        return Answer(full, "profile:state")
+    st = next((v for k, v in from_states.items() if k in lab), None)
+    if not st or not p.state:
+        return Unresolved("residency question")
+    return Answer(p.state.upper() == st, "profile:state")
+
+
+def _how_heard(p: Profile, fld: Field, ctx: JobContext):
+    if fld.options:
+        for pref in (p.how_did_you_hear_default, "company website", "careers page", "website", "job board",
+                     "online", "other"):
+            o = choose_option(fld.options, pref)
+            if o:
+                return Answer(o, "default:how_heard")
+        return Unresolved("no fitting 'how did you hear' option")
+    return Answer(p.how_did_you_hear_default, "default:how_heard")
+
+
+def _location(p: Profile, fld: Field, ctx: JobContext):
+    if not p.city:
+        return Unresolved("profile.city missing")
+    return Answer(", ".join(x for x in (p.city, p.state) if x), "profile:city")
+
+
+def _name(part: str):
+    def f(p: Profile, fld: Field, ctx: JobContext):
+        v = {"first": p.first_name, "last": p.last_name, "full": p.full_name,
+             "preferred": p.preferred_name or p.first_name}[part]
+        return Answer(v, f"profile:{part}_name") if v else Unresolved(f"{part} name missing")
+    return f
+
+
+# Order matters: specific before generic. Patterns run on the normalized label.
+RULES: list[Rule] = [
+    ("eeo", EEO_RX, _eeo),
+    ("min_years", re.compile(r"(do you have|have you had|you possess).{0,30}(at least|minimum of|\d+\s*\+|more than|over)"
+                             r".{0,12}\d*.{0,6}(years|yrs)"), _min_years),
+    ("years_experience", re.compile(r"how many years|years of (relevant |professional |post college |industry |full time )*"
+                                    r"(work )?experience do you have|total years of experience"), lambda p, f, c: _years(p, f, c)),
+    ("state_resident", re.compile(r"(are you|currently) (a )?resident of|do you (currently )?(live|reside) in"),
+     lambda p, f, c: _state_resident(p, f, c)),
+    ("sponsorship", re.compile(r"sponsor|visa (status|support|sponsorship)|h ?1 ?b|immigration (support|petition)"),
+     lambda p, f, c: (_bool_fact("sponsorship_future")(p, f, c) if re.search(r"future|will you|eventually", f.label, re.I)
+                      else _bool_fact("sponsorship_now")(p, f, c))),
+    ("export_control", re.compile(r"export|itar|\bear\b|u s person|us person|deemed export"),
+     _disclosure("export_control_eligible")),
+    ("clearance_have", re.compile(r"(do you|currently) (have|hold|possess).{0,30}clearance|active.{0,20}clearance"),
+     _clearance_have),
+    ("clearance_obtain", re.compile(r"clearance"), lambda p, f, c: Unresolved("clearance eligibility not confirmed")),
+    ("us_worker", re.compile(r"\b(united states|u s|us) worker\b"),
+     lambda p, f, c: Answer(True, "profile:us_citizen") if p.us_citizen else Unresolved("'U.S. worker' status not confirmed")),
+    ("last_company", re.compile(r"^.{0,25}\b(last|most recent|previous|prior) (company|employer)\b.{0,15}$"),
+     lambda p, f, c: Answer(p.experience[0].company, "profile:experience") if p.experience and p.experience[0].company
+     else Unresolved("no employer in profile")),
+    ("work_auth", re.compile(r"(legally )?(authori[sz]ed|eligible|permitted|right) to work|work authori[sz]ation|"
+                             r"employment eligibility|legally able to work"), lambda p, f, c: _work_auth(p, f, c)),
+    ("citizen", re.compile(r"\bcitizen(ship)?\b"),
+     lambda p, f, c: _bool_fact("us_citizen")(p, f, c) if re.search(r"u ?s|united states|american", norm_text(f.label))
+     else Unresolved("citizenship question about another country")),
+    ("over_18", re.compile(r"18 years|eighteen|of legal age|at least 18"), _bool_fact("over_18")),
+    ("previous_employee", re.compile(r"(previously|ever|currently|formerly) (been )?(employed|worked) (by|for|at)|"
+                                     r"(have|had) you (ever )?been employed (by|at|with)|"
+                                     r"(former|current) employee|worked (here|for us) before"), _previous_employee),
+    ("applied_before", re.compile(r"(applied|interviewed).{0,30}before|previously applied"), _applied_before),
+    ("relative", re.compile(r"relat(ed|ive|ionship).{0,40}(employ|work|staff|board)|family member"),
+     _disclosure("related_to_employee")),
+    ("employment_restrictions", re.compile(r"(employment|work) restriction|restricted from (working|employment)|"
+                                           r"prevent you from (working|performing|accepting)"), _disclosure("employment_restrictions")),
+    ("share_with_partners", re.compile(r"share (my|your) (resume|information|application|profile|contact).{0,80}"
+                                       r"(partner|talent (pool|network|community)|other (roles|opportunities))|talent (pool|community)|"
+                                       r"keep your (application|details|information|data).{0,60}(contact|future)|"
+                                       r"(contact|consider) you (about|for) (future|other) (roles|opportunities|positions|openings)"),
+     _disclosure("share_with_partners")),
+    ("non_compete", re.compile(r"non ?compete|non ?solicit|restrictive covenant|agreement.{0,30}(restrict|prevent)"),
+     _disclosure("non_compete")),
+    ("conflict", re.compile(r"conflict of interest|outside (business|employment|activit)|board (seat|member)"),
+     _disclosure("conflict_of_interest")),
+    ("gov_official", re.compile(r"government official|public official|politically exposed|government employee|"
+                                r"entrusted with a (prominent )?(public )?(position|function)"),
+     _disclosure("government_official")),
+    ("finra", re.compile(r"finra|series \d|securities licen|registered representative"), _disclosure("finra_registered")),
+    ("criminal", re.compile(r"convicted|felony|criminal"), _disclosure("criminal_record")),
+    ("terminated", re.compile(r"terminated|dismissed|asked to resign|fired"), _disclosure("previously_terminated")),
+    ("background", re.compile(r"background (check|screen)"), _disclosure("background_check_consent")),
+    ("drug", re.compile(r"drug (test|screen)"), _disclosure("drug_test_consent")),
+    ("sms", re.compile(r"\b(sms|text messages?|texting)\b"), _disclosure("sms_consent")),
+    ("work_cities", re.compile(r"(which|what) (cities|locations|offices?)|cities .{0,30}available|preferred (work )?(location|office)|"
+                               r"location preference|office (location|preference)"), lambda p, f, c: _work_cities(p, f, c)),
+    ("relocate", re.compile(r"relocat"), _relocate),
+    ("onsite", re.compile(r"(on ?site|in (the )?office|in person|hybrid|commut).{0,60}(\?|willing|able|comfortable|days)|"
+                          r"open to (working )?(in person|on ?site|hybrid|in (the )?office)|"
+                          r"(work|report) (from|to|in) (the|our|one of our) offices?|offices? listed|days (a|per) week in|"
+                          r"(willing|able|comfortable).{0,40}(on ?site|in (the )?office|in person|hybrid|commut)"), _onsite),
+    ("salary", re.compile(r"salary|compensation|pay (expectation|requirement)|desired (pay|rate)|expected (pay|rate)"),
+     _text_fact("salary_expectation")),
+    ("start_date", re.compile(r"start date|when can you start|available to start|earliest.{0,20}start|notice period"),
+     lambda p, f, c: _text_fact("notice_period")(p, f, c) if "notice" in f.label.lower() else _text_fact("earliest_start_date")(p, f, c)),
+    ("how_heard", re.compile(r"how (did )?you (initially |first |originally )?(hear|heard|find|found|learn|learned|come across)|where did you (hear|find|see)|referral source"),
+     _how_heard),
+    ("languages", re.compile(r"languages? (do )?you (speak|are fluent)|fluent in|spoken languages?|language skill|languages? (spoken|proficien)"), _languages),
+    ("arbitration", re.compile(r"arbitrat"), _disclosure("agree_to_arbitration")),
+    ("ai_use_ack", re.compile(r"(may|might|will) use ai (tools )?(to assist|in)"), _consent),
+    ("available_before", re.compile(r"available to (begin|start).{0,40}(before|by|prior to)"),
+     lambda p, f, c: Answer(True, "profile:earliest_start_date") if (p.earliest_start_date or "").lower()
+     in ("immediately", "asap", "now") else Unresolved("start date vs deadline")),
+    ("located_in_us", re.compile(r"(are you|currently) (located|based|residing|living) in (the )?(us|u s|united states)\b|"
+                              r"(located|based|reside|live) in the (us|u s|united states) or canada"),
+     lambda p, f, c: Answer(True, "profile:country") if norm_text(p.country) in ("united states", "usa", "us")
+     else Unresolved("location country")),
+    ("privacy_ack", re.compile(r"consent to .{0,80}(collect|stor|process)|privacy (policy|notice)|data (processing|protection)|gdpr|retain (my|your) (data|information)|"
+                               r"candidate privacy|personal (data|information).{0,40}(process|store|retain)|terms (and|&) conditions|"
+                               r"(have )?read (and|&) (consent|agree|accept|acknowledge)|read (our|the) job description"), _consent),
+    ("accuracy_cert", re.compile(r"(certify|confirm|attest).{0,60}(true|accurate|complete|correct)"), _accuracy_cert),
+    ("signature", re.compile(r"\bsignature\b|\bsign (here|below)\b|\be ?sign(ature)?\b|\btype your (full )?name to sign"), lambda p, f, c: Unresolved("signature requested")),
+    ("first_name", re.compile(r"^(legal )?first name|^given name"), _name("first")),
+    ("last_name", re.compile(r"^(legal )?last name|^(family|sur) ?name"), _name("last")),
+    ("preferred_name", re.compile(r"preferred (first )?name|nickname"), _name("preferred")),
+    ("full_name", re.compile(r"^(full |legal )?name$|^your name|full legal name"), _name("full")),
+    ("email", re.compile(r"e ?mail"), _text_fact("email", True)),
+    ("phone", re.compile(r"phone|mobile|cell"), _text_fact("phone", True)),
+    ("linkedin", re.compile(r"linked ?in"), _text_fact("linkedin")),
+    ("github", re.compile(r"git ?hub"), _text_fact("github")),
+    ("website", re.compile(r"website|portfolio|personal (site|url|page)|other (url|link)|blog"), _text_fact("website")),
+    ("street", re.compile(r"street|address line|mailing address|home address|^address$"),
+     lambda p, f, c: Answer(p.street_address, "profile:street_address") if p.street_address
+     else Unresolved("street address not stored in profile")),
+    ("postal", re.compile(r"zip|postal"), _text_fact("postal_code", True)),
+    ("local_to", re.compile(r"(currently )?(local to|based in|located in|living in|live in|reside in) .{0,40}"
+                            r"(new york|nyc|manhattan|tri ?state|new jersey)|hub in (nyc|new york)|offices? in (nyc|new york)"),
+     _local_to),
+    ("plan_remote", re.compile(r"(plan|intend) to work remotely|do you plan to work (remotely|from)"),
+     lambda p, f, c: Answer(False, "rule:prefers_office_for_metro_roles") if c.geo_priority in (1, 2, 3) and p.open_to_onsite
+     else (Answer(True, "rule:remote") if p.open_to_remote else Unresolved("remote plan"))),
+    ("last_title", re.compile(r"^.{0,20}(current|most recent|previous|last)( or (previous|last|most recent))? (job )?title"),
+     lambda p, f, c: Answer(p.experience[0].title, "profile:experience") if p.experience and p.experience[0].title
+     else Unresolved("no title in profile")),
+    ("location", re.compile(r"^(current )?(location|city)|where (are you|do you) (currently )?(located|live|based)|"
+                            r"(your|current) city( of residence)?$|city of residence|"
+                            r"city.{0,10}state|current address city"), _location),
+    ("state", re.compile(r"^(state|province|state province|state or province|state province region|state region)$|"
+                         r"^what is your (state|state province|state or province)( of residence)?$"), _text_fact("state")),
+    ("country", re.compile(r"^country|^what is your country( of residence)?$|^country of residence|"
+                           r"country (where|in which) you (currently )?(reside|live)"), _text_fact("country")),
+    ("seniority_level", re.compile(r"(seniority|experience|career) level"), _seniority_level),
+    ("referral", re.compile(r"(were|was) you referred|referred (to this role )?by|referral( name| source)?$|"
+                            r"employee referral"), lambda p, f, c: Answer(False if f.options else "No", "rule:no_referral")),
+    ("school", re.compile(r"school|university|college|institution"), _edu("school")),
+    ("degree", re.compile(r"^degree|highest (level of )?(education|degree)|degree (type|level)"), _edu("degree")),
+    ("major", re.compile(r"major|discipline|field of study|area of study"), _edu("field")),
+    ("grad_date", re.compile(r"graduat"), _edu("graduation")),
+    ("gpa", re.compile(r"\bgpa\b|grade point"), _edu("gpa")),
+    ("skill_exp", re.compile(r"(do you have|have you).{0,20}experience (with|in|using)"), _skill_experience),
+]
+
+
+class AnswerEngine:
+    def __init__(self, profile: Profile, generator: Optional[Callable[[Field, JobContext, Profile], Optional[str]]] = None,
+                 classifier: Optional[Callable[[Field, JobContext, Profile], Optional[str]]] = None):
+        self.p = profile
+        self.generator = generator  # grounded free-text (cover letters, "why us")
+        self.classifier = classifier  # optional LLM that maps an unknown label to a rule name
+
+    def resolve(self, fld: Field, ctx: JobContext) -> Answer | Unresolved:
+        q = norm_q(fld.label)
+        if fld.type == "file":
+            return Answer(None, "file")  # handled by the form filler (resume / cover letter)
+        if q in self.p.saved_answers:
+            return self._fit(fld, Answer(self.p.saved_answers[q], "saved"))
+        if NEGATED.search(q) and not re.search(r"\bor (will |do |are |would )?not\b", q):
+            # Inverted wording ("Are you NOT authorized...") flips the meaning of a stored yes/no fact.
+            # Never guess: send it to the exception queue; the saved answer is reused next time.
+            return self._optional(fld, Unresolved("negated question wording; needs a confirmed answer"))
+        for name, rx, fn in RULES:
+            if rx.search(q) or (name == "eeo" and rx.search(fld.label)):
+                res = fn(self.p, fld, ctx)
+                return self._fit(fld, res) if isinstance(res, Answer) else self._optional(fld, res)
+        if self.classifier:
+            name = self.classifier(fld, ctx, self.p)
+            for rname, _, fn in RULES:
+                if rname == name:
+                    res = fn(self.p, fld, ctx)
+                    return self._fit(fld, res) if isinstance(res, Answer) else self._optional(fld, res)
+        if fld.type in ("textarea", "text") and self.generator and self._is_open_prose(q):
+            txt = self.generator(fld, ctx, self.p)
+            if txt:
+                return Answer(txt[: fld.max_length or 4000], "generated")
+        return self._optional(fld, Unresolved("unrecognized question"))
+
+    @staticmethod
+    def _is_open_prose(q: str) -> bool:
+        return bool(re.search(r"why|tell us|describe|interest|motivat|cover letter|about (yourself|you)|"
+                              r"anything else|additional information|what (excites|draws)", q))
+
+    def _optional(self, fld: Field, res: Unresolved) -> Answer | Unresolved:
+        return Answer(None, "skip") if not fld.required else res
+
+    def _fit(self, fld: Field, ans: Answer) -> Answer | Unresolved:
+        """Convert a canonical value into something the widget accepts."""
+        v = ans.value
+        if v is None:
+            return ans if not fld.required else Unresolved("no value")
+        if fld.type == "combobox" and isinstance(v, list):
+            return Answer(v, ans.source, ans.sensitive)
+        if fld.type in ("select", "radio", "combobox") and fld.options:
+            opt = choose_option(fld.options, v)
+            if not opt and isinstance(v, str) and str(v) == "United States":
+                for alias in ("United States of America", "USA", "US", "U.S.", "America"):
+                    opt = choose_option(fld.options, alias)
+                    if opt:
+                        break
+            if not opt and fld.type == "combobox" and len(fld.options) >= 15 and isinstance(v, str):
+                # long searchable list (schools, cities): only the first page was captured; type to search
+                return Answer(v, ans.source, ans.sensitive)
+            if not opt:
+                return self._optional(fld, Unresolved(f"no option matches '{v}'"))
+            return Answer(opt, ans.source, ans.sensitive)
+        if fld.type == "checkbox":
+            if isinstance(v, bool):
+                return Answer(v, ans.source, ans.sensitive)
+            if YES.search(str(v)):
+                return Answer(True, ans.source, ans.sensitive)
+            return Answer(None, "skip") if not fld.required else Unresolved("checkbox meaning unclear")
+        if fld.type == "checkbox_group" and fld.options:
+            if isinstance(v, list):
+                return Answer([o for o in v if o in fld.options], ans.source, ans.sensitive)
+            opt = choose_option(fld.options, v)
+            return Answer([opt], ans.source, ans.sensitive) if opt else self._optional(fld, Unresolved("no option fits"))
+        if isinstance(v, bool):
+            return Answer("Yes" if v else "No", ans.source, ans.sensitive)
+        return Answer(str(v), ans.source, ans.sensitive)
