@@ -17,6 +17,11 @@ def data_dir(tmp_path, monkeypatch):
     # never touch the real OS credential store (Windows Credential Manager) from tests
     import job_agent.accounts as acc
     monkeypatch.setattr(acc, "_keyring", lambda: None)
+    # never run the real `claude` / `codex` CLIs installed on this computer: tests pass explicit fake paths
+    import os
+    import job_agent.profile.llm as llm_mod
+    monkeypatch.setattr(llm_mod.shutil, "which", lambda name, *a, **k: name if os.path.isabs(name) and os.path.isfile(name) else None)
+    monkeypatch.setattr(llm_mod.os.path, "expandvars", lambda s: os.path.join(str(tmp_path), "no-such-file"))
     return tmp_path / "data"
 
 

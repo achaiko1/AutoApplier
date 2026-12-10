@@ -350,7 +350,7 @@ class LLM:
             log.warning("LLM backend %s configured but not ready (missing key or CLI); running without AI", cfg.backend)
             self.backend = None
         self.fallback = None
-        if getattr(cfg, "fallback", "none") == "codex":
+        if getattr(cfg, "fallback", "none") == "codex" and cfg.backend != "none":  # "none" means no AI at all
             fb = _CodexBackend(cfg)
             self.fallback = fb if fb.ready else None
         if self.backend is None and self.fallback is not None:  # Claude missing: ChatGPT plan only
