@@ -76,11 +76,22 @@ def job_row(r, tz: ZoneInfo) -> list:
     srcs = ", ".join(json.loads(r["sources"] or "[]")) or r["source"]
     return [app_id(r["id"]), r["company"], r["title"], r["location"], r["workplace_type"] or "", r["seniority"] or "",
             r["salary"] or "", _fmt(r["posted_at"], tz, True), _fmt(r["first_seen_at"], tz), _fmt(r["applied_at"], tz),
-            srcs, r["url"], r["apply_url"] or "", r["score_match"] if "score_match" in r.keys() else "",
+            srcs, r["url"], r["apply_url"] or "", _match_cell(r),
             prio, STATUS_TEXT.get(r["status"], r["status"]), r["confirmation"] or "", _resume_cell(r),
             "Yes" if r["cover_letter_generated"] else "No", (r["blocker"] or "")[:500], r["attempts"] or 0,
             _fmt(r["updated_at"], tz), r["recruiter_contact"] or "", r["interview_status"] or "", r["notes"] or "",
             r["score"] if r["score"] is not None else "", _provenance_cell(r), _login_cell(r)]
+
+
+def _match_cell(r):
+    keys = r.keys()
+    if "match_score" in keys and r["match_score"] is not None:
+        try:
+            deep = json.loads(r["match_detail"] or "{}").get("deep")
+        except Exception:
+            deep = None
+        return f"{round(r['match_score'])}" + (f" - {deep.get('archetype', '')}" if deep else " (quick)")
+    return r["score_match"] if "score_match" in keys else ""
 
 
 def _login_cell(r) -> str:

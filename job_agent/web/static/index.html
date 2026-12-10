@@ -101,6 +101,36 @@
   </div>
 </section>
 
+<section id="targeting">
+  <div class="card">
+    <div class="row"><b>Best matches to your resume</b><span style="flex:1"></span>
+      <span class="small">Apply only to matches of at least</span>
+      <input id="minApply" type="number" min="0" max="100" style="width:64px">
+      <button class="btn" onclick="saveMinApply()">Save</button></div>
+    <p class="small muted">Claude reads each promising posting against your resume and interview history and scores it 0–100 (90+ = the job's core work is the kind of work you've actually done, at your level). The agent applies to the highest matches first.</p>
+    <div id="matchDist" class="row small"></div>
+    <div class="row small" style="margin:6px 0">Show scores from <input id="matchMin" type="number" value="90" style="width:60px" onchange="loadTargeting()"></div>
+    <div id="matchList"></div>
+  </div>
+  <div class="card">
+    <div class="row"><b>What your best matches have in common</b><span style="flex:1"></span>
+      <button class="btn" onclick="api('/api/insights/refresh',{method:'POST'}).then(loadTargeting)">Refresh</button></div>
+    <div id="insights" class="small"></div>
+  </div>
+  <div class="card">
+    <b>Your interviews</b>
+    <p class="small muted">Add interviews you've had (from this app or anywhere else). Roles and companies where you advanced make similar roles score higher; ones that went nowhere count less.</p>
+    <div class="row">
+      <input id="ivCompany" placeholder="Company"><input id="ivRole" placeholder="Role / title" style="flex:1">
+      <select id="ivStage"><option value="">Stage reached…</option><option>Recruiter screen</option><option>Online assessment</option><option>Technical interview</option><option>Final round / onsite</option><option>Offer</option></select>
+      <select id="ivOutcome"><option value="">Outcome…</option><option>In progress</option><option>Advanced</option><option>Offer</option><option>Rejected</option><option>Ghosted</option><option>Withdrew</option></select>
+      <input id="ivDate" type="date"><input id="ivNotes" placeholder="Notes (optional)" style="flex:1">
+      <button class="btn primary" onclick="addInterview()">Add</button>
+    </div>
+    <div id="ivList"></div>
+  </div>
+</section>
+
 <section id="accounts">
   <div class="card">
     <b>Portal logins</b>
@@ -209,7 +239,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
 <script>
-const TABS = [["overview","Overview"],["apps","Applications"],["review","Needs you"],["accounts","Logins"],["locations","Locations"],["search","Search rules"],["sources","Sources"],["profile","Profile"]];
+const TABS = [["overview","Overview"],["apps","Applications"],["review","Needs you"],["targeting","Targeting"],["accounts","Logins"],["locations","Locations"],["search","Search rules"],["sources","Sources"],["profile","Profile"]];
 const qs = new URLSearchParams(location.search); const TOKEN = qs.get("token") || localStorage.getItem("ja_token") || "";
 if (qs.get("token")) localStorage.setItem("ja_token", qs.get("token"));
 const $ = (id) => document.getElementById(id);
@@ -228,7 +258,7 @@ function show(id) {
   document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === id));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.id === id));
   location.hash = id;
-  ({overview: loadStatus, apps: loadJobs, review: loadReview, accounts: loadAccounts, locations: loadLocations, search: loadSearch, sources: loadSources, profile: loadProfile}[id] || (()=>{}))();
+  ({overview: loadStatus, apps: loadJobs, review: loadReview, targeting: loadTargeting, accounts: loadAccounts, locations: loadLocations, search: loadSearch, sources: loadSources, profile: loadProfile}[id] || (()=>{}))();
 }
 $("nav").innerHTML = TABS.map(([id, n]) => `<button data-id="${id}" onclick="show('${id}')">${n}</button>`).join("");
 
@@ -280,6 +310,7 @@ async function openJob(id) {
     <div class="row"><button class="btn" onclick="jobAction(${j.id},'requeue')">Retry</button><button class="btn" onclick="jobAction(${j.id},'skip')">Skip</button>
       ${j.status === "SUBMISSION_UNCERTAIN" ? `<button class="btn" onclick="jobAction(${j.id},'mark_submitted')">I verified it was submitted</button>` : ""}
       <select onchange="jobAction(${j.id},'interview',this.value)"><option value="">Interview status…</option><option>Recruiter screen</option><option>Technical interview</option><option>Onsite</option><option>Offer</option><option>Rejected</option></select></div>
+    ${j.match_detail ? matchLine(j.match_score, j.match_detail) : ""}
     ${accountLine(j.account)}
     ${j.blocker ? `<p class="small"><b>Blocker:</b> ${esc(j.blocker)}</p>` : ""}
     ${j.provenance ? `<p class="small"><b>How it was filled</b> (${esc(j.application_mode || "assisted")} mode): ${esc(provText(j.provenance))}</p>` : ""}
@@ -287,11 +318,64 @@ async function openJob(id) {
     ${a}<details><summary class="small">Description</summary><pre>${esc((j.description||"").slice(0,6000))}</pre></details>`;
   dlg.showModal();
 }
+function matchLine(score, md) {
+  try { md = typeof md === "string" ? JSON.parse(md) : md; } catch (e) { return ""; }
+  const d = md.deep, q = md.quick || {};
+  if (d) return `<p class="small"><b>Resume match ${d.score}</b> (${esc(d.archetype || "")}, ${esc(d.level || "")}): ${esc(d.why || "")}</p>
+    <details><summary class="small">Needs ↔ your resume</summary><ul class="small">${(d.matches || []).map(x => `<li><b>${esc(x.need)}</b> ← ${esc(x.evidence)}</li>`).join("")}</ul>
+    ${(d.gaps || []).length ? `<div class="small"><b>Gaps:</b> ${esc(d.gaps.join("; "))}</div>` : ""}</details>`;
+  return `<p class="small"><b>Resume match ${Math.round(score)}</b> (quick): matches ${esc((q.matched || []).map(m => m.need).join(", "))}${(q.missing || []).length ? "; missing " + esc(q.missing.join(", ")) : ""}</p>`;
+}
 function provText(pv) {
   try { pv = typeof pv === "string" ? JSON.parse(pv) : pv; } catch (e) { return ""; }
   return `${pv.candidate||0} from your profile/answers, ${pv.deterministic||0} by rules, ${pv.ai_assisted||0} AI-assisted, ${pv.ai_generated||0} AI-written; resume ${String(pv.resume||"").replace("resume:","")}${pv.cover_letter ? "; cover letter " + pv.cover_letter.replace("cover:","") : ""}`;
 }
 async function jobAction(id, action, value = "") { await api(`/api/jobs/${id}/action`, {method: "POST", json: {action, value}}); toast("saved"); }
+
+// ------------------------------------------------------------- targeting
+async function loadTargeting() {
+  const m = await api("/api/matches?min_score=" + (+$("matchMin").value || 0));
+  $("minApply").value = m.min_apply;
+  $("matchDist").innerHTML = "Queue by match: " + Object.entries(m.queued).map(([k, n]) => `<span class="pill">${esc(k)}: ${n}</span>`).join(" ");
+  $("matchList").innerHTML = m.items.length ? m.items.map(j => {
+    const d = j.deep || {};
+    return `<div class="card"><div><b>${Math.round(j.match_score)}</b> · <b>${esc(j.company)}</b> · ${esc(j.title)} <span class="pill">${esc(d.archetype || "")}</span>
+      <span class="muted small">${esc(j.location || "")} · ${esc(j.status)} · ${esc(d.level || "")}</span></div>
+      <div class="small" style="margin:4px 0">${esc(d.why || "")}</div>
+      <details><summary class="small">Why it matches (${(d.matches || []).length}) · gaps (${(d.gaps || []).length})</summary>
+        <ul class="small">${(d.matches || []).map(x => `<li><b>${esc(x.need)}</b> ← ${esc(x.evidence)}</li>`).join("")}</ul>
+        ${(d.gaps || []).length ? `<div class="small"><b>Gaps:</b> ${esc(d.gaps.join("; "))}</div>` : ""}</details>
+      <div class="row small"><a target="_blank" href="${esc(j.url)}">posting</a><button class="btn" onclick="openJob(${j.id})">Details</button></div></div>`;
+  }).join("") : "<p class='muted small'>No jobs scored this high yet. Scores appear as Claude reads the queue (about 25 per scan).</p>";
+  const ins = (await api("/api/insights")).insights || {};
+  $("insights").innerHTML = ins.updated_at ? `
+    <p>${esc(ins.why_they_fit || "")}</p>
+    ${(ins.archetypes || []).map(a => `<div style="margin:6px 0"><b>${esc(a.name)}</b>: ${esc(a.why)}<br><span class="muted">e.g. ${esc((a.example_titles || []).join(", "))}</span></div>`).join("")}
+    <div><b>Title keywords:</b> ${esc((ins.title_keywords || []).join(", "))}</div>
+    <div><b>Searches:</b> ${esc((ins.search_queries || []).join(" · "))}</div>
+    <div><b>Employers:</b> ${esc((ins.company_types || []).join(", "))}</div>
+    <div><b>Looks similar but matches poorly:</b> ${esc((ins.avoid || []).join("; "))}</div>
+    <div class="muted">Needs most over-represented in your best matches: ${esc((ins.lift || []).slice(0, 8).map(x => x.need + " (" + Math.round(x.share_of_top * 100) + "% vs " + Math.round(x.share_of_rest * 100) + "%)").join(", "))}</div>
+    <div class="muted">Based on ${ins.based_on} roles scoring 90+, updated ${esc((ins.updated_at || "").slice(0, 16).replace("T", " "))} UTC</div>`
+    : "<span class='muted'>Appears once at least 3 roles score 90+.</span>";
+  const iv = (await api("/api/interviews")).interviews;
+  $("ivList").innerHTML = iv.length ? `<table class="small"><tr><th>Company</th><th>Role</th><th>Stage</th><th>Outcome</th><th>Date</th><th>Notes</th><th></th></tr>` +
+    iv.map(i => `<tr><td>${esc(i.company)}</td><td>${esc(i.role)}</td><td>${esc(i.stage)}</td><td>${esc(i.outcome)}</td><td>${esc(i.interview_date)}</td><td>${esc(i.notes)}</td>
+      <td><button class="btn" onclick="api('/api/interviews/${i.id}',{method:'DELETE'}).then(loadTargeting)">Remove</button></td></tr>`).join("") + "</table>"
+    : "<p class='muted small'>No interviews added yet.</p>";
+}
+async function saveMinApply() {
+  const r = await api("/api/match/settings", {method: "POST", json: {min_apply: +$("minApply").value}});
+  toast("Applying to matches of " + r.min_apply + "+"); loadTargeting();
+}
+async function addInterview() {
+  const body = {company: $("ivCompany").value, role: $("ivRole").value, stage: $("ivStage").value, outcome: $("ivOutcome").value,
+                interview_date: $("ivDate").value, notes: $("ivNotes").value};
+  if (!body.company.trim()) return toast("Company is required");
+  await api("/api/interviews", {method: "POST", json: body});
+  ["ivCompany", "ivRole", "ivNotes", "ivDate"].forEach(id => $(id).value = ""); $("ivStage").value = ""; $("ivOutcome").value = "";
+  toast("Saved. Matches will be re-scored with it."); loadTargeting();
+}
 
 // ------------------------------------------------------------- portal logins
 function accountLine(acc) {

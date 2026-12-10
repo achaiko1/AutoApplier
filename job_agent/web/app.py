@@ -210,6 +210,64 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
             counts[i["kind"]] = counts.get(i["kind"], 0) + 1
         return {"items": items, "counts": counts, "labels": labels}
 
+    # ------------------------------------------------------------ resume match & targeting
+    @app.get("/api/matches", dependencies=[Depends(auth)])
+    def matches(min_score: float = 90, limit: int = 200) -> dict:
+        rows = p.db.q("SELECT id, company, title, location, status, match_score, match_detail, url, geo_priority, "
+                      "applied_at FROM jobs WHERE duplicate_of IS NULL AND json_extract(match_detail,'$.deep') IS NOT NULL "
+                      "AND match_score >= ? ORDER BY match_score DESC, geo_priority LIMIT ?", (min_score, limit))
+        items = []
+        for r in rows:
+            d = json.loads(r["match_detail"] or "{}")
+            items.append({k: r[k] for k in ("id", "company", "title", "location", "status", "match_score", "url",
+                                             "geo_priority", "applied_at")} | {"deep": d.get("deep"), "quick": d.get("quick")})
+        dist = {k: p.db.one(f"SELECT count(*) FROM jobs WHERE duplicate_of IS NULL AND status='QUALIFIED' AND {cond}")[0]
+                for k, cond in (("90+", "json_extract(match_detail,'$.deep.score') >= 90"),
+                                ("80-89", "json_extract(match_detail,'$.deep.score') BETWEEN 80 AND 89"),
+                                ("below 80", "json_extract(match_detail,'$.deep.score') < 80"),
+                                ("not read yet", "json_extract(match_detail,'$.deep') IS NULL"))}
+        return {"items": items, "queued": dist, "min_apply": p.settings.match.min_apply}
+
+    @app.get("/api/insights", dependencies=[Depends(auth)])
+    def insights() -> dict:
+        return {"insights": p.db.get_state("targeting_insights") or {}}
+
+    @app.post("/api/insights/refresh", dependencies=[Depends(auth)])
+    def insights_refresh() -> dict:
+        return {"insights": p.refresh_insights(force=True) or {}}
+
+    @app.post("/api/match/settings", dependencies=[Depends(auth)])
+    def match_settings(min_apply: float = Body(..., embed=True)) -> dict:
+        s = p.settings
+        s.match.min_apply = max(0.0, min(100.0, float(min_apply)))
+        p.store.save_settings(s)
+        return {"min_apply": s.match.min_apply}
+
+    @app.get("/api/interviews", dependencies=[Depends(auth)])
+    def interviews_list() -> dict:
+        return {"interviews": p.interviews()}
+
+    @app.post("/api/interviews", dependencies=[Depends(auth)])
+    def interviews_add(company: str = Body(...), role: str = Body(""), stage: str = Body(""), outcome: str = Body(""),
+                       interview_date: str = Body(""), notes: str = Body("")) -> dict:
+        if not company.strip():
+            raise HTTPException(400, "company is required")
+        job = p.db.one("SELECT id FROM jobs WHERE lower(company)=lower(?) AND lower(title)=lower(?) ORDER BY id DESC LIMIT 1",
+                       (company.strip(), role.strip()))
+        iid = p.db.x("INSERT INTO interviews(company, role, stage, outcome, interview_date, notes, job_id, created_at) "
+                     "VALUES(?,?,?,?,?,?,?,?)", (company.strip(), role.strip(), stage.strip(), outcome.strip(),
+                                                 interview_date.strip(), notes.strip(), job[0] if job else None, iso(utcnow())))
+        if job and stage:
+            p.db.update_job(job[0], interview_status=stage)
+        # interview history changes what "a good match" means: re-read matches with it in mind
+        p.db.x("UPDATE jobs SET match_detail=NULL, match_score=NULL WHERE status='QUALIFIED'")
+        return {"id": iid}
+
+    @app.delete("/api/interviews/{iid}", dependencies=[Depends(auth)])
+    def interviews_delete(iid: int) -> dict:
+        p.db.x("DELETE FROM interviews WHERE id=?", (iid,))
+        return {"ok": True}
+
     # ------------------------------------------------------------ portal logins
     @app.get("/api/accounts", dependencies=[Depends(auth)])
     def accounts() -> dict:

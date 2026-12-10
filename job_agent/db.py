@@ -99,6 +99,15 @@ SCHEMA = [
         created_at TEXT, last_used_at TEXT, status TEXT, note TEXT, UNIQUE(host, username));
     ALTER TABLE jobs ADD COLUMN account_id INTEGER;
     """,
+    # v5: resume match score (quick + Claude deep match) and the candidate's interview history
+    """
+    ALTER TABLE jobs ADD COLUMN match_score REAL;
+    ALTER TABLE jobs ADD COLUMN match_detail TEXT;
+    CREATE TABLE IF NOT EXISTS interviews (
+        id INTEGER PRIMARY KEY, company TEXT NOT NULL, role TEXT, stage TEXT, outcome TEXT, interview_date TEXT,
+        notes TEXT, job_id INTEGER, created_at TEXT);
+    CREATE INDEX IF NOT EXISTS idx_jobs_match ON jobs(match_score);
+    """,
 ]
 
 

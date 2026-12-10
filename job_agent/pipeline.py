@@ -28,7 +28,7 @@ from .sources import REGISTRY, SourceContext, parse_ats_url
 from .tracking.sheets import Tracker, app_id
 
 log = logging.getLogger("job_agent.pipeline")
-SUBMITTABLE = {"greenhouse", "lever", "ashby"}
+SUBMITTABLE = {"greenhouse", "lever", "ashby", "workday"}
 
 
 def form_url(r) -> str:
@@ -45,7 +45,7 @@ def form_url(r) -> str:
 
 
 # bump when qualification logic changes, so queued jobs are re-checked after an update
-RULES_VERSION = 2
+RULES_VERSION = 3
 
 class Pipeline:
     def __init__(self, store: Optional[ConfigStore] = None, db: Optional[DB] = None):
@@ -186,8 +186,8 @@ class Pipeline:
                   + (f" AND id NOT IN ({','.join(str(int(i)) for i in self.db.get_state('reapply_ok', []))})"
                      if self.db.get_state("reapply_ok", []) else ""))
         if self.db.get_state("rules_version") != RULES_VERSION:  # qualification rules changed in an update
-            n = self.requalify_all() + (self.db.x("UPDATE jobs SET status='DISCOVERED' WHERE status='NEEDS_REVIEW' "
-                                                  "AND duplicate_of IS NULL") or 0)
+            n = self.requalify_all() + (self.db.x("UPDATE jobs SET status='DISCOVERED' WHERE status IN "
+                                                  "('NEEDS_REVIEW','UNSUPPORTED') AND duplicate_of IS NULL") or 0)
             self.db.set_state("rules_version", RULES_VERSION)
             self.db.log("qualify", f"rules updated: re-checking {n} queued/rejected jobs")
         rows = self.db.q("SELECT * FROM jobs WHERE status='DISCOVERED' AND duplicate_of IS NULL ORDER BY id LIMIT ?", (limit,))
@@ -246,13 +246,24 @@ class Pipeline:
     def queue(self, limit: int = 50) -> list:
         s = self.settings
         tiers = s.freshness.tiers_hours
+        m = s.match
+        if not m.enabled:
+            gate, gargs = "", ()
+        elif LLM(s.llm, s.api_budget.max_llm_calls_per_application).configured:
+            # Claude-scored jobs must clear the bar; unscored ones get scored right before applying
+            gate = (" AND (match_detail IS NULL OR json_extract(match_detail,'$.deep') IS NULL "
+                    "OR json_extract(match_detail,'$.deep.score') >= ?)")
+            gargs = (m.min_apply,)
+        else:
+            gate, gargs = " AND (match_score IS NULL OR match_score >= ?)", (m.fallback_quick_min,)
         return self.db.q(
-            """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL ORDER BY
+            """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL""" + gate + """ ORDER BY
+               CASE WHEN match_score >= 90 THEN 0 WHEN match_score >= 80 THEN 1 ELSE 2 END,
                COALESCE(geo_priority, 9),
                CASE WHEN posted_at IS NULL THEN 9
                     WHEN posted_at >= ? THEN 0 WHEN posted_at >= ? THEN 1 WHEN posted_at >= ? THEN 2 ELSE 3 END,
-               score DESC LIMIT ?""",
-            (iso(utcnow() - timedelta(hours=tiers[0])), iso(utcnow() - timedelta(hours=tiers[1])),
+               COALESCE(match_score, 0) DESC, score DESC LIMIT ?""",
+            (*gargs, iso(utcnow() - timedelta(hours=tiers[0])), iso(utcnow() - timedelta(hours=tiers[1])),
              iso(utcnow() - timedelta(hours=tiers[2])), limit))
 
     def _tz_offset(self) -> float:
@@ -319,7 +330,22 @@ class Pipeline:
                                  description=r["description"] or "", geo_priority=r["geo_priority"])
                 llm.begin_application()
                 fit = None
-                if s.fit_check and llm.configured and not deterministic:
+                if s.match.enabled and llm.configured and not deterministic:
+                    detail = json.loads(r["match_detail"] or "{}")
+                    deep = detail.get("deep") or self._deep_match(r, prof, llm, detail)
+                    if llm.waiting():
+                        out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
+                        break
+                    if deep:
+                        fit = {"apply": deep["score"] >= s.match.min_apply and deep.get("level") not in ("mid", "senior"),
+                               "level": deep.get("level"), "fit": f"match {deep['score']}", "reason": deep.get("why", "")}
+                        if not fit["apply"]:
+                            if deep.get("level") in ("mid", "senior"):
+                                self.db.update_job(r["id"], status=JobStatus.SKIPPED.value,
+                                                   blocker=f"not entry level ({deep.get('level')}): {deep.get('why', '')}"[:500])
+                            out["below_match"] = out.get("below_match", 0) + 1
+                            continue
+                elif s.fit_check and llm.configured and not deterministic:
                     fit = llm.fit_check(ctx, prof)
                     if llm.waiting():
                         out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
@@ -409,6 +435,99 @@ class Pipeline:
         s = self.settings
         return Tracker(self.db, s.timezone, s.sheets_spreadsheet_name).sync()
 
+    # ------------------------------------------------------------------ resume match
+    def interviews(self) -> list[dict]:
+        return [dict(r) for r in self.db.q("SELECT * FROM interviews ORDER BY COALESCE(interview_date, created_at) DESC")]
+
+    def _boosts(self) -> dict:
+        ins = self.db.get_state("targeting_insights") or {}
+        good = {i["company"].lower() for i in self.interviews()
+                if (i.get("outcome") or "").lower() not in ("ghosted", "no response")}
+        return {"title_keywords": ins.get("title_keywords", []), "companies": good}
+
+    def _deep_match(self, r, prof, llm, detail: dict) -> Optional[dict]:
+        from .profile.llm import _facts
+        from .qualify.match import DEEP_SCHEMA, deep_prompt, parse_deep
+        prompt = deep_prompt(_facts(prof), r["company"], r["title"], r["location"] or "", r["description"] or "",
+                             self.interviews(), self.db.get_state("targeting_insights"))
+        d = parse_deep(llm.call(prompt, max_tokens=1500, effort="medium", schema=DEEP_SCHEMA))
+        if d:
+            detail = {**detail, "deep": d}
+            self.db.update_job(r["id"], match_score=d["score"], match_detail=detail)
+        return d
+
+    def match_jobs(self, limit: Optional[int] = None) -> dict:
+        """Score qualified jobs against the resume: quick score for all, Claude for the promising ones."""
+        from .qualify.match import quick_match
+        s = self.settings
+        if not s.match.enabled:
+            return {}
+        prof = self.store.profile()
+        llm = LLM(s.llm, s.api_budget.max_llm_calls_per_application)
+        use_llm = llm.configured and s.application_mode != "deterministic" and not llm.waiting()
+        boosts = self._boosts()
+        out = {"quick": 0, "deep": 0, "90plus": 0}
+        rows = self.db.q("SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL AND match_detail IS NULL "
+                         "ORDER BY score DESC LIMIT 2000")
+        for r in rows:
+            sd = json.loads(r["score_detail"] or "{}")
+            lvl = 1.0 if (r["seniority"] or "") == "entry" else 0.75
+            q = quick_match(prof, r["title"], r["description"] or "", lvl, {**boosts, "company": r["company"]})
+            self.db.update_job(r["id"], match_score=q.score, match_detail={"quick": q.to_dict()})
+            out["quick"] += 1
+        if use_llm:
+            budget = limit if limit is not None else s.match.per_cycle
+            cands = self.db.q("SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL "
+                              "AND json_extract(match_detail,'$.deep') IS NULL AND match_score >= ? "
+                              "ORDER BY COALESCE(geo_priority, 9), match_score DESC LIMIT ?",
+                              (s.match.quick_min_for_deep, budget))
+            for r in cands:
+                llm.begin_application()
+                d = self._deep_match(r, prof, llm, json.loads(r["match_detail"] or "{}"))
+                if llm.waiting():
+                    break
+                if d:
+                    out["deep"] += 1
+                    out["90plus"] += d["score"] >= 90
+        if out["deep"]:
+            self.db.log("match", f"resume match: {out['deep']} read by Claude, {out['90plus']} scored 90+")
+            try:
+                self.refresh_insights()
+            except Exception as e:
+                log.warning("insights failed: %s", e)
+        return out
+
+    def refresh_insights(self, force: bool = False) -> Optional[dict]:
+        """What the 90+ roles have in common; fed back into ranking (title keywords) and search."""
+        from .profile.llm import _facts
+        from .qualify.match import INSIGHT_SCHEMA, insight_prompt, term_lift
+        rows = [dict(r) | {"detail": json.loads(r["match_detail"] or "{}")} for r in self.db.q(
+            "SELECT id, company, title, match_score, match_detail FROM jobs WHERE json_extract(match_detail,'$.deep') "
+            "IS NOT NULL ORDER BY match_score DESC LIMIT 400")]
+        top = [r for r in rows if r["match_score"] >= 90]
+        prev = self.db.get_state("targeting_insights") or {}
+        if not force and (len(top) < 3 or len(top) - prev.get("based_on", 0) < 5):
+            return prev or None
+        low = [r for r in rows if r["match_score"] < 70]
+        flat = lambda rs: [{"company": r["company"], "title": r["title"], "deep": r["detail"].get("deep"),
+                            "quick": r["detail"].get("quick", {})} for r in rs]
+        lift = term_lift(flat(top), flat(low))
+        s = self.settings
+        llm = LLM(s.llm, s.api_budget.max_llm_calls_per_application)
+        data = {}
+        if llm.configured:
+            llm.begin_application()
+            out = llm.call(insight_prompt(_facts(self.store.profile()), flat(top), flat(low), self.interviews(), lift),
+                           max_tokens=2500, effort="medium", schema=INSIGHT_SCHEMA)
+            try:
+                data = json.loads(out or "{}")
+            except json.JSONDecodeError:
+                data = {}
+        data.update({"lift": lift, "based_on": len(top), "updated_at": iso(utcnow())})
+        self.db.set_state("targeting_insights", data)
+        self.db.log("match", f"targeting insights updated from {len(top)} roles scoring 90+")
+        return data
+
     def confirm_by_email(self) -> int:
         """Applications sent without a confirmation page: look for the employer's receipt email."""
         mb = self._mailbox()
@@ -434,6 +553,11 @@ class Pipeline:
     # ------------------------------------------------------------------ one full cycle
     def cycle(self, stop_check=lambda: False) -> dict:
         out = {"discover": self.discover(), "qualify": self.qualify()}
+        try:
+            out["match"] = self.match_jobs()
+        except Exception as e:
+            log.exception("resume match failed")
+            out["match"] = {"error": str(e)[:200]}
         if not stop_check():
             s = self.settings
             per_cycle = max(1, min(25, s.daily_limit))
