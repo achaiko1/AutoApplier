@@ -178,6 +178,7 @@ def main(argv: list[str] | None = None) -> int:
                       "ORDER BY live_at", (_iso(_now() - _td(days=a.days)),))
         for r in rows:
             sd = _j.loads(r["score_detail"] or "{}")
+            sd = {**sd, **(sd.get("components") or {})}
             pv = _j.loads(r["provenance"] or "{}")
             tj = _P(r["resume_path"]).with_suffix(".json") if r["resume_path"] else None
             tinfo = _j.loads(tj.read_text(encoding="utf-8")) if tj and tj.exists() else {}
@@ -185,8 +186,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"    status: {r['status']}  {('(' + (r['blocker'] or '')[:150] + ')') if r['blocker'] else ''}")
             print(f"    level: {r['seniority']}, required years in posting: {sd.get('min_years')}, "
                   f"salary: {r['salary'] or 'not listed'}, score {r['score']}, skills matched: {', '.join(sd.get('skills_matched') or [])}")
+            ch = tinfo.get("changes") or []
+            made = [c for c in ch if not c.startswith("kept original")]
             print(f"    resume: {r['resume_version'] or '-'}; tailoring: {tinfo.get('method', 'none')}, "
-                  f"{len(tinfo.get('changes') or [])} change(s)")
+                  f"{len(made)} edit(s){': ' + '; '.join(made[:6]) if made else ''}"
+                  f"{f' ({len(ch) - len(made)} rewrite(s) rejected by the fact check)' if len(ch) > len(made) else ''}")
+            n_att = p.db.one("SELECT count(*) FROM attempts WHERE job_id=? AND mode='live' AND submit_clicked=1", (r["id"],))[0]
+            print(f"    submit clicked {n_att} time(s)")
             if pv.get("fit"):
                 print(f"    fit check: {pv['fit']}")
             print(f"    confirmation: {(r['confirmation'] or '-')[:150]}")

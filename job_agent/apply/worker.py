@@ -174,15 +174,16 @@ class BrowserWorker:
         from playwright.sync_api import sync_playwright
         self._pw = sync_playwright().start()
         kw: dict[str, Any] = {"headless": self.headless}
-        ch = os.environ.get("JOB_AGENT_BROWSER_CHANNEL")
-        if ch:
+        # A real Google Chrome install, when there is one, rather than Playwright's stripped-down test shell.
+        ch = os.environ.get("JOB_AGENT_BROWSER_CHANNEL", "chrome")
+        if ch and ch != "chromium":
             kw["channel"] = ch
         if os.environ.get("HTTPS_PROXY") and os.environ.get("JOB_AGENT_USE_PROXY", "1") == "1":
             kw["proxy"] = {"server": os.environ["HTTPS_PROXY"]}
         try:
             self._browser = self._pw.chromium.launch(**kw)
         except Exception:
-            kw["channel"] = "chrome"  # fall back to an installed Chrome
+            kw.pop("channel", None)  # no Chrome installed: use Playwright's Chromium
             self._browser = self._pw.chromium.launch(**kw)
         return self
 
@@ -680,8 +681,15 @@ class BrowserWorker:
                                    fields=filled, screenshot=shot, resume_version=resume_id)
             if url == before_url and INVALID_TEXT.search(body) and page.locator("[aria-invalid=true]").count():
                 page.screenshot(path=shot, full_page=True)
-                return ApplyResult(JobStatus.NEEDS_REVIEW, "form rejected input (validation errors)", fields=filled,
-                                   screenshot=shot, questions=[{"label": "validation errors on submit", "reason": "see screenshot"}])
+                bad = page.evaluate("""() => Array.from(document.querySelectorAll('[aria-invalid=true]')).slice(0, 8).map(e => {
+                    const id = e.id; const lab = id && document.querySelector(`label[for="${id}"]`);
+                    const err = e.getAttribute('aria-describedby') && document.getElementById(e.getAttribute('aria-describedby').split(' ')[0]);
+                    return [(lab && lab.innerText) || e.getAttribute('aria-label') || e.name || id || 'field',
+                            (err && err.innerText) || ''].map(s => (s || '').trim().slice(0, 160)); })""")
+                qs = [{"label": lab, "reason": "rejected on submit" + (f": {msg}" if msg else "")} for lab, msg in bad] or \
+                     [{"label": "validation errors on submit", "reason": "see screenshot"}]
+                return ApplyResult(JobStatus.NEEDS_REVIEW, "form rejected input: " + "; ".join(q["label"] for q in qs)[:200],
+                                   fields=filled, screenshot=shot, questions=qs)
         page.screenshot(path=shot, full_page=True)
         if self.mailbox and getattr(self.mailbox, "ok", False):
             # no confirmation page: most portals also email a receipt, which settles it

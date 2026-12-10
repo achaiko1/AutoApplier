@@ -147,6 +147,10 @@ def tailor(p: Profile, company: str, title: str, jd: str, llm=None) -> Tailored:
     if p.summary and validate_bullet(p.summary, summary, resume_text):
         changes.append("kept original summary")
         summary = p.summary
+    elif summary != p.summary:
+        changes.append("rewrote summary for the role")
+    if skills != list(p.skills):
+        changes.append("reordered skills to lead with the posting's")
     exps = []
     by_idx = {e.get("index"): e for e in data.get("experience", []) if isinstance(e, dict)}
     for i, e in enumerate(p.experience):
@@ -162,7 +166,12 @@ def tailor(p: Profile, company: str, title: str, jd: str, llm=None) -> Tailored:
                 bullets.append(e.bullets[src])
             else:
                 bullets.append(b["text"].strip())
+                if norm_text(b["text"]) != norm_text(e.bullets[src]):
+                    changes.append(f"reworded bullet {i}.{src}")
             used.add(src)
+        if [e.bullets.index(b) if b in e.bullets else -1 for b in bullets] != sorted(
+                e.bullets.index(b) if b in e.bullets else -1 for b in bullets):
+            changes.append(f"reordered bullets at {e.company}")
         bullets += [b for j, b in enumerate(e.bullets) if j not in used]  # never drop a bullet
         exps.append({**e.model_dump(), "bullets": bullets})
     order = [i for i in data.get("projects_order", []) if isinstance(i, int) and 0 <= i < len(p.projects)]

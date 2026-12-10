@@ -138,7 +138,14 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
         if action == "skip":
             p.db.update_job(job_id, status="SKIPPED", blocker="skipped from dashboard")
         elif action == "requeue":
+            if p.db.possibly_submitted(job_id):
+                raise HTTPException(409, "This one may already have reached the employer. Check your email first; "
+                                         "if it really wasn't sent, use 'Not sent, apply again'.")
             p.db.update_job(job_id, status="QUALIFIED")
+        elif action == "reapply":  # the candidate checked: an uncertain submission did not go through
+            ok = set(p.db.get_state("reapply_ok", [])) | {job_id}
+            p.db.set_state("reapply_ok", sorted(ok))
+            p.db.update_job(job_id, status="QUALIFIED", blocker="you confirmed it wasn't sent")
         elif action == "mark_submitted":  # manual verification of an uncertain submission
             p.db.update_job(job_id, status="SUBMITTED_CONFIRMED", confirmation="verified manually",
                             applied_at=p.db.job(job_id)["applied_at"] or iso(utcnow()))

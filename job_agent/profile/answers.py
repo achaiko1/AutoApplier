@@ -125,6 +125,17 @@ def _bool_fact(attr: str):
     return f
 
 
+def _project_links(p: Profile):
+    links = [pr.get("link") for pr in p.projects if pr.get("link")]
+    if links:
+        return Answer(", ".join(links), "profile:projects")
+    if p.github:
+        return Answer(p.github, "profile:github")
+    if p.website:
+        return Answer(p.website, "profile:website")
+    return Unresolved("no project link in profile")
+
+
 def _text_fact(attr: str, sensitive: bool = False):
     def f(p: Profile, fld: Field, ctx: JobContext):
         v = getattr(p, attr)
@@ -503,8 +514,7 @@ RULES: list[Rule] = [
     ("open_source", re.compile(r"open[- ]source|(projects?|code) (that )?(you|you've|you have) (own|built|made|written|contributed)|"
                                r"links? to (any |your )?(projects|work|code|repositor)|code samples?|side projects?|"
                                r"(project|work|code) (links?|samples?|portfolio)"),
-     lambda p, f, c: Answer(p.github, "profile:github") if p.github
-     else (Answer(p.website, "profile:website") if p.website else Unresolved("no project link in profile"))),
+     lambda p, f, c: _project_links(p)),
     ("website", re.compile(r"website|portfolio|personal (site|url|page)|other (url|link)|blog"),
      lambda p, f, c: Answer(p.website, "profile:website") if p.website
      else (Answer(p.github, "profile:github") if p.github else Unresolved("no website in profile"))),

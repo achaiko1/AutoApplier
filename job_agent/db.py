@@ -259,6 +259,13 @@ class DB:
                      " AND status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN')", (company, title))
         return r is not None
 
+    def possibly_submitted(self, job_id: int) -> bool:
+        """A live attempt clicked submit and did not end in a state that proves it was NOT submitted
+        (CAPTCHA or validation errors keep the form from going through)."""
+        r = self.one("SELECT 1 FROM attempts WHERE job_id=? AND mode='live' AND submit_clicked=1 AND "
+                     "status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN','IN_PROGRESS') LIMIT 1", (job_id,))
+        return r is not None
+
     # ------------------------------------------------------------ attempts
     def start_attempt(self, job_id: int, mode: str) -> int:
         aid = self.x("INSERT INTO attempts(job_id,mode,started_at,status) VALUES(?,?,?,?)",

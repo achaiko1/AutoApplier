@@ -25,6 +25,24 @@ SKILL_VOCAB = ["Python", "Java", "C++", "C", "C#", "Go", "Rust", "JavaScript", "
                "Low Latency", "Networking", "TCP/IP", "Embedded", "CUDA", "OpenCV", "Hugging Face", "Vector Databases"]
 
 
+def extract_links(path: Path) -> list[str]:
+    """URLs behind hyperlinks in a PDF resume (e.g. a "Live demo" link whose URL isn't printed)."""
+    out: list[str] = []
+    if path.suffix.lower() != ".pdf":
+        return out
+    try:
+        from pypdf import PdfReader
+        for page in PdfReader(str(path)).pages:
+            for a in page.get("/Annots") or []:
+                obj = a.get_object()
+                uri = (obj.get("/A") or {}).get("/URI")
+                if uri and str(uri) not in out:
+                    out.append(str(uri))
+    except Exception:
+        pass
+    return out
+
+
 def extract_text(path: Path) -> str:
     if path.suffix.lower() == ".pdf":
         from pypdf import PdfReader

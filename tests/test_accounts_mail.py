@@ -147,3 +147,18 @@ def test_gmail_not_connected_without_scope(tmp_path, monkeypatch):
     tok.write_text(json.dumps({"token": "x", "refresh_token": "y", "client_id": "c", "client_secret": "s",
                                "scopes": ["https://www.googleapis.com/auth/spreadsheets", mailbox.GMAIL_SCOPE]}))
     assert mailbox.available()
+
+
+def test_possibly_submitted_guard(db):
+    from job_agent.models import JobStatus
+    db.x("INSERT INTO jobs(company, title, status, first_seen_at, updated_at, last_seen_at, url, source, source_job_id) "
+         "VALUES('Acme','SWE','QUALIFIED','2026-12-01','2026-12-01','2026-12-01','https://x','t','2')")
+    jid = db.one("SELECT max(id) FROM jobs")[0]
+    a = db.start_attempt(jid, "live")
+    db.mark_submit_clicked(a)
+    db.finish_attempt(a, JobStatus.BLOCKED, "CAPTCHA challenge after submit")
+    assert not db.possibly_submitted(jid)  # the CAPTCHA stopped it: retry is fine
+    a2 = db.start_attempt(jid, "live")
+    db.mark_submit_clicked(a2)
+    db.finish_attempt(a2, JobStatus.SUBMISSION_UNCERTAIN, "no confirmation")
+    assert db.possibly_submitted(jid)

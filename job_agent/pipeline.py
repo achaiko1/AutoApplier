@@ -71,17 +71,30 @@ class Pipeline:
     # ------------------------------------------------------------------ discovery
     def _links_from_resume(self, prof):
         """Fill empty GitHub / LinkedIn fields from links printed on the candidate's own resume."""
-        if prof.github and prof.linkedin:
+        need_project = any(not pr.get("link") for pr in prof.projects)
+        if prof.github and prof.linkedin and not need_project:
             return prof
         try:
             import re as _re
             from .config import data_dir
-            from .profile.resume import extract_text
+            from .profile.resume import extract_links, extract_text
             res = prof.default_resume()
-            text = extract_text(data_dir() / "resumes" / res.filename) if res else ""
+            path = data_dir() / "resumes" / res.filename if res else None
+            links = extract_links(path) if path else []
+            text = (extract_text(path) if path else "") + "\n" + "\n".join(links)
         except Exception:
             return prof
         changed = False
+        repos = list(dict.fromkeys(m.group(0) for u in links
+                                   for m in [_re.match(r"https?://(www\.)?github\.com/[^/?#]+/[^/?#]+", u)] if m))
+        demos = [u for u in links if u.startswith("http") and not _re.search(r"linkedin\.com|github\.com", u)]
+        for i, pr in enumerate(prof.projects):
+            if not pr.get("link") and i < len(repos):
+                pr["link"] = repos[i]
+                changed = True
+            if not pr.get("demo") and i < len(demos):
+                pr["demo"] = demos[i]
+                changed = True
         gh = _re.search(r"(?:https?://)?(?:www\.)?github\.com/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?", text or "")
         li = _re.search(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[A-Za-z0-9_%-]+", text or "")
         if gh and not prof.github:
@@ -166,6 +179,11 @@ class Pipeline:
         prof = self.store.profile()
         q = Qualifier(s, prof, Geocoder(self.db, online=s.location.geocode_online, http=self.http))
         counts = {"qualified": 0, "rejected": 0, "skipped": 0}
+        self.db.x("UPDATE jobs SET status='SUBMISSION_UNCERTAIN' WHERE status IN ('QUALIFIED','DISCOVERED','REJECTED') AND id IN "
+                  "(SELECT job_id FROM attempts WHERE mode='live' AND submit_clicked=1 AND "
+                  "status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN'))"
+                  + (f" AND id NOT IN ({','.join(str(int(i)) for i in self.db.get_state('reapply_ok', []))})"
+                     if self.db.get_state("reapply_ok", []) else ""))
         if self.db.get_state("rules_version") != RULES_VERSION:  # qualification rules changed in an update
             n = self.requalify_all() + (self.db.x("UPDATE jobs SET status='DISCOVERED' WHERE status='NEEDS_REVIEW' "
                                                   "AND duplicate_of IS NULL") or 0)
@@ -275,6 +293,11 @@ class Pipeline:
                 if llm.waiting():  # subscription/budget limit hit mid-run: pause until reset
                     out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
                     break
+                if live and self.db.possibly_submitted(r["id"]) and r["id"] not in self.db.get_state("reapply_ok", []):
+                    # an earlier live attempt may have reached the employer: never send it twice
+                    self.db.update_job(r["id"], status=JobStatus.SUBMISSION_UNCERTAIN.value,
+                                       blocker="sent earlier without a confirmation page; not re-sent")
+                    continue
                 if self.db.already_applied(r["company"], r["title"],
                                            f"ats:{r['ats']}:{(r['ats_company'] or '').lower()}:{r['ats_job_id']}"):
                     self.db.update_job(r["id"], status=JobStatus.SKIPPED.value, blocker="already applied")

@@ -347,7 +347,8 @@ async function loadReview() {
       ${i.has_resume ? `<a target="_blank" href="/files/resume/${i.id}${tok}">resume to upload</a>` : ""}
       ${i.screenshot ? `<a target="_blank" href="/files/screenshot/${encodeURIComponent(i.screenshot)}${tok}">screenshot</a>` : ""}
       ${["submit_personally","verify_submission"].includes(i.kind) ? `<button class="btn" onclick="jobAction(${i.id},'mark_submitted').then(loadReview)">I submitted it</button>` : ""}
-      <button class="btn" onclick="jobAction(${i.id},'requeue').then(loadReview)">Retry</button>
+      ${i.kind === "verify_submission" ? `<button class="btn" onclick="jobAction(${i.id},'reapply').then(loadReview)">Not sent, apply again</button>`
+        : `<button class="btn" onclick="jobAction(${i.id},'requeue').then(loadReview)">Retry</button>`}
       <button class="btn" onclick="jobAction(${i.id},'skip').then(loadReview)">Skip</button>
       <button class="btn" onclick="openJob(${i.id})">Details</button></div></div>`).join("");
 }
