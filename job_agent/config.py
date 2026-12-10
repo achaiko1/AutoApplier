@@ -148,7 +148,7 @@ class ApiBudget(BaseModel):
 
 class MatchSettings(BaseModel):
     enabled: bool = True
-    min_apply: float = 90  # Claude match score a job needs before the agent applies
+    min_apply: float = 80  # Claude match score a job needs before the agent applies
     quick_min_for_deep: float = 40  # below this quick score, a job isn't worth a Claude read
     per_cycle: int = 25  # Claude match reads per scan cycle
     fallback_quick_min: float = 70  # without Claude: quick score needed to apply

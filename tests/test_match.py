@@ -85,3 +85,26 @@ def test_yearly_application_cap():
     assert yearly_cap("Applicants may submit up to three applications per calendar year across all open roles.") == 3
     assert yearly_cap("You may apply up to 2 applications a year") == 2
     assert yearly_cap("We review applications every year.") is None
+
+
+def test_no_experience_roles_queued_before_one_to_two_years(profile):
+    import json as _j
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB
+    from job_agent.pipeline import Pipeline
+    store = ConfigStore()
+    store.save_profile(profile)
+    s = store.settings()
+    s.match.enabled = False
+    s.match.min_apply = 90
+    store.save_settings(s)
+    db = DB()
+    p = Pipeline(store=store, db=db)
+    two = _job(db, "Software Engineer A", LOW_LATENCY)
+    none = _job(db, "Software Engineer B", LOW_LATENCY)
+    db.x("UPDATE jobs SET match_score=95, score_detail=? WHERE id=?", (_j.dumps({"components": {"min_years": 2}}), two))
+    db.x("UPDATE jobs SET match_score=82, score_detail=? WHERE id=?", (_j.dumps({"components": {"min_years": None}}), none))
+    ids = [r["id"] for r in p.queue(10)]
+    assert ids.index(none) < ids.index(two)
+    p._migrate_settings()
+    assert store.settings().match.min_apply == 80

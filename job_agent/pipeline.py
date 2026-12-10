@@ -276,6 +276,8 @@ class Pipeline:
             gate, gargs = " AND (match_score IS NULL OR match_score >= ?)", (m.fallback_quick_min,)
         return self.db.q(
             """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL""" + gate + """ ORDER BY
+               CASE WHEN COALESCE(json_extract(score_detail,'$.components.min_years'), 0) < 1 THEN 0
+                    WHEN json_extract(score_detail,'$.components.min_years') <= 2 THEN 1 ELSE 2 END,
                CASE WHEN match_score >= 90 THEN 0 WHEN match_score >= 80 THEN 1 ELSE 2 END,
                COALESCE(geo_priority, 9),
                CASE WHEN posted_at IS NULL THEN 9
@@ -578,7 +580,20 @@ class Pipeline:
         return n
 
     # ------------------------------------------------------------------ one full cycle
+    def _migrate_settings(self) -> None:
+        """One-time changes to saved settings that the user asked for after their file was written."""
+        if not self.db.get_state("min_apply_80", False):
+            st = self.store.settings()
+            if st.match.min_apply >= 90:  # old default; the user asked for 80 on 2026-12-10
+                st.match.min_apply = 80
+                self.store.save_settings(st)
+            self.db.set_state("min_apply_80", True)
+
     def cycle(self, stop_check=lambda: False) -> dict:
+        try:
+            self._migrate_settings()
+        except Exception:
+            log.exception("settings migration failed")
         out = {"discover": self.discover(), "qualify": self.qualify()}
         try:
             out["match"] = self.match_jobs()

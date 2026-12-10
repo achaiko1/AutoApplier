@@ -191,6 +191,8 @@ def deep_prompt(facts_json: str, company: str, title: str, location: str, descri
         "find credible; similar roles deserve more confidence, roles like ones that went nowhere deserve less.\n"
         "If the posting is only for students graduating in a specific term (e.g. '2027 grads', 'currently enrolled') "
         "and the candidate's graduation date doesn't fit, score below 50. "
+        "A posting that asks for 1-2 years of experience still counts as early-career for this candidate (they have "
+        "interviewed successfully for such roles): take off at most 5 points for that, and use level 'entry'. "
         "Salary is not a factor. level: entry (new grad/0-2 yrs), early (~2-3 yrs), mid, senior, unclear.\n"
         "archetype: 3-6 words naming the kind of role (e.g. 'C++ market data engineer').\n"
         "matches: the job's main needs, each paired with the resume line that meets it (quote or paraphrase "
