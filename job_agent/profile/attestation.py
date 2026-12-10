@@ -48,7 +48,7 @@ def provenance(source: str) -> str:
         return AI_GENERATED
     if s.startswith(("saved", "profile:", "disclosure:", "resume:original", "cover:candidate", "eeo")) or s == "resume":
         return CANDIDATE
-    if s.startswith("resume:tailored-llm"):
+    if s.startswith(("resume:tailored-llm", "resume:tailored-in-place")):
         return AI_ASSISTED
     return DETERMINISTIC  # rule:*, tracker:*, resume:tailored-reorder, cover:template, attestation:*
 

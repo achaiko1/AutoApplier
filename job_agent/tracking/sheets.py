@@ -128,7 +128,7 @@ def _resume_cell(r) -> str:
     url = r["resume_url"] if "resume_url" in keys else None
     path = r["resume_path"] if "resume_path" in keys else None
     ver = r["resume_version"] or ""
-    kind = ("Tailored by AI" if "tailored-llm" in ver else "Tailored (reordered)" if "tailored" in ver
+    kind = ("Your resume, keywords tailored" if "tailored-in-place" in ver else "Tailored by AI" if "tailored-llm" in ver else "Tailored (reordered)" if "tailored" in ver
             else "Original resume" if ver else "")
     name = Path(path).name if path else ver
     label = f"{kind}: {name}" if kind and name else name

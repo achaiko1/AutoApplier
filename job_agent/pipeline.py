@@ -416,7 +416,8 @@ class Pipeline:
                         from .profile.tailor import tailored_resume
                         path, t = tailored_resume(prof, app_id(r["id"]), r["company"], r["title"],
                                                   r["description"] or "", None if deterministic else llm)
-                        override = (path, f"tailored-{t.method}:{path.name}")
+                        if path:
+                            override = (path, f"tailored-{t.method}:{path.name}")
                     except Exception as e:
                         log.warning("tailoring failed, using base resume: %s", e)
                 if llm.waiting():  # limit hit while tailoring: leave this job queued, try after reset

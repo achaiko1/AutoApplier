@@ -12,6 +12,7 @@ tailoring is reorder-only (still role-specific, and trivially truthful).
 """
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import re
@@ -122,12 +123,15 @@ def tailor(p: Profile, company: str, title: str, jd: str, llm=None) -> Tailored:
     prompt = (
         f"<candidate_facts>{json.dumps(payload, ensure_ascii=False)}</candidate_facts>\n"
         f"<job_posting>Company: {company}\nTitle: {title}\n{jd[:9000]}</job_posting>\n"
-        "Tailor this resume for the role WITHOUT changing any facts. Rules: keep every bullet (same count per job, "
-        "each tied to its `source` index); you may reorder bullets and reword them to emphasise what the posting "
-        "values, using the posting's vocabulary only where it truthfully describes the same work; keep every number "
-        "and metric exactly; never add a technology, tool, employer, responsibility, scope or result that is not "
-        "already stated; skills_order must be a reordering of the given skills only (no additions); rewrite the "
-        "summary in at most 2 sentences using only stated facts; projects_order is a reordering of project indexes."
+        "Lightly tailor this resume's wording for the role WITHOUT changing any facts. It is printed on one page "
+        "that is already full, so: keep each bullet's length within about 5% of the original (same number of "
+        "characters, give or take a few words); keep the bullet order and each bullet tied to its `source` index; "
+        "only swap in the posting's own keywords where they truthfully describe the same work (e.g. 'low-latency', "
+        "'market data', 'trading systems'); keep every number, metric, technology name and bolded phrase exactly; "
+        "never add a technology, tool, employer, responsibility, scope or result that is not already stated. "
+        "Returning a bullet unchanged is the right answer when no keyword fits. skills_order: the given skills in "
+        "their given order. summary: the original summary with at most a few words changed, same length. "
+        "projects_order: the given order."
     )
     out = llm.call(prompt, max_tokens=6000, effort="medium", schema=TAILOR_SCHEMA)
     if not out:
@@ -234,12 +238,54 @@ def render_pdf(p: Profile, t: Tailored, path: Path) -> Path:
     return d.save(path)
 
 
-def tailored_resume(p: Profile, app_id: str, company: str, title: str, jd: str, llm=None) -> tuple[Path, Tailored]:
+def original_pdf(p: Profile) -> Optional[Path]:
+    r = p.default_resume()
+    if not r:
+        return None
+    path = data_dir() / "resumes" / r.filename
+    return path if path.exists() and path.suffix.lower() == ".pdf" else None
+
+
+def tailored_resume(p: Profile, app_id: str, company: str, title: str, jd: str, llm=None
+                    ) -> tuple[Optional[Path], Tailored]:
+    """The candidate's own resume PDF with reworded lines edited in place (layout, sections, coursework and
+    spacing untouched). Returns (None, t) when nothing worth changing fits: then the original is sent as is."""
     t = tailor(p, company, title, jd, llm)
+    src = original_pdf(p)
+    if t.method != "llm" or src is None:
+        return None, t
+    from .layout import apply, parse, plan
+    layout = parse(src)
+    if layout is None:
+        t.changes.append("original PDF layout not editable: sent unchanged")
+        return None, t
+    edits, notes = [], []
+    if p.summary and t.summary and norm_text(t.summary) != norm_text(p.summary):
+        e = plan(layout, t.summary, p.summary)
+        (edits.append(e), notes.append("reworded summary")) if e else notes.append("kept summary (rewrite didn't fit its lines)")
+    for i, e in enumerate(p.experience):
+        new_by_orig = {}
+        for b in t.experience[i]["bullets"] if i < len(t.experience) else []:
+            for orig in e.bullets:
+                if b != orig and orig not in new_by_orig and difflib.SequenceMatcher(None, orig, b).ratio() > 0.5:
+                    new_by_orig[orig] = b
+                    break
+        for orig, new in new_by_orig.items():
+            ed = plan(layout, new, orig)
+            if ed:
+                edits.append(ed)
+                notes.append(f"reworded a {e.company} bullet")
+            else:
+                notes.append(f"kept a {e.company} bullet (rewrite didn't fit its lines)")
+    t.changes = notes
+    if not edits:
+        t.method = "original"
+        return None, t
     safe = re.sub(r"[^A-Za-z0-9]+", "_", f"{p.last_name}_{company}_{title}")[:80].strip("_")
     path = data_dir() / "resumes" / "tailored" / f"{app_id}_{safe}.pdf"
-    render_pdf(p, t, path)
+    apply(layout, edits, path)
     (path.with_suffix(".json")).write_text(json.dumps(
-        {"method": t.method, "changes": t.changes, "summary": t.summary, "skills": t.skills,
-         "experience": t.experience, "projects": t.projects}, indent=1), encoding="utf-8")
+        {"method": "in-place", "base": src.name, "changes": t.changes,
+         "edits": [{"before": ed.block.text, "after": ed.text} for ed in edits]}, indent=1), encoding="utf-8")
+    t.method = "in-place"
     return path, t

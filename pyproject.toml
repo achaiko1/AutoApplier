@@ -13,6 +13,7 @@ dependencies = [
   "python-multipart>=0.0.9",
   "playwright>=1.44",
   "pypdf>=4",
+  "pdfplumber>=0.11",
   "gspread>=6",
   "google-auth>=2.29",
   "google-auth-oauthlib>=1.2",
