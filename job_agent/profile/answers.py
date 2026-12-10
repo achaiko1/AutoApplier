@@ -27,6 +27,7 @@ class Field:
     options: list[str] = field(default_factory=list)
     description: str = ""  # helper text near the question
     max_length: Optional[int] = None
+    section: str = ""  # "employment" | "education" when the form has repeating history blocks
 
 
 @dataclass
@@ -55,6 +56,11 @@ YES = re.compile(r"^\s*(yes|y|true|i am|i do|i have|i will|i can|i agree|i ackno
                  r"confirmed?|acknowledged?|i understand|understood|accept(ed)?|i confirm)\b", re.I)
 NO = re.compile(r"^\s*(no|n|false|i am not|i do not|i don.?t|i will not|i won.?t|i cannot|not|never|i have not|"
                 r"i haven.?t|i have never|none of the above)\b", re.I)
+LEGALISH = re.compile(r"sponsor|visa|immigration|authori[sz]ed|citizen|clearance|convict|felon|criminal|arrest|"
+                      r"disab|veteran|gender|\brace\b|ethnic|sexual|pronoun|date of birth|birth ?date|\bage\b|"
+                      r"social security|\bssn\b|salary history|current (salary|compensation)|terminat|non ?compete|"
+                      r"lawsuit|litigation|bankrupt|drug|background (check|screen)|relative|related to|government|"
+                      r"export|itar|signature|legal name|certify|attest|under penalty|consent")
 GENERIC_WORDS = {"university", "college", "of", "the", "and", "at", "in", "institute", "school", "state", "degree",
                  "s", "a", "an", "for", "campus", "main", "new"}
 DECLINE = re.compile(r"decline|prefer not|do not wish|don.?t wish|not to (say|disclose|answer|self)|choose not|"
@@ -256,6 +262,38 @@ def _consent(p: Profile, fld: Field, ctx: JobContext):
     return Answer(True, "rule:privacy_ack")
 
 
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+          "November", "December"]
+
+
+def _history_date(p: Profile, fld: Field, ctx: JobContext):
+    """Start/end month/year inside a repeating employment or education block (most recent entry)."""
+    lab = norm_q(fld.label)
+    if fld.section == "employment" and p.experience:
+        e = p.experience[0]
+        iso = e.start if re.match(r"^(start|from)", lab) or "started" in lab else e.end
+    elif fld.section == "education" and p.education:
+        e = p.education[0]
+        iso = e.start if re.match(r"^(start|from)", lab) or "started" in lab else e.graduation
+    else:
+        return Unresolved("date field outside an employment/education section")
+    m = re.match(r"(\d{4})-(\d{2})", iso or "")
+    if not m:
+        return Unresolved("date not in profile")
+    year, month = m.group(1), int(m.group(2))
+    if "year" in lab:
+        return Answer(year, "profile:history")
+    if "month" in lab:
+        if fld.options:
+            for cand in (MONTHS[month - 1], MONTHS[month - 1][:3], f"{month:02d}", str(month)):
+                o = choose_option(fld.options, cand)
+                if o:
+                    return Answer(o, "profile:history")
+            return Unresolved("month option not found")
+        return Answer(MONTHS[month - 1], "profile:history")
+    return Answer(f"{month:02d}/{year}", "profile:history")
+
+
 def _accuracy_cert(p: Profile, fld: Field, ctx: JobContext):
     return Answer(True, "rule:accuracy_certification")
 
@@ -428,6 +466,14 @@ RULES: list[Rule] = [
                           r"(willing|able|comfortable).{0,40}(on ?site|in (the )?office|in person|hybrid|commut)"), _onsite),
     ("salary", re.compile(r"salary|compensation|pay (expectation|requirement)|desired (pay|rate)|expected (pay|rate)"),
      _text_fact("salary_expectation")),
+    ("history_date", re.compile(r"^(start|end|from|to|graduation)( date)?( month| year)$|^(start|end) (month|year)$|"
+                                r"^(month|year) (started|ended|of graduation)$"), _history_date),
+    ("history_company", re.compile(r"^(company|employer)( name)?$"),
+     lambda p, f, c: Answer(p.experience[0].company, "profile:experience") if f.section == "employment" and p.experience
+     else Unresolved("company field outside an employment section")),
+    ("history_title", re.compile(r"^(job )?title$|^position( title)?$|^role$"),
+     lambda p, f, c: Answer(p.experience[0].title, "profile:experience") if f.section == "employment" and p.experience
+     else Unresolved("title field outside an employment section")),
     ("start_date", re.compile(r"start date|when can you start|available to start|earliest.{0,20}start|notice period"),
      lambda p, f, c: _text_fact("notice_period")(p, f, c) if "notice" in f.label.lower() else _text_fact("earliest_start_date")(p, f, c)),
     ("how_heard", re.compile(r"how (did )?you (initially |first |originally )?(hear|heard|find|found|learn|learned|come across)|where did you (hear|find|see)|referral source"),
@@ -489,17 +535,20 @@ RULES: list[Rule] = [
 
 class AnswerEngine:
     def __init__(self, profile: Profile, generator: Optional[Callable[[Field, JobContext, Profile], Optional[str]]] = None,
-                 classifier: Optional[Callable[[Field, JobContext, Profile], Optional[str]]] = None):
+                 classifier: Optional[Callable[[Field, JobContext, Profile], Optional[str]]] = None,
+                 chooser: Optional[Callable[[Field, JobContext, Profile], Any]] = None):
         self.p = profile
-        self.generator = generator  # grounded free-text (cover letters, "why us")
+        self.generator = generator  # grounded free-text (cover letters, "why us", any other open question)
         self.classifier = classifier  # optional LLM that maps an unknown label to a rule name
+        self.chooser = chooser  # optional LLM that picks an option for a non-legal multiple-choice question
 
     def resolve(self, fld: Field, ctx: JobContext) -> Answer | Unresolved:
         q = norm_q(fld.label)
         if fld.type == "file":
             return Answer(None, "file")  # handled by the form filler (resume / cover letter)
-        if q in self.p.saved_answers:
-            return self._fit(fld, Answer(self.p.saved_answers[q], "saved"))
+        saved = self._saved(q, fld)
+        if saved is not None:
+            return self._fit(fld, Answer(saved, "saved"))
         if NEGATED.search(q) and not re.search(r"\bor (will |do |are |would )?not\b", q):
             # Inverted wording ("Are you NOT authorized...") flips the meaning of a stored yes/no fact.
             # Never guess: send it to the exception queue; the saved answer is reused next time.
@@ -507,6 +556,8 @@ class AnswerEngine:
         for name, rx, fn in RULES:
             if rx.search(q) or (name == "eeo" and rx.search(fld.label)):
                 res = fn(self.p, fld, ctx)
+                if isinstance(res, Unresolved) and name in ("skill_exp", "history_company", "history_title", "history_date"):
+                    break  # not a hard fact question: fall through to the fallbacks below
                 return self._fit(fld, res) if isinstance(res, Answer) else self._optional(fld, res)
         if self.classifier:
             name = self.classifier(fld, ctx, self.p)
@@ -516,11 +567,42 @@ class AnswerEngine:
                     if isinstance(res, Answer):  # the value is candidate data; the AI only picked which fact
                         res = Answer(res.value, "ai_mapped:" + res.source, res.sensitive)
                     return self._fit(fld, res) if isinstance(res, Answer) else self._optional(fld, res)
-        if fld.type in ("textarea", "text") and self.generator and self._is_open_prose(q):
+        # ---- questions no rule covers
+        if LEGALISH.search(q):
+            # legal / eligibility / identity questions are answered only from confirmed facts
+            return self._optional(fld, Unresolved("legal or eligibility question not covered by your confirmed profile"))
+        if not fld.required and not self._is_open_prose(q):
+            return Answer(None, "skip")  # optional and not worth an AI call
+        if fld.options and fld.type in ("select", "radio", "combobox", "checkbox_group") and self.chooser:
+            pick = self.chooser(fld, ctx, self.p)
+            if pick:
+                return self._fit(fld, Answer(pick, "ai_choice"))
+        if fld.type in ("textarea", "text") and self.generator:
             txt = self.generator(fld, ctx, self.p)
             if txt:
                 return Answer(txt[: fld.max_length or 4000], "generated")
+        m = re.search(r"(do you have|have you)( any)?( (hands on|professional|production|prior))? experience", q)
+        if m and fld.options and all(YES.search(o) or NO.search(o) for o in fld.options if not re.match(r"^(select|choose)", o, re.I)):
+            # the resume doesn't show this experience: "No" is the truthful default
+            return self._fit(fld, Answer(False, "rule:not_on_resume"))
         return self._optional(fld, Unresolved("unrecognized question"))
+
+    def _saved(self, q: str, fld: Field):
+        """Saved answer for this question, also when another employer words it slightly differently."""
+        sa = self.p.saved_answers
+        if q in sa:
+            return sa[q]
+        if len(q) < 25:
+            return None  # short labels ("title", "start date") are too ambiguous to fuzzy-match
+        import difflib
+        best, score = None, 0.0
+        for k, v in sa.items():
+            r = difflib.SequenceMatcher(None, q, k).ratio()
+            if r > score:
+                best, score = v, r
+        if score >= 0.9 and (not fld.options or choose_option(fld.options, best)):
+            return best
+        return None
 
     @staticmethod
     def _is_open_prose(q: str) -> bool:

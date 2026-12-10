@@ -210,7 +210,8 @@ class Pipeline:
             return {"attempted": 0, "note": f"waiting for Claude usage limit to reset ({llm.waiting()['until']})"}
         use_ai = llm.configured and s.application_mode != "deterministic"
         engine = AnswerEngine(prof, generator=llm.generate if use_ai else None,
-                              classifier=llm.classify if use_ai else None)
+                              classifier=llm.classify if use_ai else None,
+                              chooser=llm.choose if use_ai else None)
         from .apply.worker import BrowserWorker  # playwright imported lazily
         out = {"attempted": 0}
         remaining = s.daily_limit - self.submitted_today() if live else limit

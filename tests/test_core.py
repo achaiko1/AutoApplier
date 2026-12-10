@@ -202,3 +202,44 @@ def test_api_budget_cap(monkeypatch):
     record_llm("claude-haiku-5-5", 100_000, 10_000)  # $0.015
     assert not llm_allowed(b)
 
+
+
+# ---------------------------------------------------------------- autonomy fallbacks
+def test_history_fields_use_resume_entries(profile):
+    eng = AnswerEngine(profile)
+    f = Field(key="m", label="Start date month", type="select", required=True, options=["January", "June", "July"], section="employment")
+    assert eng.resolve(f, CTX).value == "June"
+    f = Field(key="y", label="End date year", type="text", required=True, section="education")
+    assert eng.resolve(f, CTX).value == "2026"
+    f = Field(key="c", label="Company name", type="text", required=True, section="employment")
+    assert eng.resolve(f, CTX).value == "Acme Trading"
+
+
+def test_ai_fallbacks_for_non_legal_questions(profile):
+    eng = AnswerEngine(profile, generator=lambda f, c, p: "Linux Mint", chooser=lambda f, c, p: "Junior-friendly")
+    r = eng.resolve(Field(key="a", label="What is your go-to Linux distribution?", type="text", required=True), CTX)
+    assert r.value == "Linux Mint" and r.source == "generated"
+    r = eng.resolve(Field(key="b", label="Which of the following best describes you?", type="select", required=True,
+                          options=["Junior-friendly", "Other"]), CTX)
+    assert r.value == "Junior-friendly" and r.source == "ai_choice"
+
+
+def test_legal_questions_never_go_to_ai(profile):
+    eng = AnswerEngine(profile, generator=lambda f, c, p: "x", chooser=lambda f, c, p: "Yes")
+    r = eng.resolve(Field(key="a", label="Have you ever been the subject of litigation with a former employer?",
+                          type="select", required=True, options=["Yes", "No"]), CTX)
+    assert isinstance(r, Unresolved)
+
+
+def test_experience_not_on_resume_answers_no(profile):
+    r = AnswerEngine(profile).resolve(Field(key="a", label="Do you have production experience with GenAI?", type="select",
+                                            required=True, options=["Select...", "Yes", "No"]), CTX)
+    assert isinstance(r, Answer) and r.value == "No"
+
+
+def test_saved_answers_match_similar_wording(profile):
+    from job_agent.profile.answers import norm_q
+    profile.saved_answers[norm_q("Why are you interested in working at ExampleCo?")] = "Because of the trading systems work."
+    r = AnswerEngine(profile).resolve(Field(key="a", label="Why are you interested in working at ExampleCo ?",
+                                            type="textarea", required=True), CTX)
+    assert r.source == "saved"

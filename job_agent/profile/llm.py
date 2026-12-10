@@ -328,6 +328,34 @@ class LLM:
                   "Start with 'Dear Hiring Team,' and end with the candidate's name.")
         return self.call(prompt, max_tokens=3000)
 
+    def choose(self, fld: Field, ctx: JobContext, p: Profile):
+        """Pick the option(s) a truthful candidate would choose, grounded in the resume facts.
+        Only used for non-legal questions no rule covers."""
+        opts = [o for o in fld.options if o and not o.lower().startswith(("select", "choose", "--"))][:60]
+        if not opts:
+            return None
+        multi = fld.type == "checkbox_group"
+        item = {"type": "string", "enum": opts + ["NO_ANSWER"]}
+        schema = {"type": "object", "additionalProperties": False, "required": ["choice"],
+                  "properties": {"choice": {"type": "array", "items": item} if multi else item}}
+        prompt = (f"<candidate_facts>{_facts(p)}</candidate_facts>\n"
+                  f"<job_posting>Company: {ctx.company}\nTitle: {ctx.title}\nLocation: {ctx.location}\n"
+                  f"{ctx.description[:4000]}</job_posting>\n"
+                  f"Application question: \"{fld.label}\" {('(' + fld.description[:300] + ')') if fld.description else ''}\n"
+                  f"Options: {json.dumps(opts)}\n"
+                  f"Choose the {'options' if multi else 'option'} the candidate would truthfully pick based only on the facts. "
+                  "Prefer the most accurate option; if the facts don't show an experience, pick the option that says so. "
+                  "Use NO_ANSWER only if no option can be chosen truthfully. Reply with JSON {\"choice\": ...}.")
+        out = self.call(prompt, max_tokens=300, effort="low", schema=schema)
+        try:
+            c = json.loads(out or "{}").get("choice")
+        except json.JSONDecodeError:
+            return None
+        if multi:
+            c = [x for x in (c or []) if x in opts]
+            return c or None
+        return c if c in opts else None
+
     def classify(self, fld: Field, ctx: JobContext, p: Profile) -> Optional[str]:
         """Map an unfamiliar question to one of the known rule names (or 'none')."""
         # Only low-risk factual categories may be reached through the model. Legal, eligibility and

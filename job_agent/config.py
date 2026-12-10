@@ -143,7 +143,7 @@ class ApiBudget(BaseModel):
     anthropic_daily_usd: float = 1.0
     anthropic_monthly_usd: float = 15.0
     serpapi_daily_searches: int = 40
-    max_llm_calls_per_application: int = 6
+    max_llm_calls_per_application: int = 15
 
 
 class Settings(BaseModel):

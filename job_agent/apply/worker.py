@@ -21,7 +21,7 @@ from typing import Any, Callable, Optional
 
 from ..config import Profile, data_dir
 from ..models import JobStatus
-from ..profile.answers import Answer, AnswerEngine, Field, JobContext, Unresolved
+from ..profile.answers import Answer, AnswerEngine, Field, JobContext, Unresolved, norm_q
 from .pdf import text_to_pdf
 
 log = logging.getLogger("job_agent.apply")
@@ -102,6 +102,21 @@ def ats_for_url(url: str) -> Optional[str]:
     return None
 
 
+def _tag_sections(fields: list[Field]) -> None:
+    """Mark fields inside repeating employment / education blocks, so 'Start date month' or
+    'Title' can be answered from the right resume entry."""
+    section = ""
+    for f in fields:
+        lab = norm_q(f.label)
+        if re.search(r"^(company|employer)( name)?$|^(job )?title$", lab):
+            section = "employment"
+        elif re.search(r"^(school|university|college)( name)?$|^degree$|^discipline$|^field of study$", lab):
+            section = "education"
+        elif f.type in ("file",) or len(lab) > 40:
+            section = ""
+        f.section = section
+
+
 CERT_JS = r"""() => {
   const scope = document.querySelectorAll("form, [id*='application'], [class*='application-form'], [class*='ApplicationForm']");
   const rx = /\b(AI|A\.I\.|artificial intelligence|ChatGPT|LLM|automated|automation|bots?|own words)\b/i;
@@ -161,12 +176,12 @@ class BrowserWorker:
     def apply(self, *, url: str, ctx: JobContext, live: bool, on_submit_click: Callable[[], None],
               shot_name: str, resume_override: Optional[tuple[Path, str]] = None) -> ApplyResult:
         self._job = {"mode": self.default_mode, "resume_src": "resume:original", "cover_src": None, "clause": ""}
-        saved = (self.engine.generator, self.engine.classifier)
+        saved = (self.engine.generator, self.engine.classifier, self.engine.chooser)
         try:
             res = self._apply(url=url, ctx=ctx, live=live, on_submit_click=on_submit_click, shot_name=shot_name,
                               resume_override=resume_override)
         finally:
-            self.engine.generator, self.engine.classifier = saved
+            self.engine.generator, self.engine.classifier, self.engine.chooser = saved
         return self._annotate(res, url)
 
     def _annotate(self, res: ApplyResult, url: str) -> ApplyResult:
@@ -232,6 +247,7 @@ class BrowserWorker:
             if not fields:
                 return ApplyResult(JobStatus.FAILED_RETRYABLE, "no form fields found")
             self._load_combobox_options(page, fields)
+            _tag_sections(fields)
 
             # ---- employer attestations: read their exact wording before producing any content
             cons = employer_policy(ctx.company)
@@ -244,7 +260,7 @@ class BrowserWorker:
             self._job.update(mode=mode, clause=cons.reason())
             if mode != "assisted":
                 # no LLM content for this application: candidate data, saved answers, original resume
-                self.engine.generator = self.engine.classifier = None
+                self.engine.generator = self.engine.classifier = self.engine.chooser = None
                 resume_path, resume = original
                 self._job["resume_src"] = "resume:original"
 

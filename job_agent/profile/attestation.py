@@ -42,7 +42,7 @@ AI_KINDS = {AI_ASSISTED, AI_GENERATED}
 
 def provenance(source: str) -> str:
     s = source or ""
-    if s.startswith("ai_mapped:"):
+    if s.startswith(("ai_mapped:", "ai_choice")):
         return AI_ASSISTED
     if s in ("generated", "cover:ai") or s.startswith("generated"):
         return AI_GENERATED
