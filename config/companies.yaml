@@ -3,6 +3,20 @@
 # Boards found later (HN links, resolver) are appended automatically.
 # Add a board:   - {slug: <board-slug>, name: <Company>}    Disable: enabled: false
 greenhouse:
+- slug: appian
+  name: "Appian"
+- slug: reddit
+  name: "Reddit"
+- slug: pinterest
+  name: "Pinterest"
+- slug: elastic
+  name: "Elastic"
+- slug: harrys
+  name: "Harry's"
+- slug: movableink
+  name: "Movable Ink"
+- slug: kalshi
+  name: "Kalshi"
 - slug: stripe
   name: Stripe
 - slug: datadog
@@ -182,6 +196,10 @@ greenhouse:
 - slug: glossier
   name: Glossier
 lever:
+- slug: jumpcloud
+  name: "JumpCloud"
+- slug: hive
+  name: "Hive"
 - slug: palantir
   name: Palantir
 - slug: ro
@@ -199,6 +217,10 @@ lever:
 - slug: olo
   name: Olo
 ashby:
+- slug: linear
+  name: "Linear"
+- slug: watershed
+  name: "Watershed"
 - slug: ramp
   name: Ramp
 - slug: plaid
