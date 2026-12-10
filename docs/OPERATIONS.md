@@ -86,10 +86,21 @@ Sheet or application records.
 - **Job-alert email**: create LinkedIn / Indeed / Glassdoor alerts that go to a Gmail inbox; set
   `ALERTS_IMAP_USER` and an app password in `ALERTS_IMAP_PASSWORD` (Google Account > Security >
   App passwords). The mailbox is opened read-only.
-- **Google Sheets + Drive**: create a Google Cloud service account, download its JSON key to
-  `secrets/service_account.json`, share the spreadsheet and a Drive folder (for resume PDFs) with
-  the service account's email, then set `GOOGLE_SHEET_ID` and `GOOGLE_DRIVE_FOLDER_ID`. Without
-  these the tracker is written to `data/exports/*.csv`.
+- **Google Sheets + Drive** (your own Google account, about 5 minutes once):
+  1. Create a Google Cloud project: https://console.cloud.google.com/projectcreate
+  2. Enable the Sheets API and the Drive API:
+     https://console.cloud.google.com/apis/library/sheets.googleapis.com and
+     https://console.cloud.google.com/apis/library/drive.googleapis.com
+  3. Google Auth Platform > Get started (https://console.cloud.google.com/auth/overview): app name
+     "Job Agent", your email, audience **External**. Then Audience > **Publish app** (otherwise the
+     sign-in expires every 7 days; Google shows an "unverified app" warning for your own app, which is
+     expected: click Advanced > Go to Job Agent).
+  4. Clients > Create client > **Desktop app** (https://console.cloud.google.com/auth/clients), download
+     the JSON, save it as `secrets/google_oauth_client.json`.
+  5. `python -m job_agent google-login`: signs you in, creates the "SWE Application Tracker" sheet with
+     every tab and a Drive folder for submitted resume PDFs, and writes the ids to `.env`. The app can
+     only see files it created (drive.file scope).
+  Without Google, the tracker is written to `data/exports/*.csv`.
 
 ## Data
 

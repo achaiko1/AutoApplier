@@ -235,7 +235,7 @@ class Tracker:
             self.db.outbox_failed(ids, str(e))
         if sh is None:
             self.write_csv()
-            self.db.outbox_done(ids) if not os.environ.get("GOOGLE_SERVICE_ACCOUNT_FILE") else None
+            self.db.outbox_done(ids)
             return {"target": "csv", "path": str(data_dir() / "exports")}
         try:
             from .drive import upload_pdf

@@ -100,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("qualify")
     run = sub.add_parser("run"); g = run.add_mutually_exclusive_group(); g.add_argument("--dry-run", action="store_true")
     g.add_argument("--live", action="store_true"); run.add_argument("--limit", type=int, default=5)
-    sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test")
+    sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test"); sub.add_parser("google-login")
     for c in ("start", "pause", "stop"):
         sub.add_parser(c)
     lv = sub.add_parser("live"); lv.add_argument("onoff", choices=["on", "off"])
@@ -152,6 +152,14 @@ def main(argv: list[str] | None = None) -> int:
         print("AI backend:", p.settings.llm.backend, "| calls today:", today()["day"].get("calls", 0),
               "| API $ today:", today()["day"].get("usd", 0.0),
               f"| waiting for limit reset until {lim['until']}" if lim else "")
+        return 0
+    if a.cmd == "google-login":
+        from .tracking.google_setup import login
+        info = login(p.settings.sheets_spreadsheet_name)
+        print("Google connected. Building the tracker tabs...")
+        print(p.sync())
+        print("Your tracker:", info["sheet_url"])
+        print("Restart the agent so it picks this up:  Stop-ScheduledTask JobAgent; Start-ScheduledTask JobAgent")
         return 0
     if a.cmd == "ai-test":
         from .profile.llm import LLM, clear_limit
