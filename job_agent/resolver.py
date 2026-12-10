@@ -92,6 +92,8 @@ class Resolver:
         for u in links or []:
             p = parse_ats_url(u)
             if p and p[1] and p[2]:
+                if p[0] == "workday":  # learn the employer's Workday site from any posting link
+                    self.store.add_company("workday", p[1], company, note="auto-discovered from a posting link")
                 return p[0], p[1], p[2], u
         # employer-hosted page: look for an embedded / redirected ATS link
         for u in (links or [])[:2]:

@@ -69,6 +69,20 @@ def region_contains(r: Region, lat: float, lon: float) -> bool:
     return False
 
 
+def _workday_style(part: str) -> str:
+    """Workday writes 'New York - New York' / 'USA - NJ - Jersey City' / 'NY - New York City': -> 'City, ST'."""
+    bits = [b.strip() for b in re.split(r"\s+-\s+", part) if b.strip()]
+    if len(bits) < 2:
+        return part
+    if US_RX.fullmatch(bits[0].lower()) or bits[0].lower() in ("usa", "us", "united states", "united states of america"):
+        bits = bits[1:]
+    if len(bits) == 2:
+        st = bits[0].upper() if bits[0].upper() in STATES else STATE_BY_NAME.get(bits[0].lower())
+        if st:
+            return f"{bits[1]}, {st}"
+    return part
+
+
 class Geocoder:
     """Offline gazetteer first; optional OSM Nominatim fallback (1 req/s, cached in SQLite)."""
 
@@ -164,6 +178,7 @@ class Geocoder:
             part = NOISE_RX.sub("", part).strip(" ,-")
             if not part:
                 continue
+            part = _workday_style(part)
             p = self._place(part)
             if p:
                 places.append(p)

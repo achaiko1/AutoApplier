@@ -153,6 +153,7 @@ class Settings(BaseModel):
     # assisted: AI writing per llm.backend, switched off per job when an employer restricts AI content.
     # deterministic: never use an LLM for content; answers come only from candidate data and fixed rules.
     application_mode: Literal["assisted", "deterministic"] = "assisted"
+    workday_review_first: int = 3  # the first N Workday applications are filled in and saved, then wait for you to submit
     fit_check: bool = True  # before applying, Claude checks the role is entry-level and fits the resume
     tailor_resume: bool = True  # role-specific resume PDF per application (truthful reordering/rewording)
     auto_submit_threshold: float = 70
@@ -315,11 +316,32 @@ class ConfigStore:
     def companies(self) -> dict[str, list[dict]]:
         """ATS company registry: {"greenhouse": [{"slug":..., "name":...}], ...}"""
         with self._lock:
-            return self._read(self.companies_path)
+            data = self._read(self.companies_path)
+            # boards that ship in a later version are added once, without undoing the user's edits
+            shipped = self._read(TEMPLATE_DIR / "companies.yaml")
+            merged = set(data.get("_merged_boards") or [])
+            added = False
+            for ats, boards in shipped.items():
+                if ats.startswith("_") or not isinstance(boards, list):
+                    continue
+                have = {str(b.get("slug", "")).lower() for b in data.get(ats) or []}
+                for b in boards:
+                    key = f"{ats}:{str(b.get('slug', '')).lower()}"
+                    if key in merged:
+                        continue
+                    merged.add(key)
+                    added = True
+                    if str(b.get("slug", "")).lower() not in have:
+                        data.setdefault(ats, []).append(b)
+            if added:
+                data["_merged_boards"] = sorted(merged)
+                self._write(self.companies_path, data)
+            return {k: v for k, v in data.items() if not k.startswith("_")}
 
     def save_companies(self, data: dict) -> None:
         with self._lock:
-            self._write(self.companies_path, data)
+            keep = {k: v for k, v in self._read(self.companies_path).items() if k.startswith("_")}
+            self._write(self.companies_path, {**data, **keep})
 
     def add_company(self, ats: str, slug: str, name: str = "", note: str = "") -> bool:
         with self._lock:

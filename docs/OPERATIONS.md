@@ -128,6 +128,19 @@ Some portals email a code or a confirmation link in the middle of an application
 The scope is gmail.readonly: the app cannot send, delete or change email. Without Gmail, those
 applications go to "Needs you" with the reason, and everything else keeps going.
 
+## Workday
+
+Workday career sites are polled through the JSON the site itself uses (registry key `workday`,
+slug `tenant/wdN/Site`, e.g. `salesforce/wd12/External_Career_Site`; sites seen in job-alert links
+are added automatically, and sites that answer 404 are switched off). Applying signs in with the
+saved login for that employer or creates one (email from your profile, a generated password saved
+under Logins), handles the emailed verification link through Gmail, uploads your resume, fills
+work history and education from your profile and every question through the same answer rules as
+other forms. The first `workday_review_first` (default 3) Workday applications stop at the Review
+page and appear under "Needs you": sign in with the saved login, check, press Submit. After that
+they are submitted automatically. A Workday account you already had shows up as "add its password
+under Logins".
+
 ## Portal logins
 
 When an employer portal needs an account, the login is saved so you can sign in later:

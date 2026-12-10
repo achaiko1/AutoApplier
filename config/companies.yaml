@@ -289,3 +289,28 @@ smartrecruiters:
 - slug: Canva
   name: Canva
 workable: []
+workday:
+# Workday career sites: slug = tenant/wdN/Site (from the career site's address). Boards that
+# answer 404 are switched off automatically; postings seen in job alerts add their site here.
+- slug: salesforce/wd12/External_Career_Site
+  name: Salesforce
+- slug: nvidia/wd5/NVIDIAExternalCareerSite
+  name: NVIDIA
+- slug: mastercard/wd1/CorporateCareers
+  name: Mastercard
+- slug: capitalone/wd12/Capital_One
+  name: Capital One
+- slug: adobe/wd5/external_experienced
+  name: Adobe
+- slug: paypal/wd1/jobs
+  name: PayPal
+- slug: blackrock/wd1/BlackRock_Professional
+  name: BlackRock
+- slug: nasdaq/wd1/Global_External_Site
+  name: Nasdaq
+- slug: disney/wd5/disneycareer
+  name: Disney
+- slug: workday/wd5/Workday
+  name: Workday
+- slug: intel/wd1/External
+  name: Intel

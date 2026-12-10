@@ -508,6 +508,11 @@ RULES: list[Rule] = [
     ("preferred_name", re.compile(r"preferred (first )?name|nickname"), _name("preferred")),
     ("full_name", re.compile(r"^(full |legal )?name$|^your name|full legal name"), _name("full")),
     ("email", re.compile(r"e ?mail"), _text_fact("email", True)),
+    ("phone_type", re.compile(r"phone (device )?type|type of phone|phone device"),
+     lambda p, f, c: Answer("Mobile", "default:phone_type")),
+    ("phone_ext", re.compile(r"phone extension|^extension$"), lambda p, f, c: Answer(None, "skip")),
+    ("country_phone_code", re.compile(r"country phone code|phone country code|country code"),
+     lambda p, f, c: Answer("United States of America (+1)" if f.options else "+1", "default:country_code")),
     ("phone", re.compile(r"phone|mobile|cell"), _text_fact("phone", True)),
     ("linkedin", re.compile(r"linked ?in"), _text_fact("linkedin")),
     ("github", re.compile(r"git ?hub"), _text_fact("github")),
@@ -531,6 +536,8 @@ RULES: list[Rule] = [
     ("last_title", re.compile(r"^.{0,20}(current|most recent|previous|last)( or (previous|last|most recent))? (job )?title"),
      lambda p, f, c: Answer(p.experience[0].title, "profile:experience") if p.experience and p.experience[0].title
      else Unresolved("no title in profile")),
+    ("city_only", re.compile(r"^city$|^town$|^city town$"),
+     lambda p, f, c: Answer(p.city, "profile:city") if p.city else Unresolved("profile.city missing")),
     ("location", re.compile(r"^(current )?(location|city)|where (are you|do you) (currently )?(located|live|based)|"
                             r"(your|current) city( of residence)?$|city of residence|"
                             r"city.{0,10}state|current address city"), _location),

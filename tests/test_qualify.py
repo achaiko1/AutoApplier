@@ -117,3 +117,13 @@ def test_entry_signal_beats_senior_words(tm):
     d = "New grad role. You will learn from a tech lead and grow with mentorship of junior engineers."
     e = evaluate("Software Engineer", tm.match("Software Engineer"), d, None, SenioritySettings())
     assert e.eligible, e.reasons
+
+
+def test_workday_urls_and_locations():
+    from job_agent.qualify.geo import _workday_style
+    from job_agent.sources.base import parse_ats_url
+    assert parse_ats_url("https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/New-York---New-York/SWE_R123") == \
+        ("workday", "acme/wd5/Careers", "R123")
+    assert _workday_style("New York - New York") == "New York, NY"
+    assert _workday_style("USA - New Jersey - Jersey City") == "Jersey City, NJ"
+    assert _workday_style("Hoboken, NJ") == "Hoboken, NJ"

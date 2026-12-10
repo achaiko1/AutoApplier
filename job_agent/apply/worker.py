@@ -58,6 +58,11 @@ ATS = {
         success_url=[],
         success_text=[r"thank(s| you) for applying", r"application (was |has been )?(successfully )?submitted",
                       r"we.ve received your application"]),
+    # Workday is driven by apply/workday.py (account + multi-page wizard); this entry routes URLs there.
+    "workday": AtsProfile(
+        "workday", [r"myworkdayjobs\.com", r"myworkdaysite\.com"],
+        submit=["[data-automation-id=bottom-navigation-next-button]"], success_url=[],
+        success_text=[r"application (was |has been )?submitted", r"thank you for applying"]),
 }
 
 CAPTCHA_FRAMES = ["iframe[src*='recaptcha/api2/bframe']", "iframe[src*='recaptcha/enterprise/bframe']",
@@ -157,8 +162,10 @@ class BrowserWorker:
     def __init__(self, profile: Profile, engine: AnswerEngine, *, headless: Optional[bool] = None,
                  cover_letter_fn: Optional[Callable[[JobContext, Profile], Optional[str]]] = None,
                  experience_years: Optional[float] = None, default_mode: str = "assisted",
-                 mailbox: Any = None):
+                 mailbox: Any = None, accounts: Any = None, workday_review_first: int = 0):
         self.profile = profile
+        self.accounts = accounts  # accounts.Accounts: saved portal logins (Workday etc.)
+        self.workday_review_first = workday_review_first  # this many Workday applications stop at Review
         self.mailbox = mailbox  # mailbox.Mailbox (read-only Gmail) for emailed verification codes, or None
         self.default_mode = default_mode  # "deterministic" = never use an LLM for content
         self._job: dict = {}
@@ -197,10 +204,12 @@ class BrowserWorker:
 
     # ------------------------------------------------------------------ main entry
     def apply(self, *, url: str, ctx: JobContext, live: bool, on_submit_click: Callable[[], None],
-              shot_name: str, resume_override: Optional[tuple[Path, str]] = None) -> ApplyResult:
+              shot_name: str, resume_override: Optional[tuple[Path, str]] = None,
+              job_id: Optional[int] = None) -> ApplyResult:
         from datetime import datetime, timezone
         self._job = {"mode": self.default_mode, "resume_src": "resume:original", "cover_src": None, "clause": "",
-                     "started": datetime.now(timezone.utc), "company": ctx.company, "url": url}
+                     "started": datetime.now(timezone.utc), "company": ctx.company, "url": url,
+                     "job_id": job_id, "on_submit_click": on_submit_click}
         saved = (self.engine.generator, self.engine.classifier, self.engine.chooser)
         try:
             res = self._apply(url=url, ctx=ctx, live=live, on_submit_click=on_submit_click, shot_name=shot_name,
@@ -248,6 +257,8 @@ class BrowserWorker:
                                             locale="en-US", timezone_id="America/New_York")
         page = context.new_page()
         shot = str(data_dir() / "screenshots" / f"{shot_name}.png")
+        if ats == "workday":
+            return self._apply_workday(context, page, url, ctx, live, resume_path, resume, shot)
         try:
             resp = page.goto(url, wait_until="domcontentloaded", timeout=45000)
             if resp is not None and resp.status in (404, 410):
@@ -428,6 +439,35 @@ class BrowserWorker:
                 pass
             log.exception("apply failed")
             return ApplyResult(JobStatus.FAILED_RETRYABLE, f"{type(e).__name__}: {str(e)[:200]}", screenshot=shot)
+        finally:
+            context.close()
+
+    def _apply_workday(self, context, page, url, ctx, live, resume_path, resume, shot) -> ApplyResult:
+        from .workday import WorkdayFlow
+        try:
+            review_first = self.workday_review_first > 0
+            flow = WorkdayFlow(self, page, ctx, url, live, resume_path, self.accounts, self._job.get("job_id"),
+                               review_first)
+            res = flow.run()
+            res.resume_version = resume.id
+            try:
+                page.screenshot(path=shot, full_page=True)
+                res.screenshot = shot
+            except Exception:
+                pass
+            if res.status == JobStatus.CANDIDATE_ACTION and review_first:
+                res.intervention = {"kind": "submit_personally", "reason": res.reason, "url": url,
+                                    "questions": [], "prepared": [
+                                        {"label": f["label"], "value": f["value"], "provenance": f.get("source", "")}
+                                        for f in res.fields][:60]}
+            return res
+        except Exception as e:
+            try:
+                page.screenshot(path=shot, full_page=True)
+            except Exception:
+                pass
+            log.exception("workday apply failed")
+            return ApplyResult(JobStatus.FAILED_RETRYABLE, f"Workday: {type(e).__name__}: {str(e)[:200]}", screenshot=shot)
         finally:
             context.close()
 

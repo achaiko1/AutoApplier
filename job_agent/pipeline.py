@@ -15,6 +15,7 @@ from typing import Optional
 
 from .config import ConfigStore, Settings
 from .db import DB, iso, parse_iso
+from .accounts import Accounts
 from .http import Http
 from .models import JobStatus, RawJob, utcnow
 from .profile.answers import AnswerEngine, JobContext
@@ -286,7 +287,9 @@ class Pipeline:
         with BrowserWorker(prof, engine, cover_letter_fn=None if deterministic else (llm.cover_letter if llm.configured else None),
                            experience_years=prof.professional_experience_years,
                            default_mode="deterministic" if deterministic else "assisted",
-                           mailbox=self._mailbox()) as worker:
+                           mailbox=self._mailbox(), accounts=Accounts(self.db),
+                           workday_review_first=max(0, s.workday_review_first - int(self.db.get_state("workday_prepared", 0)))
+                           ) as worker:
             for r in todo:
                 if out["attempted"] >= min(limit, remaining) or stop_check():
                     break
@@ -345,7 +348,11 @@ class Pipeline:
                 aid = self.db.start_attempt(r["id"], "live" if live else "dry")
                 res = worker.apply(url=form_url(r), ctx=ctx, live=live,
                                    on_submit_click=lambda: self.db.mark_submit_clicked(aid),
-                                   shot_name=f"{app_id(r['id'])}_{aid}", resume_override=override)
+                                   shot_name=f"{app_id(r['id'])}_{aid}", resume_override=override, job_id=r["id"])
+                if r["ats"] == "workday" and res.status == JobStatus.CANDIDATE_ACTION and worker.workday_review_first:
+                    n_prep = int(self.db.get_state("workday_prepared", 0)) + 1
+                    self.db.set_state("workday_prepared", n_prep)
+                    worker.workday_review_first = max(0, s.workday_review_first - n_prep)
                 self.db.finish_attempt(aid, res.status, res.reason, res.questions, res.fields, res.confirmation,
                                        res.screenshot)
                 status = res.status

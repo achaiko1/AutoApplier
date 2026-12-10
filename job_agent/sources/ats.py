@@ -6,7 +6,8 @@ so they are the preferred application target.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Iterator, Optional
 
 from ..db import parse_iso
@@ -36,7 +37,20 @@ class _BoardSource(Source):
             except Exception as e:  # one bad board never stops the run
                 bad += 1
                 log.warning("%s board %s failed: %s", self.ats_name, b.get("slug"), e)
+                code = getattr(getattr(e, "response", None), "status_code", None)
+                if code in (400, 404, 410, 422):  # the board no longer exists / wrong name: stop polling it
+                    self._disable(b["slug"], f"disabled automatically: HTTP {code}")
         self.ctx.stats[self.id] = {"boards_ok": ok, "boards_failed": bad}
+
+    def _disable(self, slug: str, note: str) -> None:
+        try:
+            data = self.ctx.store.companies()
+            for c in data.get(self.ats_name, []) or []:
+                if c.get("slug") == slug:
+                    c["enabled"], c["note"] = False, note
+            self.ctx.store.save_companies(data)
+        except Exception:
+            pass
 
     def fetch_board(self, slug: str, name: str) -> Iterator[RawJob]:  # pragma: no cover
         raise NotImplementedError
@@ -219,3 +233,83 @@ class Workable(_BoardSource):
             token = data.get("nextPage")
             if not token:
                 break
+
+
+_POSTED = re.compile(r"posted (today|yesterday|(\d+)\+? days? ago)", re.I)
+
+
+def _workday_posted(text: str) -> Optional[datetime]:
+    """'Posted Today' / 'Posted Yesterday' / 'Posted 3 Days Ago' / 'Posted 30+ Days Ago' -> date."""
+    m = _POSTED.search(text or "")
+    if not m:
+        return None
+    now = datetime.now(timezone.utc)
+    if m.group(1).lower() == "today":
+        return now
+    if m.group(1).lower() == "yesterday":
+        return now - timedelta(days=1)
+    return now - timedelta(days=int(m.group(2)))
+
+
+def workday_parts(slug: str) -> tuple[str, str, str]:
+    """Registry slug 'tenant/wd5/Site' -> (tenant, 'wd5', 'Site')."""
+    tenant, wd, site = slug.split("/", 2)
+    return tenant, wd, site
+
+
+@register
+class Workday(_BoardSource):
+    id = "workday"
+    name = "Workday career sites"
+    ats_name = "workday"
+    homepage = "https://www.workday.com"
+    notes = ("The JSON the employer's own Workday career site uses (no key). Registry slug: tenant/wdN/Site, "
+             "e.g. salesforce/wd12/External_Career_Site. Applying needs a candidate account, which the app creates "
+             "and saves under Logins.")
+
+    def fetch_board(self, slug: str, name: str) -> Iterator[RawJob]:
+        tenant, wd, site = workday_parts(slug)
+        host = f"https://{tenant}.{wd}.myworkdayjobs.com"
+        api = f"{host}/wday/cxs/{tenant}/{site}"
+        max_age = int(self.options.get("max_age_days", 14))
+        seen: set[str] = set()
+        for q in self.options.get("queries", ["software engineer", "software developer", "engineer"]):
+            for page in range(int(self.options.get("max_pages", 5))):
+                data = self.ctx.http.post_json(f"{api}/jobs", {"appliedFacets": {}, "limit": 20, "offset": page * 20,
+                                                                "searchText": q})
+                posts = data.get("jobPostings", []) or []
+                stale = 0
+                for j in posts:
+                    path = j.get("externalPath") or ""
+                    title = (j.get("title") or "").strip()
+                    if not path or path in seen:
+                        continue
+                    seen.add(path)
+                    posted = _workday_posted(j.get("postedOn", ""))
+                    if posted and (datetime.now(timezone.utc) - posted).days > max_age:
+                        stale += 1
+                        continue
+                    if not self.ctx.title_filter(title):
+                        continue
+                    try:
+                        d = self.ctx.http.get_json(f"{api}{path}").get("jobPostingInfo", {})
+                    except Exception as e:
+                        log.debug("workday detail %s: %s", path, e)
+                        continue
+                    if d.get("canApply") is False:
+                        continue
+                    locs = [d.get("location")] + list(d.get("additionalLocations") or [])
+                    jid = d.get("jobReqId") or path.rsplit("_", 1)[-1]
+                    url = d.get("externalUrl") or f"{host}/{site}{path}"
+                    remote = (d.get("remoteType") or "").lower()
+                    yield RawJob(
+                        source=self.id, source_job_id=f"{slug}:{jid}", company=name, title=title,
+                        location="; ".join(x for x in locs if x), description=html_to_text(d.get("jobDescription")),
+                        url=url, apply_url=url, ats="workday", ats_company=slug, ats_job_id=str(jid),
+                        posted_at=parse_iso(d.get("startDate")) or posted,
+                        workplace_type="remote" if "remote" in remote else ("hybrid" if "flex" in remote or "hybrid" in remote else None),
+                        employment_type=d.get("timeType"),
+                        extra={"remote_type": d.get("remoteType"), "country": (d.get("country") or {}).get("descriptor")},
+                    )
+                if len(posts) < 20 or stale >= 15:  # results are newest first
+                    break

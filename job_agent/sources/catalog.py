@@ -110,8 +110,9 @@ CATALOG: list[dict] = [
      "limit": "Some boards use reCAPTCHA: recorded as BLOCKED."},
     {"name": "SmartRecruiters", "cat": "ATS", "status": "adapter", "adapter": "smartrecruiters", "submit": "Planned (milestone 2)", "limit": ""},
     {"name": "Workable", "cat": "ATS", "status": "adapter", "adapter": "workable", "submit": "Planned (milestone 2)", "limit": ""},
-    {"name": "Workday", "cat": "ATS", "status": "planned", "adapter": "", "submit": "Requires a per-employer account: likely BLOCKED",
-     "limit": "Public job search JSON per tenant; milestone 2."},
+    {"name": "Workday", "cat": "ATS", "status": "active", "adapter": "workday",
+     "submit": "Creates a candidate account per employer (saved under Logins), then fills the wizard; the first few wait for you at Review",
+     "limit": "Career-site JSON per employer; new employer sites are learned from job-alert links."},
     {"name": "iCIMS, Jobvite, BambooHR, Rippling, Pinpoint, Recruitee, Breezy HR, Teamtailor, Oracle Recruiting, "
              "SAP SuccessFactors, ADP", "cat": "ATS", "status": "planned", "adapter": "", "submit": "Milestone 3",
      "limit": "Each needs its own adapter; several require candidate accounts."},
