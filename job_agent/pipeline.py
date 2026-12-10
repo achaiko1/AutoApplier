@@ -49,6 +49,23 @@ def form_url(r) -> str:
 RULES_VERSION = 5
 
 
+def _words(t: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9+#]+", (t or "").lower()) if w not in ("software", "engineer", "developer", "the", "and", "of", "-")}
+
+
+def interviewed_for(company: str, title: str, interviews: list[dict]) -> str | None:
+    """The interview entry for this same company and role, if any (so the same role isn't sent again)."""
+    co = re.sub(r"[^a-z0-9]", "", (company or "").lower())
+    for i in interviews:
+        ic = re.sub(r"[^a-z0-9]", "", (i.get("company") or "").lower())
+        if not ic or not co or not (ic in co or co in ic) or not i.get("role"):
+            continue
+        a, b = _words(i["role"]), _words(title)
+        if (a and b and len(a & b) / len(a | b) >= 0.6) or (not a and not b):
+            return f"{i['company']}, {i['role']}"
+    return None
+
+
 YEARLY_CAP = re.compile(r"(?:submit|send|make)?\s*up to (\w+) applications? (?:per|a|each|in a) (?:calendar )?year", re.I)
 _WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
 
@@ -332,6 +349,11 @@ class Pipeline:
                     self.db.update_job(r["id"], status=JobStatus.SUBMISSION_UNCERTAIN.value,
                                        blocker="sent earlier without a confirmation page; not re-sent")
                     continue
+                seen = interviewed_for(r["company"], r["title"], self.interviews())
+                if seen:
+                    self.db.update_job(r["id"], status=JobStatus.SKIPPED.value,
+                                       blocker=f"you already interviewed for this role ({seen}); use Apply again to send anyway")
+                    continue
                 if self.db.already_applied(r["company"], r["title"],
                                            f"ats:{r['ats']}:{(r['ats_company'] or '').lower()}:{r['ats_job_id']}"):
                     self.db.update_job(r["id"], status=JobStatus.SKIPPED.value, blocker="already applied")
@@ -588,6 +610,11 @@ class Pipeline:
                 st.match.min_apply = 80
                 self.store.save_settings(st)
             self.db.set_state("min_apply_80", True)
+        if not self.db.get_state("workday_autosubmit", False):
+            st = self.store.settings()
+            st.workday_review_first = 0  # the user asked the agent to submit Workday applications itself
+            self.store.save_settings(st)
+            self.db.set_state("workday_autosubmit", True)
 
     def cycle(self, stop_check=lambda: False) -> dict:
         try:

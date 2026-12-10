@@ -161,7 +161,7 @@ class Settings(BaseModel):
     # assisted: AI writing per llm.backend, switched off per job when an employer restricts AI content.
     # deterministic: never use an LLM for content; answers come only from candidate data and fixed rules.
     application_mode: Literal["assisted", "deterministic"] = "assisted"
-    workday_review_first: int = 3  # the first N Workday applications are filled in and saved, then wait for you to submit
+    workday_review_first: int = 0  # set N>0 to have the first N Workday applications wait at Review for you to submit
     match: MatchSettings = Field(default_factory=MatchSettings)
     fit_check: bool = True  # before applying, Claude checks the role is entry-level and fits the resume
     tailor_resume: bool = True  # role-specific resume PDF per application (truthful reordering/rewording)

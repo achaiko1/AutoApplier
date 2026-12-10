@@ -3,6 +3,24 @@
 # Boards found later (HN links, resolver) are appended automatically.
 # Add a board:   - {slug: <board-slug>, name: <Company>}    Disable: enabled: false
 greenhouse:
+- slug: worldquant
+  name: "WorldQuant"
+- slug: chicagotrading
+  name: "Chicago Trading Company"
+- slug: databento
+  name: "Databento"
+- slug: alpaca
+  name: "Alpaca"
+- slug: falconx
+  name: "FalconX"
+- slug: vaticlabs
+  name: "Vatic Labs"
+- slug: symphony
+  name: "Symphony"
+- slug: public
+  name: "Public.com"
+- slug: tastytrade
+  name: "tastytrade"
 - slug: fiveringsllc
   name: "Five Rings"
 - slug: flowtraders
@@ -241,6 +259,16 @@ lever:
 - slug: olo
   name: Olo
 ashby:
+- slug: talos-trading
+  name: "Talos"
+- slug: exegy
+  name: "Exegy"
+- slug: onechronos
+  name: "OneChronos"
+- slug: polymarket
+  name: "Polymarket"
+- slug: drivewealth
+  name: "DriveWealth"
 - slug: voleon
   name: "Voleon"
 - slug: keyrock

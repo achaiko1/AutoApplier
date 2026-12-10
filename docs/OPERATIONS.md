@@ -136,9 +136,9 @@ are added automatically, and sites that answer 404 are switched off). Applying s
 saved login for that employer or creates one (email from your profile, a generated password saved
 under Logins), handles the emailed verification link through Gmail, uploads your resume, fills
 work history and education from your profile and every question through the same answer rules as
-other forms. The first `workday_review_first` (default 3) Workday applications stop at the Review
-page and appear under "Needs you": sign in with the saved login, check, press Submit. After that
-they are submitted automatically. A Workday account you already had shows up as "add its password
+other forms, then submits. To check some by hand first, set `workday_review_first` to N: the first N
+Workday applications then stop at the Review page under "Needs you" (sign in with the saved login,
+check, press Submit). A Workday account you already had shows up as "add its password
 under Logins".
 
 ## Portal logins

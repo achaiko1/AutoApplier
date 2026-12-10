@@ -108,3 +108,13 @@ def test_no_experience_roles_queued_before_one_to_two_years(profile):
     assert ids.index(none) < ids.index(two)
     p._migrate_settings()
     assert store.settings().match.min_apply == 80
+
+
+def test_interviewed_role_not_sent_again():
+    from job_agent.pipeline import interviewed_for
+    iv = [{"company": "WorldQuant", "role": "Software Engineer- Trading Systems"},
+          {"company": "FlexTrade", "role": "Software Engineer, C++"}]
+    assert interviewed_for("WorldQuant", "Software Engineer - Trading Systems ", iv)
+    assert interviewed_for("FlexTrade Systems", "C++ Software Engineer", iv)
+    assert interviewed_for("WorldQuant", "Execution Developer", iv) is None
+    assert interviewed_for("Optiver", "Software Engineer, C++", iv) is None
