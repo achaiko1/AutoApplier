@@ -78,3 +78,10 @@ def test_interviews_api(profile):
     assert lst[0]["company"] == "Acme"
     assert c.get("/api/matches").status_code == 200
     assert c.delete(f"/api/interviews/{lst[0]['id']}").status_code == 200
+
+
+def test_yearly_application_cap():
+    from job_agent.pipeline import yearly_cap
+    assert yearly_cap("Applicants may submit up to three applications per calendar year across all open roles.") == 3
+    assert yearly_cap("You may apply up to 2 applications a year") == 2
+    assert yearly_cap("We review applications every year.") is None

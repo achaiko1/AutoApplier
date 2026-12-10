@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -46,6 +47,20 @@ def form_url(r) -> str:
 
 # bump when qualification logic changes, so queued jobs are re-checked after an update
 RULES_VERSION = 5
+
+
+YEARLY_CAP = re.compile(r"(?:submit|send|make)?\s*up to (\w+) applications? (?:per|a|each|in a) (?:calendar )?year", re.I)
+_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
+
+
+def yearly_cap(description: str) -> int | None:
+    """Some firms (e.g. Optiver) accept only N applications per candidate per year: spend them on the best matches."""
+    m = YEARLY_CAP.search(description or "")
+    if not m:
+        return None
+    w = m.group(1).lower()
+    return int(w) if w.isdigit() else _WORDS.get(w)
+
 
 class Pipeline:
     def __init__(self, store: Optional[ConfigStore] = None, db: Optional[DB] = None):
@@ -325,6 +340,15 @@ class Pipeline:
                                          (r["company"], iso(utcnow() - timedelta(hours=24))))[0]
                     if per_co >= s.rate_limits.per_company_daily:
                         continue
+                    cap = yearly_cap(r["description"] or "")
+                    if cap is not None:
+                        this_year = self.db.one("SELECT count(*) FROM jobs WHERE lower(company)=lower(?) AND status IN "
+                                                "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at>=?",
+                                                (r["company"], iso(utcnow() - timedelta(days=365))))[0]
+                        if this_year >= cap:
+                            self.db.update_job(r["id"], status=JobStatus.SKIPPED.value,
+                                               blocker=f"{r['company']} allows {cap} applications a year; already used")
+                            continue
                     host = r["ats"] or ""
                     wait = last_host.get(host, 0) + s.rate_limits.per_host_min_seconds - time.time()
                     if wait > 0:
