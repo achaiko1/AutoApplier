@@ -253,3 +253,34 @@ def test_open_source_links_question_uses_github(profile):
     r = AnswerEngine(p).resolve(Field(key="q", label="Please share links of any open source projects you own or have "
                                       "made contributions to", type="text", required=True), CTX)
     assert isinstance(r, Answer) and r.value == "https://github.com/example/demo"
+
+
+FAKE_CODEX = """#!/bin/sh
+# stand-in for `codex exec ... --output-last-message FILE -`
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--output-last-message" ]; then out="$2"; shift; fi
+  shift
+done
+cat > /dev/null
+if [ "$FAKE_CODEX" = "limit" ]; then echo "You've hit your usage limit. Try again in 2 hours." >&2; exit 1; fi
+printf 'From Codex' > "$out"
+"""
+
+
+def test_codex_takes_over_when_claude_hits_its_limit(fake_claude, tmp_path, monkeypatch):
+    from job_agent.config import LlmSettings
+    from job_agent.profile.llm import LLM, clear_limit
+    codex = tmp_path / "codex"
+    codex.write_text(FAKE_CODEX)
+    codex.chmod(codex.stat().st_mode | stat.S_IEXEC)
+    cfg = LlmSettings(backend="claude_code", cli_path=fake_claude, on_limit="wait", fallback="codex", codex_path=str(codex))
+    monkeypatch.setenv("FAKE_MODE", "limit")
+    llm = LLM(cfg, 6)
+    assert llm.call("hi") == "From Codex" and llm.last_used == "codex"
+    assert llm.waiting() is None  # still working through ChatGPT
+    monkeypatch.setenv("FAKE_CODEX", "limit")
+    assert llm.call("hi") is None
+    w = llm.waiting()
+    assert w and datetime.fromisoformat(w["until"]) > datetime.now(timezone.utc)  # both out: wait for the first reset
+    clear_limit()

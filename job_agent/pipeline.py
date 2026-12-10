@@ -338,7 +338,7 @@ class Pipeline:
                               chooser=llm.choose if use_ai else None)
         from .apply.worker import BrowserWorker  # playwright imported lazily
         out = {"attempted": 0}
-        remaining = s.daily_limit - self.submitted_today() if live else limit
+        remaining = (s.daily_limit - self.submitted_today() if s.daily_limit > 0 else limit) if live else limit
         if remaining <= 0:
             return {"attempted": 0, "note": "daily limit reached"}
         todo = self.queue(limit=max(limit * 3, 30))
@@ -625,6 +625,11 @@ class Pipeline:
                 st.match.min_apply = 80
                 self.store.save_settings(st)
             self.db.set_state("min_apply_80", True)
+        if not self.db.get_state("no_daily_cap", False):
+            st = self.store.settings()
+            st.daily_limit = 0  # the user asked for no daily cap (2026-12-10)
+            self.store.save_settings(st)
+            self.db.set_state("no_daily_cap", True)
         if not self.db.get_state("match_tiers", False):
             st = self.store.settings()
             if st.match.min_apply >= 80:  # the user asked for phases 90 -> 80 -> 75 -> ... instead of one cutoff
@@ -651,7 +656,7 @@ class Pipeline:
             out["match"] = {"error": str(e)[:200]}
         if not stop_check():
             s = self.settings
-            per_cycle = max(1, min(25, s.daily_limit))
+            per_cycle = max(1, min(25, s.daily_limit)) if s.daily_limit > 0 else 25
             try:
                 out["apply"] = self.run_applications(per_cycle, stop_check=stop_check)
             except Exception as e:

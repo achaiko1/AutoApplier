@@ -70,7 +70,10 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
         llm = LLM(s.llm, s.api_budget.max_llm_calls_per_application)
         t = today()
         return {"backend": s.llm.backend, "ready": llm.configured, "on_limit": s.llm.on_limit,
-                "limited_until": limit_state().get("until"), "limit_reason": limit_state().get("reason"),
+                "limited_until": (llm.waiting() or {}).get("until"), "limit_reason": (llm.waiting() or {}).get("reason"),
+                "claude_limited_until": limit_state().get("until"),
+                "fallback": "ChatGPT (Codex CLI)" if llm.fallback is not None else None,
+                "fallback_limited_until": limit_state("codex").get("until"),
                 "calls_today": t["day"].get("calls", 0), "usd_today": t["day"].get("usd", 0.0),
                 "usd_month": t["month"].get("usd", 0.0), "daily_cap_usd": s.api_budget.anthropic_daily_usd,
                 "monthly_cap_usd": s.api_budget.anthropic_monthly_usd}

@@ -45,14 +45,14 @@ AUTH_RE = re.compile(r"invalid api key|not logged in|please run /login|authentic
 
 
 # ------------------------------------------------------------------ limit / cooldown state
-def _state_path():
-    return data_dir() / "llm_limit.json"
+def _state_path(name: str = "claude"):
+    return data_dir() / ("llm_limit.json" if name == "claude" else f"llm_limit_{name}.json")
 
 
-def limit_state() -> dict:
-    """{"until": iso, "reason": str} while the backend is cooling down, else {}."""
+def limit_state(name: str = "claude") -> dict:
+    """{"until": iso, "reason": str} while that backend is cooling down, else {}."""
     try:
-        st = json.loads(_state_path().read_text(encoding="utf-8"))
+        st = json.loads(_state_path(name).read_text(encoding="utf-8"))
         if datetime.fromisoformat(st["until"]) > datetime.now(timezone.utc):
             return st
     except Exception:
@@ -60,16 +60,18 @@ def limit_state() -> dict:
     return {}
 
 
-def _set_limit(until: datetime, reason: str) -> None:
-    _state_path().write_text(json.dumps({"until": until.astimezone(timezone.utc).isoformat(), "reason": reason[:300]}), encoding="utf-8")
-    log.warning("Claude unavailable until %s: %s", until.isoformat(), reason[:200])
+def _set_limit(until: datetime, reason: str, name: str = "claude") -> None:
+    _state_path(name).write_text(json.dumps({"until": until.astimezone(timezone.utc).isoformat(), "reason": reason[:300]}),
+                                 encoding="utf-8")
+    log.warning("%s unavailable until %s: %s", name, until.isoformat(), reason[:200])
 
 
 def clear_limit() -> None:
-    try:
-        _state_path().unlink()
-    except FileNotFoundError:
-        pass
+    for name in ("claude", "codex"):
+        try:
+            _state_path(name).unlink()
+        except FileNotFoundError:
+            pass
 
 
 def parse_reset(text: str, default_minutes: int, tz_name: str = "America/New_York",
@@ -81,6 +83,12 @@ def parse_reset(text: str, default_minutes: int, tz_name: str = "America/New_Yor
     m = re.search(r"\|(\d{10})\b", text)
     if m:
         return datetime.fromtimestamp(int(m.group(1)), timezone.utc) + timedelta(minutes=1)
+    m = re.search(r"(?:try again|resets?) in\s+(?:(\d+)\s*d(?:ays?)?)?\s*(?:(\d+)\s*h(?:ours?)?)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?",
+                  text, re.I)
+    if m and any(m.groups()):
+        d, h, mi = (int(x or 0) for x in m.groups())
+        return now + timedelta(days=d, hours=h, minutes=mi + 1)
+    text = re.sub(r"try again at", "resets at", text, flags=re.I)
     m = re.search(r"resets?\s+(?:at\s+)?(?:(\w{3})\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)"
                   r"(?:\s*\(([\w/+-]+)\))?", text, re.I)
     if m:
@@ -227,6 +235,67 @@ class _CliBackend:
         return _clean(text)
 
 
+class _CodexBackend:
+    """OpenAI's Codex CLI (`codex exec`) signed in with the user's ChatGPT plan: used when Claude's plan limit
+    is reached. Read-only sandbox, empty working folder; the same grounding rules as Claude."""
+    name = "codex"
+
+    def __init__(self, cfg: LlmSettings):
+        self.cfg = cfg
+        path = shutil.which(cfg.codex_path) or (cfg.codex_path if os.path.isfile(cfg.codex_path) else None)
+        if not path and os.name == "nt":
+            cand = os.path.expandvars(r"%APPDATA%\npm\codex.cmd")
+            path = cand if os.path.isfile(cand) else None
+        self.launcher = [path] if path else None
+
+    @property
+    def ready(self) -> bool:
+        return self.launcher is not None
+
+    def call(self, prompt: str, max_tokens: int, effort: str, schema: Optional[dict]) -> Optional[str]:
+        from ..usage import record_llm
+        env = {k: v for k, v in os.environ.items() if k != "OPENAI_API_KEY"}  # use the ChatGPT plan login
+        full = SYSTEM + "\n\n" + prompt
+        if schema:
+            full += ("\n\nReply with one JSON object only (no prose, no code fence) that matches this JSON schema:\n"
+                     + json.dumps(schema, separators=(",", ":")))
+        with tempfile.TemporaryDirectory() as cwd:
+            out_file = os.path.join(cwd, "answer.txt")
+            cmd = self.launcher + ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never",
+                                   "--output-last-message", out_file]
+            if self.cfg.codex_model:
+                cmd += ["--model", self.cfg.codex_model]
+            cmd.append("-")  # prompt on stdin
+            try:
+                cp = subprocess.run(cmd, input=full, capture_output=True, text=True, encoding="utf-8",
+                                    errors="replace", cwd=cwd, env=env, timeout=self.cfg.cli_timeout_seconds + 120,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except subprocess.TimeoutExpired:
+                log.warning("codex CLI timed out")
+                return None
+            except OSError as e:
+                log.warning("codex CLI failed to start: %s", e)
+                return None
+            text = ""
+            if os.path.isfile(out_file):
+                with open(out_file, encoding="utf-8", errors="replace") as fh:
+                    text = fh.read().strip()
+        blob = " ".join(x for x in (cp.stderr, cp.stdout) if x)
+        if cp.returncode != 0 or not text:
+            if LIMIT_RE.search(blob):
+                raise _Limited(blob[-600:], parse_reset(blob, self.cfg.default_wait_minutes))
+            if re.search(r"not logged in|login|sign in|unauthori[sz]ed|401", blob, re.I):
+                raise _Limited("Codex CLI is not signed in: run `codex login` and sign in with ChatGPT. " + blob[-200:],
+                               datetime.now(timezone.utc) + timedelta(minutes=30))
+            log.warning("codex CLI error (rc=%s): %s", cp.returncode, blob[-300:])
+            return None
+        record_llm("codex", 0, 0)
+        if schema:
+            m = re.search(r"\{.*\}", text, re.S)
+            text = m.group(0) if m else text
+        return _clean(text)
+
+
 def _cli_launcher(cli_path: str) -> Optional[list[str]]:
     """Command prefix that starts Claude Code. On Windows an npm install is a `claude.cmd` shim;
     batch files re-parse arguments through cmd.exe, so run its Node entry point directly."""
@@ -262,6 +331,10 @@ def _next_midnight() -> datetime:
     return (n + timedelta(days=1)).replace(hour=0, minute=1, second=0, microsecond=0).astimezone(timezone.utc)
 
 
+def _name(b) -> str:
+    return "codex" if getattr(b, "name", "") == "codex" else "claude"
+
+
 # ------------------------------------------------------------------ facade
 class LLM:
     def __init__(self, cfg: Optional[LlmSettings] = None, max_calls_per_application: Optional[int] = None):
@@ -276,12 +349,19 @@ class LLM:
         if self.backend is not None and not self.backend.ready:
             log.warning("LLM backend %s configured but not ready (missing key or CLI); running without AI", cfg.backend)
             self.backend = None
+        self.fallback = None
+        if getattr(cfg, "fallback", "none") == "codex":
+            fb = _CodexBackend(cfg)
+            self.fallback = fb if fb.ready else None
+        if self.backend is None and self.fallback is not None:  # Claude missing: ChatGPT plan only
+            self.backend, self.fallback = self.fallback, None
+        self.last_used = None
 
     # --- state
     @property
     def available(self) -> bool:
         """Configured and usable right now (not cooling down)."""
-        return self.backend is not None and not limit_state()
+        return self._usable() is not None
 
     @property
     def configured(self) -> bool:
@@ -289,9 +369,18 @@ class LLM:
 
     def waiting(self) -> Optional[dict]:
         """Non-empty when applications should pause until the limit resets."""
-        if self.backend is None or self.cfg.on_limit != "wait":
+        if self.backend is None or self.cfg.on_limit != "wait" or self._usable() is not None:
             return None
-        return limit_state() or None
+        states = [limit_state(_name(b)) for b in (self.backend, self.fallback) if b is not None]
+        states = [st for st in states if st]
+        return min(states, key=lambda st: st["until"]) if states else None
+
+    def _usable(self):
+        """Claude while it has usage left, then the ChatGPT-plan fallback, else None."""
+        for b in (self.backend, self.fallback):
+            if b is not None and not limit_state(_name(b)):
+                return b
+        return None
 
     def begin_application(self) -> None:
         self.calls_this_app = 0
@@ -299,17 +388,19 @@ class LLM:
     # --- core call
     def call(self, prompt: str, max_tokens: int = 2000, effort: str = "medium",
              schema: Optional[dict] = None) -> Optional[str]:
-        if self.backend is None or limit_state():
-            return None
         if self.calls_this_app >= self.max_calls:
             log.info("per-application LLM call cap (%s) reached", self.max_calls)
             return None
         self.calls_this_app += 1
-        try:
-            return self.backend.call(prompt, max_tokens, effort, schema)
-        except _Limited as e:
-            _set_limit(e.until, e.reason)
-            return None
+        while True:
+            b = self._usable()
+            if b is None:
+                return None
+            try:
+                self.last_used = _name(b)
+                return b.call(prompt, max_tokens, effort, schema)
+            except _Limited as e:
+                _set_limit(e.until, e.reason, _name(b))  # then try the next backend, if any
 
     # --- tasks
     def generate(self, fld: Field, ctx: JobContext, p: Profile) -> Optional[str]:

@@ -151,7 +151,8 @@ def main(argv: list[str] | None = None) -> int:
         print("state:", p.state(), "| live:", p.settings.live_mode, "| submitted today:", p.submitted_today())
         from .profile.llm import limit_state
         from .usage import today
-        lim = limit_state()
+        from .profile.llm import LLM
+        lim = LLM().waiting() or {}
         print("AI backend:", p.settings.llm.backend, "| calls today:", today()["day"].get("calls", 0),
               "| API $ today:", today()["day"].get("usd", 0.0),
               f"| waiting for limit reset until {lim['until']}" if lim else "")
@@ -226,7 +227,16 @@ def main(argv: list[str] | None = None) -> int:
         if not llm.configured:
             print(f"AI backend '{p.settings.llm.backend}' is not usable (set llm.backend in settings; "
                   "claude_code needs the `claude` CLI signed in, api needs ANTHROPIC_API_KEY)"); return 1
-        print(llm.call("Reply with the single word OK.", max_tokens=20) or "no answer (see log / limit state)")
+        print("Claude:", llm.call("Reply with the single word OK.", max_tokens=20) or "no answer (see log / limit state)")
+        if llm.fallback is not None:
+            fb = llm.fallback
+            try:
+                print("ChatGPT fallback (Codex CLI):", fb.call("Reply with the single word OK.", 20, "low", None)
+                      or "no answer (run `codex login` and sign in with ChatGPT)")
+            except Exception as e:
+                print("ChatGPT fallback (Codex CLI):", str(e)[:200])
+        elif p.settings.llm.fallback == "codex":
+            print("ChatGPT fallback: Codex CLI not found (install: npm install -g @openai/codex, then `codex login`)")
         return 0
     if a.cmd in ("start", "pause", "stop"):
         p.set_state({"start": "running", "pause": "paused", "stop": "stopped"}[a.cmd]); print("ok"); return 0

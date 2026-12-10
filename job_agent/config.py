@@ -136,6 +136,10 @@ class LlmSettings(BaseModel):
     cli_path: str = "claude"
     cli_timeout_seconds: int = 180
     on_limit: Literal["wait", "fallback"] = "wait"  # wait: pause applications until the limit resets
+    # when Claude's plan limit is hit, keep going with OpenAI's Codex CLI signed in with a ChatGPT plan
+    fallback: Literal["none", "codex"] = "codex"
+    codex_path: str = "codex"
+    codex_model: str = ""  # empty: the Codex CLI's default model for the signed-in plan
     default_wait_minutes: int = 60  # when the reset time can't be read from the CLI message
 
 
@@ -158,7 +162,7 @@ class MatchSettings(BaseModel):
 
 
 class Settings(BaseModel):
-    daily_limit: int = 100
+    daily_limit: int = 0  # 0 = no daily cap: keep applying, pausing only while AI usage limits reset
     scan_interval_minutes: int = 20
     live_mode: bool = False  # dry-run by default
     # assisted: AI writing per llm.backend, switched off per job when an employer restricts AI content.
