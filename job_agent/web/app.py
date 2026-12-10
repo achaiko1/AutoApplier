@@ -127,6 +127,7 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
             raise HTTPException(404)
         d = dict(r)
         d["score_detail"] = json.loads(d.get("score_detail") or "null")
+        d["account"] = _account_brief(d.get("account_id"))
         d["attempts_log"] = [dict(a) | {"questions": json.loads(a["questions"] or "[]"), "fields": json.loads(a["fields"] or "[]")}
                              for a in p.db.q("SELECT * FROM attempts WHERE job_id=? ORDER BY id DESC", (job_id,))]
         return d
@@ -167,6 +168,12 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
         common = sorted(questions.values(), key=lambda x: -x["count"])
         return {"jobs": out, "questions": common}
 
+    def _account_brief(account_id) -> dict | None:
+        if not account_id:
+            return None
+        a = p.db.one("SELECT id, host, portal_url, username, status FROM accounts WHERE id=?", (account_id,))
+        return dict(a) if a else None
+
     @app.get("/api/attention", dependencies=[Depends(auth)])
     def attention() -> dict:
         """Applications that need the candidate, with the exact reason and a direct link."""
@@ -188,11 +195,55 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
                           "clause": iv.get("clause") or "", "link": iv.get("url") or form_url(r), "posting": r["url"],
                           "questions": qs, "prepared": iv.get("prepared") or [], "mode": r["application_mode"],
                           "screenshot": re.split(r"[\\/]", r["a_screenshot"] or "")[-1] or None,
-                          "has_resume": bool(r["resume_path"]), "updated_at": r["updated_at"]})
+                          "has_resume": bool(r["resume_path"]), "updated_at": r["updated_at"],
+                          "account": _account_brief(r["account_id"])})
         counts: dict = {}
         for i in items:
             counts[i["kind"]] = counts.get(i["kind"], 0) + 1
         return {"items": items, "counts": counts, "labels": labels}
+
+    # ------------------------------------------------------------ portal logins
+    @app.get("/api/accounts", dependencies=[Depends(auth)])
+    def accounts() -> dict:
+        """Logins on employer portals. Usernames only; passwords via /reveal."""
+        from ..accounts import Accounts, store_kind
+        from ..mailbox import available as gmail_ok
+        return {"accounts": Accounts(p.db).list(), "store": store_kind(), "gmail": gmail_ok(),
+                "email": p.store.profile().email}
+
+    def _local_only(request: Request) -> None:
+        # passwords are only shown on this PC, unless a dashboard token protects remote access
+        host = request.client.host if request.client else ""
+        if not os.environ.get("JOB_AGENT_DASHBOARD_TOKEN") and host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+            raise HTTPException(403, "passwords are only shown on this computer")
+
+    @app.post("/api/accounts/{account_id}/reveal", dependencies=[Depends(auth)])
+    def account_reveal(account_id: int, request: Request) -> dict:
+        from ..accounts import Accounts
+        _local_only(request)
+        pw = Accounts(p.db).reveal(account_id)
+        if pw is None:
+            raise HTTPException(404, "no saved password for this account")
+        p.db.log("account", f"password shown in dashboard for account {account_id}")
+        return {"password": pw}
+
+    @app.post("/api/accounts", dependencies=[Depends(auth)])
+    def account_add(request: Request, portal_url: str = Body(...), username: str = Body(...),
+                    password: str = Body(...), job_id: int | None = Body(None)) -> dict:
+        """Save a login you already have, so applications on that portal can use it."""
+        from ..accounts import Accounts
+        _local_only(request)
+        if not portal_url.startswith("http") or not username.strip() or not password:
+            raise HTTPException(400, "portal link (https://...), username and password are required")
+        acc = Accounts(p.db).record(portal_url.strip(), username.strip(), password, job_id=job_id)
+        return {"account": acc}
+
+    @app.delete("/api/accounts/{account_id}", dependencies=[Depends(auth)])
+    def account_delete(account_id: int, request: Request) -> dict:
+        from ..accounts import Accounts
+        _local_only(request)
+        Accounts(p.db).delete(account_id)
+        return {"ok": True}
 
     @app.post("/api/review/answer", dependencies=[Depends(auth)])
     def answer(label: str = Body(...), answer: str = Body(...), requeue: bool = Body(True)) -> dict:
@@ -274,7 +325,7 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
             t = s.sources.get(sid)
             adapters.append({"id": sid, "name": cls.name, "kind": cls.kind, "category": cls.category, "notes": cls.notes,
                              "enabled": t.enabled if t else cls.default_enabled,
-                             "missing": [k for k in cls.requires_env if not os.environ.get(k)],
+                             "missing": cls.missing_requirements(),
                              "last_run": last.get(sid)})
         comps = p.store.companies()
         return {"adapters": adapters, "catalog": CATALOG,

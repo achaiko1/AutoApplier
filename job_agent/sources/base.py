@@ -51,9 +51,10 @@ class Source:
         self.ctx = ctx
         self.options = options or {}
 
-    def missing_requirements(self) -> list[str]:
+    @classmethod
+    def missing_requirements(cls) -> list[str]:
         import os
-        return [k for k in self.requires_env if not os.environ.get(k)]
+        return [k for k in cls.requires_env if not os.environ.get(k)]
 
     def fetch(self) -> Iterator[RawJob]:  # pragma: no cover - interface
         raise NotImplementedError

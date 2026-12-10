@@ -65,6 +65,26 @@ CAPTCHA_FRAMES = ["iframe[src*='recaptcha/api2/bframe']", "iframe[src*='recaptch
                   "iframe[src*='challenges.cloudflare.com']", "iframe[src*='arkoselabs']", "iframe[src*='funcaptcha']"]
 BLOCK_TEXT = re.compile(r"verify (that )?you are (a )?human|are you a robot|unusual traffic|access denied|"
                         r"sign in to (continue|apply)|create an account to apply|log ?in to apply", re.I)
+CODE_PROMPT = re.compile(r"code (was|has been|we) (just )?sent|sent (you )?(a|an|the) .{0,40}code|"
+                         r"(security|verification|confirmation|one[- ]time|\d-digit|\d-character) code", re.I)
+EMAIL_LINK_PROMPT = re.compile(r"check your (e-?mail|inbox).{0,120}(confirm|verify|activate|complete)|"
+                               r"(confirm|verify) your (e-?mail|application) (address )?by clicking", re.I)
+CODE_INPUTS_JS = r"""() => {
+  const rx = /code|otp|security|verif|one-?time|passcode|pin/i;
+  const out = [];
+  document.querySelectorAll('input').forEach((el, i) => {
+    const t = (el.type || 'text').toLowerCase();
+    if (!['text','tel','number','password',''].includes(t)) return;
+    const r = el.getBoundingClientRect(); if (!r.width || !r.height) return;
+    const lab = [el.id, el.name, el.getAttribute('aria-label'), el.getAttribute('autocomplete'), el.placeholder,
+                 el.labels && el.labels[0] ? el.labels[0].innerText : ''].join(' ');
+    if (/zip|postal|country|area|promo|referral|discount|phone|coupon|post code/i.test(lab)) return;
+    if (rx.test(lab) || el.getAttribute('autocomplete') === 'one-time-code') {
+      el.setAttribute('data-ja-code', String(out.length)); out.push(el.maxLength || -1);
+    }
+  });
+  return out;
+}"""
 INVALID_TEXT = re.compile(r"(this field is required|please (complete|fill out) (this|all required)|"
                           r"is required|can.t be blank|invalid (email|phone))", re.I)
 
@@ -136,8 +156,10 @@ KNOCKOUT_YEARS = re.compile(r"(minimum of|at least|\d+\s*\+|more than)\s*(\d{1,2
 class BrowserWorker:
     def __init__(self, profile: Profile, engine: AnswerEngine, *, headless: Optional[bool] = None,
                  cover_letter_fn: Optional[Callable[[JobContext, Profile], Optional[str]]] = None,
-                 experience_years: Optional[float] = None, default_mode: str = "assisted"):
+                 experience_years: Optional[float] = None, default_mode: str = "assisted",
+                 mailbox: Any = None):
         self.profile = profile
+        self.mailbox = mailbox  # mailbox.Mailbox (read-only Gmail) for emailed verification codes, or None
         self.default_mode = default_mode  # "deterministic" = never use an LLM for content
         self._job: dict = {}
         self.engine = engine
@@ -175,7 +197,9 @@ class BrowserWorker:
     # ------------------------------------------------------------------ main entry
     def apply(self, *, url: str, ctx: JobContext, live: bool, on_submit_click: Callable[[], None],
               shot_name: str, resume_override: Optional[tuple[Path, str]] = None) -> ApplyResult:
-        self._job = {"mode": self.default_mode, "resume_src": "resume:original", "cover_src": None, "clause": ""}
+        from datetime import datetime, timezone
+        self._job = {"mode": self.default_mode, "resume_src": "resume:original", "cover_src": None, "clause": "",
+                     "started": datetime.now(timezone.utc), "company": ctx.company, "url": url}
         saved = (self.engine.generator, self.engine.classifier, self.engine.chooser)
         try:
             res = self._apply(url=url, ctx=ctx, live=live, on_submit_click=on_submit_click, shot_name=shot_name,
@@ -567,8 +591,56 @@ class BrowserWorker:
             return False
         return False
 
+    def _email_code(self, page, prof: AtsProfile) -> Optional[ApplyResult]:
+        """The portal emailed a code. Read it from Gmail (only mail from this portal or naming this
+        employer, received after this application started), type it here, submit again.
+        Returns None to keep waiting for the confirmation, or a result if we cannot continue."""
+        if not self.mailbox or not getattr(self.mailbox, "ok", False):
+            return ApplyResult(JobStatus.BLOCKED, "the employer emailed a verification code; Gmail is not connected "
+                               "(run: python -m job_agent google-login)")
+        hit = self.mailbox.wait_for_verification(site=self._job["url"], company=self._job.get("company", ""),
+                                                 since=self._job["started"], want="code")
+        if not hit:
+            return ApplyResult(JobStatus.BLOCKED, "the employer emailed a verification code but it did not arrive "
+                               "in Gmail within 2.5 minutes")
+        code = hit["code"]
+        boxes = page.locator("[data-ja-code]")
+        n = boxes.count()
+        if n > 1:  # one box per character
+            for i, ch in enumerate(code[:n]):
+                boxes.nth(i).fill(ch)
+        else:
+            boxes.first.fill(code)
+        log.info("typed the verification code emailed by %s", hit["from"])
+        for sel in prof.submit + ["button:has-text('Verify')", "button:has-text('Confirm')", "button:has-text('Continue')",
+                                  "button[type=submit]"]:
+            loc = page.locator(sel).first
+            if loc.count() and loc.is_visible() and loc.is_enabled():
+                loc.click()
+                break
+        return None
+
+    def _email_link(self, page) -> bool:
+        """The portal asks to click a link in an email: open it (same site only) in this browser."""
+        if not self.mailbox or not getattr(self.mailbox, "ok", False):
+            return False
+        hit = self.mailbox.wait_for_verification(site=self._job["url"], company=self._job.get("company", ""),
+                                                 since=self._job["started"], want="link", timeout=120)
+        if not hit:
+            return False
+        p2 = page.context.new_page()
+        try:
+            p2.goto(hit["link"], wait_until="domcontentloaded", timeout=45000)
+            p2.wait_for_timeout(3000)
+            log.info("opened the verification link emailed by %s", hit["from"])
+            return True
+        except Exception as e:
+            log.info("verification link failed: %s", type(e).__name__)
+            return False
+
     def _verify(self, page, prof: AtsProfile, before_url: str, shot: str, filled, cover, resume_id) -> ApplyResult:
         deadline = time.time() + 25
+        code_tried = link_tried = False
         while time.time() < deadline:
             page.wait_for_timeout(1500)
             url = page.url
@@ -576,6 +648,23 @@ class BrowserWorker:
                 body = page.inner_text("body")[:20000]
             except Exception:
                 body = ""
+            if not code_tried and CODE_PROMPT.search(body) and page.evaluate(CODE_INPUTS_JS):
+                code_tried = True
+                res = self._email_code(page, prof)
+                if res is not None:
+                    page.screenshot(path=shot, full_page=True)
+                    res.fields, res.screenshot, res.resume_version = filled, shot, resume_id
+                    return res
+                deadline = time.time() + 25
+                continue
+            if not link_tried and EMAIL_LINK_PROMPT.search(body) and not any(
+                    re.search(rx, body, re.I) for rx in prof.success_text):
+                link_tried = True
+                if self._email_link(page):
+                    page.screenshot(path=shot, full_page=True)
+                    return ApplyResult(JobStatus.SUBMITTED_CONFIRMED, "confirmed through the link the employer emailed",
+                                       confirmation="email verification link opened", fields=filled, screenshot=shot,
+                                       cover_letter_generated=cover, resume_version=resume_id)
             if any(re.search(rx, url) for rx in prof.success_url) or any(re.search(rx, body, re.I) for rx in prof.success_text):
                 page.screenshot(path=shot, full_page=True)
                 conf = None

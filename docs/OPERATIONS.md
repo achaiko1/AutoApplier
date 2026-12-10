@@ -83,14 +83,15 @@ Sheet or application records.
 - **Anthropic API (optional)**: `ANTHROPIC_API_KEY`, set `llm.backend: api`. Caps:
   `api_budget.anthropic_daily_usd` (default $1) and `anthropic_monthly_usd` (default $15).
 - **SerpApi**: `SERPAPI_API_KEY`. Daily search cap `api_budget.serpapi_daily_searches`.
-- **Job-alert email**: create LinkedIn / Indeed / Glassdoor alerts that go to a Gmail inbox; set
-  `ALERTS_IMAP_USER` and an app password in `ALERTS_IMAP_PASSWORD` (Google Account > Security >
-  App passwords). The mailbox is opened read-only.
+- **Job-alert email**: create LinkedIn / Indeed / Glassdoor alerts that go to your Gmail. With the
+  Google sign-in below (Gmail read-only) nothing else is needed. Without it, set `ALERTS_IMAP_USER` and
+  an app password in `ALERTS_IMAP_PASSWORD` (Google Account > Security > App passwords).
 - **Google Sheets + Drive** (your own Google account, about 5 minutes once):
   1. Create a Google Cloud project: https://console.cloud.google.com/projectcreate
-  2. Enable the Sheets API and the Drive API:
-     https://console.cloud.google.com/apis/library/sheets.googleapis.com and
-     https://console.cloud.google.com/apis/library/drive.googleapis.com
+  2. Enable the Sheets, Drive and Gmail APIs:
+     https://console.cloud.google.com/apis/library/sheets.googleapis.com ,
+     https://console.cloud.google.com/apis/library/drive.googleapis.com and
+     https://console.cloud.google.com/apis/library/gmail.googleapis.com
   3. Google Auth Platform > Get started (https://console.cloud.google.com/auth/overview): app name
      "Job Agent", your email, audience **External**. Then Audience > **Publish app** (otherwise the
      sign-in expires every 7 days; Google shows an "unverified app" warning for your own app, which is
@@ -99,8 +100,37 @@ Sheet or application records.
      the JSON, save it as `secrets/google_oauth_client.json`.
   5. `python -m job_agent google-login`: signs you in, creates the "SWE Application Tracker" sheet with
      every tab and a Drive folder for submitted resume PDFs, and writes the ids to `.env`. The app can
-     only see files it created (drive.file scope).
+     only see files it created (drive.file scope). It also asks for **read-only Gmail** (see below);
+     `google-login --no-gmail` leaves that out. Check it any time with `python -m job_agent gmail-test`.
   Without Google, the tracker is written to `data/exports/*.csv`.
+
+## Email verification codes (Gmail, read-only)
+
+Some portals email a code or a confirmation link in the middle of an application (Greenhouse's
+"security code", Workday account activation). With Gmail connected the app:
+
+- searches only mail from that portal's sending domain (e.g. greenhouse-mail.io for Greenhouse) or
+  naming that employer, received after this application started;
+- types the code into that same site (or opens the link in the same browser session), then submits;
+- never logs, stores or syncs the message or the code; the activity log only says which domain it came from.
+
+The scope is gmail.readonly: the app cannot send, delete or change email. Without Gmail, those
+applications go to "Needs you" with the reason, and everything else keeps going.
+
+## Portal logins
+
+When an employer portal needs an account, the login is saved so you can sign in later:
+
+- the password goes to **Windows Credential Manager** (Control Panel > Credential Manager > Windows
+  Credentials, entries named `JobAgent:<portal host>`), through `keyring`. On a machine with no
+  credential store it goes to `data/secrets/portal_passwords.json` (owner-only), never anywhere else;
+- the database keeps the portal, username and which applications used it;
+- the dashboard's **Logins** tab lists them with a "Show password" button (only on this PC unless a
+  dashboard token is set), and each application's details show its login;
+- the Sheet's last column shows the portal and username, never the password.
+
+You can also save logins you already have (Logins tab > Add a login), so applications there use them.
+`python -m job_agent accounts` lists them in the terminal.
 
 ## Data
 

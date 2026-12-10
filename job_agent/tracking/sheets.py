@@ -30,7 +30,7 @@ COLUMNS = ["Application ID", "Company", "Job title", "Location", "Work arrangeme
            "Original job posting URL", "Direct application URL", "Resume match score", "Geographic priority",
            "Application status", "Submission confirmation", "Resume version used", "Cover letter generated",
            "Error or blocker", "Number of attempts", "Last updated", "Recruiter contact", "Interview status", "Notes",
-           "Qualification score", "How it was filled"]
+           "Qualification score", "How it was filled", "Portal login (password is in the dashboard)"]
 
 TABS = {
     "Successfully Submitted": ("SUBMITTED_CONFIRMED",),
@@ -44,6 +44,9 @@ STATS_COLUMNS = ["Date", "Discovered", "Qualified", "Attempted", "Confirmed subm
                  "Needs review", "Failed", "Skipped", "Duplicates merged", "NYC confirmations", "Success rate"]
 INTERVIEW_TAB = "Interviews & Responses"
 STATS_TAB = "Daily Statistics"
+
+
+ACC_COLS = "acc.host AS acc_host, acc.portal_url AS acc_portal, acc.username AS acc_username"
 
 
 def app_id(job_id: int) -> str:
@@ -70,7 +73,15 @@ def job_row(r, tz: ZoneInfo) -> list:
             prio, r["status"], r["confirmation"] or "", _resume_cell(r),
             "Yes" if r["cover_letter_generated"] else "No", (r["blocker"] or "")[:500], r["attempts"] or 0,
             _fmt(r["updated_at"], tz), r["recruiter_contact"] or "", r["interview_status"] or "", r["notes"] or "",
-            r["score"] if r["score"] is not None else "", _provenance_cell(r)]
+            r["score"] if r["score"] is not None else "", _provenance_cell(r), _login_cell(r)]
+
+
+def _login_cell(r) -> str:
+    """Portal link and username only. The password never goes to the Sheet."""
+    keys = r.keys()
+    if "acc_username" not in keys or not r["acc_username"]:
+        return ""
+    return f"{r['acc_portal'] or r['acc_host']} | user: {r['acc_username']}"
 
 
 def _provenance_cell(r) -> str:
@@ -122,14 +133,16 @@ class Tracker:
     # ------------------------------------------------------------------ data
     def _rows(self, statuses: tuple[str, ...]) -> list[list]:
         rows = self.db.q(
-            f"SELECT *, json_extract(score_detail,'$.match_score') AS score_match FROM jobs "
-            f"WHERE status IN ({','.join('?' * len(statuses))}) AND duplicate_of IS NULL "
-            f"ORDER BY COALESCE(applied_at, updated_at) DESC LIMIT 5000", statuses)
+            f"SELECT jobs.*, json_extract(score_detail,'$.match_score') AS score_match, {ACC_COLS} FROM jobs "
+            f"LEFT JOIN accounts acc ON acc.id = jobs.account_id "
+            f"WHERE jobs.status IN ({','.join('?' * len(statuses))}) AND duplicate_of IS NULL "
+            f"ORDER BY COALESCE(jobs.applied_at, jobs.updated_at) DESC LIMIT 5000", statuses)
         return [job_row(r, self.tz) for r in rows]
 
     def interview_rows(self) -> list[list]:
-        rows = self.db.q("SELECT *, json_extract(score_detail,'$.match_score') AS score_match FROM jobs "
-                         "WHERE interview_status IS NOT NULL AND interview_status <> '' ORDER BY updated_at DESC")
+        rows = self.db.q(f"SELECT jobs.*, json_extract(score_detail,'$.match_score') AS score_match, {ACC_COLS} FROM jobs "
+                         "LEFT JOIN accounts acc ON acc.id = jobs.account_id "
+                         "WHERE interview_status IS NOT NULL AND interview_status <> '' ORDER BY jobs.updated_at DESC")
         return [job_row(r, self.tz) for r in rows]
 
     def daily_stats(self, days: int = 30) -> list[list]:

@@ -166,8 +166,15 @@ class EmailAlerts(Source):
     category = "general"
     homepage = ""
     requires_env = ("ALERTS_IMAP_USER", "ALERTS_IMAP_PASSWORD")
-    notes = ("Reads alert emails the candidate already receives, over IMAP (Gmail: app password). "
-             "Never visits the board; listings are resolved to the employer's ATS.")
+    notes = ("Reads alert emails the candidate already receives: through the Google sign-in (read-only Gmail), "
+             "or over IMAP with an app password. Never visits the board; listings are resolved to the employer's ATS.")
+
+    @classmethod
+    def missing_requirements(cls) -> list[str]:
+        from ..mailbox import available
+        if available():
+            return []
+        return super().missing_requirements()
 
     def _decode(self, v: str) -> str:
         out = []
@@ -176,6 +183,24 @@ class EmailAlerts(Source):
         return "".join(out)
 
     def fetch(self) -> Iterator[RawJob]:
+        if not os.environ.get("ALERTS_IMAP_PASSWORD"):
+            from ..mailbox import Mailbox
+            mb = Mailbox()
+            if mb.ok:
+                yield from self._fetch_gmail(mb)
+                return
+        yield from self._fetch_imap()
+
+    def _fetch_gmail(self, mb) -> Iterator[RawJob]:
+        days = int(self.options.get("days", 3))
+        for board, senders in ALERT_SENDERS.items():
+            if board in self.options.get("disabled_boards", []):
+                continue
+            q = f"newer_than:{days}d (" + " OR ".join(f"from:{x}" for x in senders) + ")"
+            for msg in mb.raw_messages(q, int(self.options.get("max_per_board", 40))):
+                yield from self._jobs_from_message(board, msg)
+
+    def _fetch_imap(self) -> Iterator[RawJob]:
         host = os.environ.get("ALERTS_IMAP_HOST", "imap.gmail.com")
         box = imaplib.IMAP4_SSL(host)
         try:

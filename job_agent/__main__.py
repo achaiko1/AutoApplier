@@ -100,7 +100,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("qualify")
     run = sub.add_parser("run"); g = run.add_mutually_exclusive_group(); g.add_argument("--dry-run", action="store_true")
     g.add_argument("--live", action="store_true"); run.add_argument("--limit", type=int, default=5)
-    sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test"); sub.add_parser("google-login")
+    sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test"); sub.add_parser("gmail-test")
+    gl = sub.add_parser("google-login"); gl.add_argument("--no-gmail", action="store_true")
+    sub.add_parser("accounts")
     for c in ("start", "pause", "stop"):
         sub.add_parser(c)
     lv = sub.add_parser("live"); lv.add_argument("onoff", choices=["on", "off"])
@@ -155,11 +157,25 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "google-login":
         from .tracking.google_setup import login
-        info = login(p.settings.sheets_spreadsheet_name)
+        info = login(p.settings.sheets_spreadsheet_name, gmail=not a.no_gmail)
         print("Google connected. Building the tracker tabs...")
+        if "gmail" in info:
+            print("Gmail (read-only, for verification codes and job alerts):", info["gmail"])
         print(p.sync())
         print("Your tracker:", info["sheet_url"])
         print("Restart the agent so it picks this up:  Stop-ScheduledTask JobAgent; Start-ScheduledTask JobAgent")
+        return 0
+    if a.cmd == "gmail-test":
+        from .tracking.google_setup import check_gmail
+        res = check_gmail()
+        print("Gmail:", res)
+        return 0 if res == "ok" else 1
+    if a.cmd == "accounts":
+        from .accounts import Accounts, store_kind
+        print("Passwords are kept in:", store_kind())
+        for acc in Accounts(p.db).list():
+            print(f"{acc['host']:40} {acc['username']:30} {acc.get('companies') or ''}")
+        print("Show a password in the dashboard (Accounts tab).")
         return 0
     if a.cmd == "ai-test":
         from .profile.llm import LLM, clear_limit

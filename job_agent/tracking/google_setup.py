@@ -2,7 +2,8 @@
 
 Uses your own Google account (OAuth, desktop app flow), so the spreadsheet and the resume
 PDFs are owned by you and live in your Drive. Scopes are limited to files this app creates
-(drive.file) plus Sheets. Then it creates the spreadsheet with all tabs and a Drive folder
+(drive.file) plus Sheets, and read-only Gmail (verification codes that application portals
+email you, and job-alert emails; the app can never send, delete or change mail). Then it creates the spreadsheet with all tabs and a Drive folder
 for submitted resume versions, and records their ids in .env.
 """
 from __future__ import annotations
@@ -35,13 +36,15 @@ def set_env(key: str, value: str) -> None:
     os.environ[key] = value
 
 
-def login(spreadsheet_name: str) -> dict:
+def login(spreadsheet_name: str, gmail: bool = True) -> dict:
     import os
+    from ..mailbox import GMAIL_SCOPE
+    scopes = SCOPES + ([GMAIL_SCOPE] if gmail else [])
     if not CLIENT_FILE.exists():
         raise SystemExit(f"Put the OAuth client file you downloaded from Google Cloud at:\n  {CLIENT_FILE}\n"
                          "(Desktop app client; see docs/OPERATIONS.md, 'Google Sheets').")
     from google_auth_oauthlib.flow import InstalledAppFlow
-    flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT_FILE), SCOPES)
+    flow = InstalledAppFlow.from_client_secrets_file(str(CLIENT_FILE), scopes)
     creds = flow.run_local_server(port=0, prompt="consent", access_type="offline",
                                   authorization_prompt_message="Opening your browser to sign in to Google...",
                                   success_message="Signed in. You can close this tab and go back to the terminal.")
@@ -72,4 +75,25 @@ def login(spreadsheet_name: str) -> dict:
                                                 "mimeType": "application/vnd.google-apps.folder"})
         r.raise_for_status()
         set_env("GOOGLE_DRIVE_FOLDER_ID", r.json()["id"])
-    return {"sheet_url": sh.url, "sheet_id": sh.id, "folder_id": os.environ.get("GOOGLE_DRIVE_FOLDER_ID")}
+    out = {"sheet_url": sh.url, "sheet_id": sh.id, "folder_id": os.environ.get("GOOGLE_DRIVE_FOLDER_ID")}
+    if gmail:
+        out["gmail"] = check_gmail(creds)
+    return out
+
+
+def check_gmail(creds=None) -> str:
+    """'ok', or a sentence saying what to fix."""
+    from google.auth.transport.requests import AuthorizedSession
+    from ..mailbox import API, credentials
+    creds = creds or credentials()
+    if creds is None:
+        return "not signed in with Gmail access: run  python -m job_agent google-login"
+    r = AuthorizedSession(creds).get(f"{API}/profile", timeout=30)
+    if r.status_code == 200:
+        return "ok"
+    if r.status_code == 403 and ("has not been used" in r.text or "disabled" in r.text):
+        m = re.search(r"https://console\.developers\.google\.com/apis/api/gmail\.googleapis\.com/overview\?project=\d+", r.text)
+        return ("the Gmail API is not turned on in your Google Cloud project. Open "
+                + (m.group(0) if m else "https://console.cloud.google.com/apis/library/gmail.googleapis.com")
+                + " , click Enable, wait a minute, then run  python -m job_agent gmail-test")
+    return f"Gmail returned HTTP {r.status_code}"

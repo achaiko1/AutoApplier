@@ -66,6 +66,15 @@ class Pipeline:
         return (self.store.root / "KILL").exists() or self.state() == "stopped"
 
     # ------------------------------------------------------------------ discovery
+    def _mailbox(self):
+        """Read-only Gmail for emailed verification codes, when the Google sign-in includes it."""
+        try:
+            from .mailbox import Mailbox
+            mb = Mailbox()
+            return mb if mb.ok else None
+        except Exception:
+            return None
+
     def discover(self, only: Optional[list[str]] = None, qualify_each: bool = True) -> dict:
         s = self.settings
         tm = TitleMatcher(s.titles.families, s.titles.exclude_keywords, s.titles.extra_include_patterns)
@@ -224,7 +233,8 @@ class Pipeline:
         deterministic = s.application_mode == "deterministic"
         with BrowserWorker(prof, engine, cover_letter_fn=None if deterministic else (llm.cover_letter if llm.configured else None),
                            experience_years=prof.professional_experience_years,
-                           default_mode="deterministic" if deterministic else "assisted") as worker:
+                           default_mode="deterministic" if deterministic else "assisted",
+                           mailbox=self._mailbox()) as worker:
             for r in todo:
                 if out["attempted"] >= min(limit, remaining) or stop_check():
                     break

@@ -101,6 +101,25 @@
   </div>
 </section>
 
+<section id="accounts">
+  <div class="card">
+    <b>Portal logins</b>
+    <p class="small muted">When an employer's career site needs an account (Workday, iCIMS, Taleo and similar), the app creates it with your email and a strong password and saves it here, so you can sign in later to check your application. Passwords are kept in <span id="accStore"></span>, never in the Sheet, the logs or GitHub. The Sheet shows only the portal and username.</p>
+    <div id="accList"></div>
+  </div>
+  <div class="card">
+    <b>Add a login you already have</b>
+    <p class="small muted">If you already have an account on a portal, save it so applications there sign in with it instead of creating a new one.</p>
+    <div class="row"><input id="accUrl" placeholder="Portal link, e.g. https://acme.wd5.myworkdayjobs.com/careers" style="flex:2">
+      <input id="accUser" placeholder="Username / email"><input id="accPw" type="password" placeholder="Password">
+      <button class="btn primary" onclick="addAccount()">Save login</button></div>
+  </div>
+  <div class="card">
+    <b>Email verification codes</b>
+    <div id="gmailState" class="small"></div>
+  </div>
+</section>
+
 <section id="locations">
   <div class="two">
     <div>
@@ -190,7 +209,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
 <script>
-const TABS = [["overview","Overview"],["apps","Applications"],["review","Needs you"],["locations","Locations"],["search","Search rules"],["sources","Sources"],["profile","Profile"]];
+const TABS = [["overview","Overview"],["apps","Applications"],["review","Needs you"],["accounts","Logins"],["locations","Locations"],["search","Search rules"],["sources","Sources"],["profile","Profile"]];
 const qs = new URLSearchParams(location.search); const TOKEN = qs.get("token") || localStorage.getItem("ja_token") || "";
 if (qs.get("token")) localStorage.setItem("ja_token", qs.get("token"));
 const $ = (id) => document.getElementById(id);
@@ -209,7 +228,7 @@ function show(id) {
   document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === id));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.id === id));
   location.hash = id;
-  ({overview: loadStatus, apps: loadJobs, review: loadReview, locations: loadLocations, search: loadSearch, sources: loadSources, profile: loadProfile}[id] || (()=>{}))();
+  ({overview: loadStatus, apps: loadJobs, review: loadReview, accounts: loadAccounts, locations: loadLocations, search: loadSearch, sources: loadSources, profile: loadProfile}[id] || (()=>{}))();
 }
 $("nav").innerHTML = TABS.map(([id, n]) => `<button data-id="${id}" onclick="show('${id}')">${n}</button>`).join("");
 
@@ -259,6 +278,7 @@ async function openJob(id) {
     <div class="row"><button class="btn" onclick="jobAction(${j.id},'requeue')">Retry</button><button class="btn" onclick="jobAction(${j.id},'skip')">Skip</button>
       ${j.status === "SUBMISSION_UNCERTAIN" ? `<button class="btn" onclick="jobAction(${j.id},'mark_submitted')">I verified it was submitted</button>` : ""}
       <select onchange="jobAction(${j.id},'interview',this.value)"><option value="">Interview status…</option><option>Recruiter screen</option><option>Technical interview</option><option>Onsite</option><option>Offer</option><option>Rejected</option></select></div>
+    ${accountLine(j.account)}
     ${j.blocker ? `<p class="small"><b>Blocker:</b> ${esc(j.blocker)}</p>` : ""}
     ${j.provenance ? `<p class="small"><b>How it was filled</b> (${esc(j.application_mode || "assisted")} mode): ${esc(provText(j.provenance))}</p>` : ""}
     <details><summary class="small">Score breakdown</summary><pre>${esc(JSON.stringify(j.score_detail, null, 1))}</pre></details>
@@ -270,6 +290,38 @@ function provText(pv) {
   return `${pv.candidate||0} from your profile/answers, ${pv.deterministic||0} by rules, ${pv.ai_assisted||0} AI-assisted, ${pv.ai_generated||0} AI-written; resume ${String(pv.resume||"").replace("resume:","")}${pv.cover_letter ? "; cover letter " + pv.cover_letter.replace("cover:","") : ""}`;
 }
 async function jobAction(id, action, value = "") { await api(`/api/jobs/${id}/action`, {method: "POST", json: {action, value}}); toast("saved"); }
+
+// ------------------------------------------------------------- portal logins
+function accountLine(acc) {
+  if (!acc) return "";
+  return `<div class="small" style="margin:4px 0"><b>Login:</b> <a target="_blank" href="${esc(acc.portal_url || "https://" + acc.host)}">${esc(acc.host)}</a>
+    · user <code>${esc(acc.username)}</code> · <span id="pw${acc.id}_${Math.random().toString(36).slice(2,7)}" class="pwslot"><button class="btn" onclick="revealPw(${acc.id}, this.parentNode)">Show password</button></span></div>`;
+}
+async function revealPw(id, slot) {
+  const r = await api(`/api/accounts/${id}/reveal`, {method: "POST"});
+  slot.innerHTML = `<code>${esc(r.password)}</code> <button class="btn" onclick="navigator.clipboard.writeText(${esc(JSON.stringify(r.password))}).then(()=>toast('copied'))">Copy</button>`;
+  setTimeout(() => { slot.innerHTML = `<button class="btn" onclick="revealPw(${id}, this.parentNode)">Show password</button>`; }, 30000);
+}
+async function loadAccounts() {
+  const r = await api("/api/accounts");
+  $("accStore").textContent = /Windows|WinVault/i.test(r.store) ? "Windows Credential Manager" : r.store;
+  $("accList").innerHTML = r.accounts.length ? `<table class="small"><tr><th>Portal</th><th>Username</th><th>Used for</th><th>Last used</th><th>Password</th><th></th></tr>` +
+    r.accounts.map(a => `<tr><td><a target="_blank" href="${esc(a.portal_url || "https://" + a.host)}">${esc(a.host)}</a></td><td><code>${esc(a.username)}</code></td>
+      <td>${esc(a.companies || "")} (${a.applications})</td><td>${esc((a.last_used_at || "").slice(0,10))}</td>
+      <td><span><button class="btn" onclick="revealPw(${a.id}, this.parentNode)">Show password</button></span></td>
+      <td><button class="btn" onclick="if(confirmDel(this)) api('/api/accounts/${a.id}',{method:'DELETE'}).then(loadAccounts)">Remove</button></td></tr>`).join("") + "</table>"
+    : "<p class='muted small'>No portal logins yet. The sites applied to so far (Greenhouse, Lever, Ashby) don't use accounts; logins appear here as soon as one is created.</p>";
+  $("gmailState").innerHTML = r.gmail
+    ? "✅ Gmail is connected (read-only). When a site emails you a code or a confirmation link while applying, the app reads only that site's email, sent after the application started, and uses it on that same site."
+    : "Gmail is not connected, so applications that email you a code stop and appear under Needs you. To connect: in PowerShell in the app folder run <code>.venv\\Scripts\\python -m job_agent google-login</code> and allow \"Read your email\" (read-only).";
+}
+function confirmDel(btn) { if (btn.dataset.armed) return true; btn.dataset.armed = 1; btn.textContent = "Click again to remove"; return false; }
+async function addAccount() {
+  const portal_url = $("accUrl").value.trim(), username = $("accUser").value.trim(), password = $("accPw").value;
+  if (!portal_url || !username || !password) return toast("Fill in the portal link, username and password");
+  await api("/api/accounts", {method: "POST", json: {portal_url, username, password}});
+  $("accPw").value = ""; toast("Login saved"); loadAccounts();
+}
 
 // ------------------------------------------------------------- review
 async function loadReview() {
@@ -284,6 +336,7 @@ async function loadReview() {
   $("attn").innerHTML = a.items.map(i => `<div class="card">
     <div><b>${esc(i.company)}</b> · ${esc(i.title)} <span class="pill">${esc(i.kind_label)}</span> <span class="muted small">${i.mode ? esc(i.mode) + " mode" : ""}</span></div>
     <div class="small" style="margin:4px 0"><b>Why:</b> ${esc(i.reason)}</div>
+    ${accountLine(i.account)}
     ${i.clause ? `<div class="small muted" style="margin:4px 0">Employer wording: ${esc(i.clause)}</div>` : ""}
     ${i.questions.length ? "<ul class='small'>" + i.questions.map(q => `<li>${esc(q.label)} <span class="muted">(${esc(q.reason)})</span></li>`).join("") + "</ul>" : ""}
     ${i.prepared.length ? `<details><summary class="small">Prepared answers (${i.prepared.length})</summary><pre>${esc(i.prepared.map(f => f.label + ": " + f.value + "   [" + f.provenance + "]").join("\n"))}</pre></details>` : ""}

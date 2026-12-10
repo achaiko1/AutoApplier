@@ -92,6 +92,13 @@ SCHEMA = [
     ALTER TABLE jobs ADD COLUMN provenance TEXT;
     ALTER TABLE jobs ADD COLUMN intervention TEXT;
     """,
+    # v4: candidate accounts on employer portals (passwords live in the OS credential store)
+    """
+    CREATE TABLE IF NOT EXISTS accounts (
+        id INTEGER PRIMARY KEY, host TEXT NOT NULL, portal_url TEXT, username TEXT NOT NULL,
+        created_at TEXT, last_used_at TEXT, status TEXT, note TEXT, UNIQUE(host, username));
+    ALTER TABLE jobs ADD COLUMN account_id INTEGER;
+    """,
 ]
 
 

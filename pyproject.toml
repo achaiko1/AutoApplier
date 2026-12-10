@@ -16,7 +16,8 @@ dependencies = [
   "gspread>=6",
   "google-auth>=2.29",
   "google-auth-oauthlib>=1.2",
-  "tzdata>=2024.1",  # time zones on Windows (no system tz database)
+  "tzdata>=2024.1",
+  "keyring>=25",  # portal passwords in Windows Credential Manager / macOS Keychain  # time zones on Windows (no system tz database)
 ]
 
 [project.optional-dependencies]
