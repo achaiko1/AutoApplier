@@ -159,3 +159,9 @@ def test_comma_separated_city_lists(geo, loc):
     from job_agent.qualify.geo import evaluate_location
     r = evaluate_location(loc, None, "", _loc(), geo)
     assert r.priority == 1 and not r.excluded, (loc, r)
+
+
+def test_remote_posting_located_in_united_states(geo):
+    from job_agent.qualify.geo import evaluate_location
+    r = evaluate_location("United States", "remote", "", _loc(), geo)
+    assert r.priority == 4 and not r.excluded

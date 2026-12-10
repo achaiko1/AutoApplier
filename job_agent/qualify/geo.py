@@ -220,6 +220,9 @@ class Geocoder:
             if not part:
                 continue
             part = _workday_style(part)
+            if US_RX.fullmatch(part.strip()) and (workplace_type or "").lower() == "remote":
+                places.append(Place(label=part, remote=True, remote_scope="us", country="US"))
+                continue
             for group in _city_groups(part):
                 p = self._place(group)
                 if p:
