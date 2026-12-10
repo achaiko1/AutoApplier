@@ -499,7 +499,52 @@ class Pipeline:
 
     def sync(self) -> dict:
         s = self.settings
-        return Tracker(self.db, s.timezone, s.sheets_spreadsheet_name).sync()
+        try:
+            status = self.status_rows()
+        except Exception as e:
+            log.warning("status rows failed: %s", e)
+            status = None
+        return Tracker(self.db, s.timezone, s.sheets_spreadsheet_name, status=status).sync()
+
+    def status_rows(self) -> list[list]:
+        """Plain-language agent status for the Sheet's "Agent status" tab (readable from a phone)."""
+        from zoneinfo import ZoneInfo
+        from .profile.llm import LLM, limit_state
+        s = self.settings
+        tz = ZoneInfo(s.timezone)
+
+        def local(ts):
+            try:
+                return datetime.fromisoformat(ts).astimezone(tz).strftime("%b %d %I:%M %p")
+            except Exception:
+                return ts or ""
+        llm = LLM(s.llm, s.api_budget.max_llm_calls_per_application)
+        claude = limit_state()
+        codex = limit_state("codex")
+        wait = llm.waiting()
+        q = self.queue(500)
+        tier = current_tier(q, s.match.tiers) if s.match.enabled else None
+        last = self.db.get_state("last_cycle") or {}
+        note = ((last.get("summary") or {}).get("apply") or {})
+        rows = [
+            ["Updated", local(iso(utcnow()))],
+            ["Agent", f"{self.state()}, {'live' if s.live_mode else 'dry run'}"],
+            ["Sent today", f"{self.submitted_today()} (limit: {s.daily_limit if s.daily_limit > 0 else 'none'})"],
+            ["Applying now?", ("PAUSED: both AI plans are out of usage until " + local(wait["until"])) if wait else
+             ("PAUSED by you" if self.state() != "running" else "yes")],
+            ["Claude", f"out of usage until {local(claude['until'])}" if claude else
+             ("ready" if llm.backend is not None else "not set up")],
+            ["ChatGPT backup", "not set up (install Codex and run `codex login`)" if llm.fallback is None and s.llm.fallback == "codex"
+             else (f"out of usage until {local(codex['until'])}" if codex else ("ready" if llm.fallback else "off"))],
+            ["Current phase", f"{tier:g}+ matches" if tier else "no matches waiting above the floor"],
+            ["Waiting in queue", str(len(q))],
+            ["Last scan", local(last.get("at")) + (f": {note.get('attempted', 0)} attempted"
+                                                  + (f", {note['note']}" if note.get("note") else "")
+                                                  + (f", error: {note['error']}" if note.get("error") else ""))],
+        ]
+        for r in self.db.q("SELECT ts, message FROM events WHERE level IN ('warning','error') ORDER BY id DESC LIMIT 5"):
+            rows.append([f"Problem at {local(r['ts'])}", (r["message"] or "")[:300]])
+        return rows
 
     # ------------------------------------------------------------------ resume match
     def interviews(self) -> list[dict]:

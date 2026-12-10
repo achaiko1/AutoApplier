@@ -145,8 +145,10 @@ def _safe(v):
 
 
 class Tracker:
-    def __init__(self, db: DB, tz_name: str = "America/New_York", spreadsheet_name: str = "SWE Application Tracker"):
+    def __init__(self, db: DB, tz_name: str = "America/New_York", spreadsheet_name: str = "SWE Application Tracker",
+                 status: Optional[list[list]] = None):
         self.db = db
+        self.status = status
         self.tz = ZoneInfo(tz_name)
         self.name = spreadsheet_name
         self._gc = None
@@ -198,6 +200,8 @@ class Tracker:
         tabs = {name: [COLUMNS] + self._rows(st) for name, st in TABS.items()}
         tabs[INTERVIEW_TAB] = [COLUMNS] + self.interview_rows()
         tabs[STATS_TAB] = [STATS_COLUMNS] + self.daily_stats()
+        if self.status:
+            tabs["Agent status"] = [["What", "Now"]] + self.status
         return tabs
 
     # ------------------------------------------------------------------ sinks
