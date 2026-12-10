@@ -66,7 +66,7 @@ class Pipeline:
         return (self.store.root / "KILL").exists() or self.state() == "stopped"
 
     # ------------------------------------------------------------------ discovery
-    def discover(self, only: Optional[list[str]] = None) -> dict:
+    def discover(self, only: Optional[list[str]] = None, qualify_each: bool = True) -> dict:
         s = self.settings
         tm = TitleMatcher(s.titles.families, s.titles.exclude_keywords, s.titles.extra_include_patterns)
         found_boards: list[tuple[str, str, str]] = []
@@ -99,13 +99,22 @@ class Pipeline:
                     n += 1
                     _, is_new = self.db.upsert_job(raw)
                     new += int(is_new)
+                    if qualify_each and is_new and new % 150 == 0:
+                        self.qualify()  # big sources (100+ boards) take minutes: start filling the queue
             except Exception as e:
                 err = f"{type(e).__name__}: {e}"
                 log.warning("source %s failed: %s", sid, err)
             self.db.x("INSERT INTO source_runs(source,started_at,finished_at,ok,found,new,error) VALUES(?,?,?,?,?,?,?)",
                       (sid, started, iso(utcnow()), int(err is None), n, new, err))
             last_runs[sid] = started
+            self.db.set_state("source_last_run", last_runs)
             summary[sid] = {"found": n, "new": new, **({"error": err[:200]} if err else {}), **ctx.stats.get(sid, {})}
+            msg = f"{sid}: {n} postings, {new} new" + (f" (error: {err[:120]})" if err else "")
+            if new and qualify_each:
+                # qualify as each source finishes, so the queue fills during a long first scan
+                q = self.qualify()
+                msg += f"; qualified {q.get('qualified', 0)}"
+            self.db.log("discover", msg)
         self.db.set_state("source_last_run", last_runs)
         added = sum(self.store.add_company(a, slug, name, note="found in HN Who Is Hiring") for a, slug, name in found_boards)
         if added:
