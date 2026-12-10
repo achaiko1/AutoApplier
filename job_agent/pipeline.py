@@ -43,6 +43,9 @@ def form_url(r) -> str:
     return url
 
 
+# bump when qualification logic changes, so queued jobs are re-checked after an update
+RULES_VERSION = 2
+
 class Pipeline:
     def __init__(self, store: Optional[ConfigStore] = None, db: Optional[DB] = None):
         self.store = store or ConfigStore()
@@ -66,6 +69,32 @@ class Pipeline:
         return (self.store.root / "KILL").exists() or self.state() == "stopped"
 
     # ------------------------------------------------------------------ discovery
+    def _links_from_resume(self, prof):
+        """Fill empty GitHub / LinkedIn fields from links printed on the candidate's own resume."""
+        if prof.github and prof.linkedin:
+            return prof
+        try:
+            import re as _re
+            from .config import data_dir
+            from .profile.resume import extract_text
+            res = prof.default_resume()
+            text = extract_text(data_dir() / "resumes" / res.filename) if res else ""
+        except Exception:
+            return prof
+        changed = False
+        gh = _re.search(r"(?:https?://)?(?:www\.)?github\.com/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?", text or "")
+        li = _re.search(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[A-Za-z0-9_%-]+", text or "")
+        if gh and not prof.github:
+            prof.github = gh.group(0) if gh.group(0).startswith("http") else "https://" + gh.group(0)
+            changed = True
+        if li and not prof.linkedin:
+            prof.linkedin = li.group(0) if li.group(0).startswith("http") else "https://" + li.group(0)
+            changed = True
+        if changed:
+            self.store.save_profile(prof)
+            self.db.log("profile", "added links found on your resume to the profile")
+        return prof
+
     def _mailbox(self):
         """Read-only Gmail for emailed verification codes, when the Google sign-in includes it."""
         try:
@@ -137,6 +166,11 @@ class Pipeline:
         prof = self.store.profile()
         q = Qualifier(s, prof, Geocoder(self.db, online=s.location.geocode_online, http=self.http))
         counts = {"qualified": 0, "rejected": 0, "skipped": 0}
+        if self.db.get_state("rules_version") != RULES_VERSION:  # qualification rules changed in an update
+            n = self.requalify_all() + (self.db.x("UPDATE jobs SET status='DISCOVERED' WHERE status='NEEDS_REVIEW' "
+                                                  "AND duplicate_of IS NULL") or 0)
+            self.db.set_state("rules_version", RULES_VERSION)
+            self.db.log("qualify", f"rules updated: re-checking {n} queued/rejected jobs")
         rows = self.db.q("SELECT * FROM jobs WHERE status='DISCOVERED' AND duplicate_of IS NULL ORDER BY id LIMIT ?", (limit,))
         for r in rows:
             res = q.qualify(title=r["title"], description=r["description"], location=r["location"],
@@ -213,7 +247,7 @@ class Pipeline:
     def run_applications(self, limit: int, live: Optional[bool] = None, stop_check=lambda: False) -> dict:
         s = self.settings
         live = s.live_mode if live is None else live
-        prof = self.store.profile()
+        prof = self._links_from_resume(self.store.profile())
         llm = LLM()
         if llm.waiting():
             return {"attempted": 0, "note": f"waiting for Claude usage limit to reset ({llm.waiting()['until']})"}
@@ -258,6 +292,19 @@ class Pipeline:
                 ctx = JobContext(company=r["company"], title=r["title"], location=r["location"],
                                  description=r["description"] or "", geo_priority=r["geo_priority"])
                 llm.begin_application()
+                fit = None
+                if s.fit_check and llm.configured and not deterministic:
+                    fit = llm.fit_check(ctx, prof)
+                    if llm.waiting():
+                        out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
+                        break
+                    if fit is not None and not fit["apply"]:
+                        why = f"not a fit ({fit['level']} level, {fit['fit']} match): {fit['reason']}"
+                        self.db.update_job(r["id"], status=JobStatus.SKIPPED.value, blocker=why[:500])
+                        self.db.enqueue("job", app_id(r["id"]), {"status": "SKIPPED"})
+                        self.db.log("fit", f"{app_id(r['id'])} {r['company']} | {r['title']}: skipped, {why}", job_id=r["id"])
+                        out["skipped_fit"] = out.get("skipped_fit", 0) + 1
+                        continue
                 override = None
                 from .profile.attestation import employer_policy
                 known_restricted = employer_policy(r["company"], r["ats_company"] or "").mode != "assisted"
@@ -295,8 +342,15 @@ class Pipeline:
                     upd.update(applied_at=iso(utcnow()), confirmation=res.confirmation)
                     last_host[r["ats"] or ""] = time.time()
                     self.db.set_state("last_submit_by_host", last_host)
+                if fit is not None:
+                    upd["provenance"] = {**(res.provenance or {}), "fit": fit}
                 self.db.update_job(r["id"], **upd)
                 self.db.enqueue("job", app_id(r["id"]), {"status": status.value})
+                if live and status in (JobStatus.SUBMITTED_CONFIRMED, JobStatus.SUBMISSION_UNCERTAIN):
+                    try:  # show each submission in the Sheet right away, not at the end of the cycle
+                        self.sync()
+                    except Exception as e:
+                        log.warning("sheet sync after submit failed: %s", e)
                 self.db.log("apply", f"{app_id(r['id'])} {r['company']} | {r['title']}: {status.value} {res.reason}",
                             job_id=r["id"])
                 out["attempted"] += 1
@@ -325,6 +379,28 @@ class Pipeline:
         s = self.settings
         return Tracker(self.db, s.timezone, s.sheets_spreadsheet_name).sync()
 
+    def confirm_by_email(self) -> int:
+        """Applications sent without a confirmation page: look for the employer's receipt email."""
+        mb = self._mailbox()
+        if not mb:
+            return 0
+        n = 0
+        for r in self.db.q("SELECT * FROM jobs WHERE status='SUBMISSION_UNCERTAIN' AND applied_at>=?",
+                           (iso(utcnow() - timedelta(days=4)),)):
+            try:
+                since = parse_iso(r["applied_at"]) - timedelta(minutes=10)
+                hit = mb.find_verification(site=form_url(r), company=r["company"], since=since, want="receipt")
+            except Exception as e:
+                log.info("receipt lookup failed: %s", type(e).__name__)
+                continue
+            if hit:
+                self.db.update_job(r["id"], status=JobStatus.SUBMITTED_CONFIRMED.value, blocker=None,
+                                   confirmation=f"email from {hit['from']}: {hit['receipt'][:120]}")
+                self.db.enqueue("job", app_id(r["id"]), {"status": "SUBMITTED_CONFIRMED"})
+                self.db.log("apply", f"{app_id(r['id'])} {r['company']}: confirmed by receipt email", job_id=r["id"])
+                n += 1
+        return n
+
     # ------------------------------------------------------------------ one full cycle
     def cycle(self, stop_check=lambda: False) -> dict:
         out = {"discover": self.discover(), "qualify": self.qualify()}
@@ -336,6 +412,10 @@ class Pipeline:
             except Exception as e:
                 log.exception("apply phase failed")
                 out["apply"] = {"error": str(e)[:300]}
+        try:
+            out["confirmed_by_email"] = self.confirm_by_email()
+        except Exception as e:
+            log.warning("confirm_by_email failed: %s", e)
         out["sync"] = self.sync()
         self.db.set_state("last_cycle", {"at": iso(utcnow()), "summary": json.loads(json.dumps(out, default=str))})
         return out

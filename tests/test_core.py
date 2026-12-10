@@ -243,3 +243,10 @@ def test_saved_answers_match_similar_wording(profile):
     r = AnswerEngine(profile).resolve(Field(key="a", label="Why are you interested in working at ExampleCo ?",
                                             type="textarea", required=True), CTX)
     assert r.source == "saved"
+
+
+def test_open_source_links_question_uses_github(profile):
+    p = profile.model_copy(update={"github": "https://github.com/example/demo"})
+    r = AnswerEngine(p).resolve(Field(key="q", label="Please share links of any open source projects you own or have "
+                                      "made contributions to", type="text", required=True), CTX)
+    assert isinstance(r, Answer) and r.value == "https://github.com/example/demo"

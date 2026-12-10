@@ -239,8 +239,10 @@ async function loadStatus() {
   $("livePill").className = "pill " + (s.live_mode ? "live" : "dry"); $("livePill").textContent = s.live_mode ? "LIVE" : "dry run";
   $("liveBtn").textContent = s.live_mode ? "Switch to dry run" : "Enable live submissions";
   const c = s.counts;
-  const items = [["Submitted today", `${s.submitted_today} / ${s.daily_limit}`], ["Confirmed total", c.SUBMITTED_CONFIRMED || 0],
-    ["Queue", c.QUALIFIED || 0], ["Needs attention", (c.NEEDS_REVIEW || 0) + (c.SUBMISSION_UNCERTAIN || 0)],
+  const items = [["Sent today / limit", `${s.submitted_today} / ${s.daily_limit}`],
+    ["Confirmed today", s.confirmed_today], ["Sent, no confirmation page", c.SUBMISSION_UNCERTAIN || 0],
+    ["Confirmed total", c.SUBMITTED_CONFIRMED || 0],
+    ["Queue (not applied yet)", c.QUALIFIED || 0], ["Needs attention", (c.NEEDS_REVIEW || 0) + (c.SUBMISSION_UNCERTAIN || 0) + (c.CANDIDATE_ACTION || 0)],
     ["Blocked", c.BLOCKED || 0], ["Failed", c.FAILED || 0], ["Dry-run completed", c.DRY_RUN_OK || 0],
     ["Success rate", s.success_rate == null ? "–" : s.success_rate + "%"], ["Jobs seen", Object.values(c).reduce((a,b)=>a+b,0)],
     ["AI", s.ai.backend === "none" ? "off" : (s.ai.limited_until ? "waiting until " + new Date(s.ai.limited_until).toLocaleTimeString() : (s.ai.ready ? s.ai.backend.replace("_", " ") : s.ai.backend + " (not set up)"))],

@@ -683,5 +683,13 @@ class BrowserWorker:
                 return ApplyResult(JobStatus.NEEDS_REVIEW, "form rejected input (validation errors)", fields=filled,
                                    screenshot=shot, questions=[{"label": "validation errors on submit", "reason": "see screenshot"}])
         page.screenshot(path=shot, full_page=True)
+        if self.mailbox and getattr(self.mailbox, "ok", False):
+            # no confirmation page: most portals also email a receipt, which settles it
+            hit = self.mailbox.wait_for_verification(site=self._job["url"], company=self._job.get("company", ""),
+                                                     since=self._job["started"], want="receipt", timeout=120, poll=15)
+            if hit:
+                return ApplyResult(JobStatus.SUBMITTED_CONFIRMED, "confirmation email received",
+                                   confirmation=f"email from {hit['from']}: {hit['receipt'][:120]}", fields=filled,
+                                   screenshot=shot, cover_letter_generated=cover, resume_version=resume_id)
         return ApplyResult(JobStatus.SUBMISSION_UNCERTAIN, "no confirmation detected after submit", fields=filled,
                            screenshot=shot, cover_letter_generated=cover, resume_version=resume_id)

@@ -33,15 +33,22 @@ COLUMNS = ["Application ID", "Company", "Job title", "Location", "Work arrangeme
            "Qualification score", "How it was filled", "Portal login (password is in the dashboard)"]
 
 TABS = {
-    "Successfully Submitted": ("SUBMITTED_CONFIRMED",),
+    "Successfully Submitted": ("SUBMITTED_CONFIRMED", "SUBMISSION_UNCERTAIN"),
     "Pending": ("QUALIFIED", "IN_PROGRESS", "DRY_RUN_OK", "FAILED_RETRYABLE"),
-    "Needs Review": ("NEEDS_REVIEW", "SUBMISSION_UNCERTAIN", "CANDIDATE_ACTION"),
+    "Needs Review": ("NEEDS_REVIEW", "CANDIDATE_ACTION"),
     "Blocked": ("BLOCKED",),
     "Failed": ("FAILED", "CLOSED"),
     "Skipped": ("SKIPPED", "UNSUPPORTED"),
 }
 STATS_COLUMNS = ["Date", "Discovered", "Qualified", "Attempted", "Confirmed submissions", "Uncertain", "Blocked",
                  "Needs review", "Failed", "Skipped", "Duplicates merged", "NYC confirmations", "Success rate"]
+STATUS_TEXT = {
+    "SUBMITTED_CONFIRMED": "Submitted (confirmed)",
+    "SUBMISSION_UNCERTAIN": "Submitted, no confirmation seen yet (check email)",
+    "QUALIFIED": "Queued, not applied yet",
+    "CANDIDATE_ACTION": "Needs you",
+    "NEEDS_REVIEW": "Needs an answer from you",
+}
 INTERVIEW_TAB = "Interviews & Responses"
 STATS_TAB = "Daily Statistics"
 
@@ -70,7 +77,7 @@ def job_row(r, tz: ZoneInfo) -> list:
     return [app_id(r["id"]), r["company"], r["title"], r["location"], r["workplace_type"] or "", r["seniority"] or "",
             r["salary"] or "", _fmt(r["posted_at"], tz, True), _fmt(r["first_seen_at"], tz), _fmt(r["applied_at"], tz),
             srcs, r["url"], r["apply_url"] or "", r["score_match"] if "score_match" in r.keys() else "",
-            prio, r["status"], r["confirmation"] or "", _resume_cell(r),
+            prio, STATUS_TEXT.get(r["status"], r["status"]), r["confirmation"] or "", _resume_cell(r),
             "Yes" if r["cover_letter_generated"] else "No", (r["blocker"] or "")[:500], r["attempts"] or 0,
             _fmt(r["updated_at"], tz), r["recruiter_contact"] or "", r["interview_status"] or "", r["notes"] or "",
             r["score"] if r["score"] is not None else "", _provenance_cell(r), _login_cell(r)]
@@ -109,10 +116,14 @@ def _resume_cell(r) -> str:
     keys = r.keys()
     url = r["resume_url"] if "resume_url" in keys else None
     path = r["resume_path"] if "resume_path" in keys else None
-    name = Path(path).name if path else (r["resume_version"] or "")
+    ver = r["resume_version"] or ""
+    kind = ("Tailored by AI" if "tailored-llm" in ver else "Tailored (reordered)" if "tailored" in ver
+            else "Original resume" if ver else "")
+    name = Path(path).name if path else ver
+    label = f"{kind}: {name}" if kind and name else name
     if url:
-        return f'=HYPERLINK("{url}", "{name.replace(chr(34), "")}")'
-    return path or name
+        return f'=HYPERLINK("{url}", "{label.replace(chr(34), "")}")'
+    return f"{kind}: {path}" if path and kind else (path or label)
 
 
 def _safe(v):

@@ -57,7 +57,8 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
         fails = sum(counts.get(k, 0) for k in ("FAILED", "BLOCKED", "SUBMISSION_UNCERTAIN"))
         events = [dict(r) for r in p.db.q("SELECT ts, level, kind, message, job_id FROM events ORDER BY id DESC LIMIT 40")]
         return {"state": p.state(), "live_mode": s.live_mode, "daily_limit": s.daily_limit,
-                "submitted_today": p.submitted_today(), "counts": counts, "attempts": att,
+                "submitted_today": p.submitted_today(),
+                "confirmed_today": p.db.count_today(("SUBMITTED_CONFIRMED",), p._tz_offset()), "counts": counts, "attempts": att,
                 "success_rate": round(100 * ok / (ok + fails), 1) if ok + fails else None,
                 "next_cycle_at": p.db.get_state("next_cycle_at"), "last_cycle": p.db.get_state("last_cycle"),
                 "busy": bool(sched and sched.busy), "events": events, "kill_file": (p.store.root / "KILL").exists(),

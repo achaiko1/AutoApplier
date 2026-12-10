@@ -500,7 +500,14 @@ RULES: list[Rule] = [
     ("phone", re.compile(r"phone|mobile|cell"), _text_fact("phone", True)),
     ("linkedin", re.compile(r"linked ?in"), _text_fact("linkedin")),
     ("github", re.compile(r"git ?hub"), _text_fact("github")),
-    ("website", re.compile(r"website|portfolio|personal (site|url|page)|other (url|link)|blog"), _text_fact("website")),
+    ("open_source", re.compile(r"open[- ]source|(projects?|code) (that )?(you|you've|you have) (own|built|made|written|contributed)|"
+                               r"links? to (any |your )?(projects|work|code|repositor)|code samples?|side projects?|"
+                               r"(project|work|code) (links?|samples?|portfolio)"),
+     lambda p, f, c: Answer(p.github, "profile:github") if p.github
+     else (Answer(p.website, "profile:website") if p.website else Unresolved("no project link in profile"))),
+    ("website", re.compile(r"website|portfolio|personal (site|url|page)|other (url|link)|blog"),
+     lambda p, f, c: Answer(p.website, "profile:website") if p.website
+     else (Answer(p.github, "profile:github") if p.github else Unresolved("no website in profile"))),
     ("street", re.compile(r"street|address line|mailing address|home address|^address$"),
      lambda p, f, c: Answer(p.street_address, "profile:street_address") if p.street_address
      else Unresolved("street address not stored in profile")),

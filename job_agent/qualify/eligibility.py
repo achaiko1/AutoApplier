@@ -26,6 +26,15 @@ STUDENT_ONLY = re.compile(r"(must be|currently) (currently )?enrolled|returning 
                           r"rising (junior|senior)", re.I)
 PHD_REQUIRED = re.compile(r"ph\.?d\.?[^.\n]{0,40}(required|is a must)|(require|must have)[^.\n]{0,30}ph\.?d", re.I)
 UNPAID = re.compile(r"\bunpaid\b|\bvolunteer\b|equity[- ]only|no salary", re.I)
+# phrases that mark a posting as mid/senior level even when the title doesn't say so
+SENIOR_SIGNALS = re.compile(r"mentor(ing|ship)? (of )?(junior|other|less experienced|newer) (engineers|developers|team)|"
+                            r"technical leadership|tech lead|lead (a team|teams|the design|technical|engineering)|"
+                            r"proven track record|seasoned|extensive (professional |industry )?experience|deep expertise|"
+                            r"senior[- ]level|mid[- ]level|mid[- ]senior|experienced (software |backend |full[- ]stack )?"
+                            r"(engineer|developer)s?\b|subject matter expert|architect(ing|ed)? (large|complex|distributed)|"
+                            r"set (the )?technical direction|drive technical strategy", re.I)
+ENTRY_SIGNALS = re.compile(r"new grad|recent graduate|entry[- ]level|early[- ]career|junior (role|position|engineer role|developer role)|0\s*[-–]\s*[123]\s*years|"
+                           r"university grad|campus|class of 202[5-8]|graduating|less than (two|2|three|3) years", re.I)
 SPONSOR_REQ = re.compile(r"(only|must)[^.\n]{0,40}(h-?1b|opt|cpt|visa holders?)", re.I)
 
 
@@ -97,6 +106,15 @@ def evaluate(title: str, tm: TitleMatch, description: str, employment_type: str 
     req, pref = required_years(d)
     if req is not None and req > cfg.max_required_years:
         reasons.append(f"requires {req}+ years")
+
+    if re.search(r"\b(intermediate|mid[- ]?level|mid[- ]senior|experienced)\b", title or "", re.I):
+        reasons.append("title is mid-level")
+    entry_txt = bool(ENTRY_SIGNALS.search(d))
+    senior_hits = {m.group(0).lower() for m in SENIOR_SIGNALS.finditer(d)}
+    if tm.level_hint != "entry" and not entry_txt and len(senior_hits) >= 2:
+        reasons.append("posting reads mid/senior level (" + ", ".join(sorted(senior_hits)[:3]) + ")")
+    if tm.level_hint == "level2" and not entry_txt and (req is None or req > 2):
+        reasons.append("level II without an entry-level signal")
 
     # seniority score
     label = tm.level_hint

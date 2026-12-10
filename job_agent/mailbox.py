@@ -47,6 +47,9 @@ CODE_WORDS = re.compile(r"(security|verification|verify|confirmation|one[- ]time
                         r"authentication)\s*(code|pin)|\bcode\b|\bOTP\b|passcode", re.I)
 NOT_CODES = {"security", "verification", "application", "confirmation", "password", "account", "please",
              "below", "paste", "enter", "field", "expires", "minutes", "copy", "this", "your", "code", "http", "https"}
+RECEIPT = re.compile(r"thank(s| you) for (applying|your application|your interest in|submitting)|application (was |has been )?"
+                     r"(received|submitted)|we('ve| have) received your application|received your application|"
+                     r"your application (to|for) .{0,80} (is|was) (complete|received|submitted)", re.I)
 LINK_WORDS = re.compile(r"verif|confirm|activat|validat|magic|sign[-_]?in|login|token=", re.I)
 
 
@@ -203,7 +206,10 @@ class Mailbox:
             text, links = message_text(msg)
             if not relevant(sender, subject, text, domains, company):
                 continue
-            value = extract_code(text, subject) if want == "code" else extract_link(links, domains)
+            if want == "receipt":
+                value = subject if RECEIPT.search(f"{subject}\n{text[:3000]}") else None
+            else:
+                value = extract_code(text, subject) if want == "code" else extract_link(links, domains)
             if value:
                 m = re.search(r"@([\w.-]+)", sender)
                 return {want: value, "from": m.group(1) if m else "", "received": received.isoformat()}

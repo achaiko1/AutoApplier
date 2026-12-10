@@ -103,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test"); sub.add_parser("gmail-test")
     gl = sub.add_parser("google-login"); gl.add_argument("--no-gmail", action="store_true")
     sub.add_parser("accounts")
+    rp = sub.add_parser("report"); rp.add_argument("--days", type=int, default=2)
     for c in ("start", "pause", "stop"):
         sub.add_parser(c)
     lv = sub.add_parser("live"); lv.add_argument("onoff", choices=["on", "off"])
@@ -164,6 +165,33 @@ def main(argv: list[str] | None = None) -> int:
         print(p.sync())
         print("Your tracker:", info["sheet_url"])
         print("Restart the agent so it picks this up:  Stop-ScheduledTask JobAgent; Start-ScheduledTask JobAgent")
+        return 0
+    if a.cmd == "report":
+        import json as _j
+        from pathlib import Path as _P
+        from .db import iso as _iso
+        from .models import utcnow as _now
+        from datetime import timedelta as _td
+        print(f"Live applications in the last {a.days} day(s):\n")
+        rows = p.db.q("SELECT j.*, (SELECT max(started_at) FROM attempts t WHERE t.job_id=j.id AND t.mode='live') AS live_at "
+                      "FROM jobs j WHERE j.id IN (SELECT job_id FROM attempts WHERE mode='live' AND started_at>=?) "
+                      "ORDER BY live_at", (_iso(_now() - _td(days=a.days)),))
+        for r in rows:
+            sd = _j.loads(r["score_detail"] or "{}")
+            pv = _j.loads(r["provenance"] or "{}")
+            tj = _P(r["resume_path"]).with_suffix(".json") if r["resume_path"] else None
+            tinfo = _j.loads(tj.read_text(encoding="utf-8")) if tj and tj.exists() else {}
+            print(f"- {r['company']} | {r['title']} | {r['location']}")
+            print(f"    status: {r['status']}  {('(' + (r['blocker'] or '')[:150] + ')') if r['blocker'] else ''}")
+            print(f"    level: {r['seniority']}, required years in posting: {sd.get('min_years')}, "
+                  f"salary: {r['salary'] or 'not listed'}, score {r['score']}, skills matched: {', '.join(sd.get('skills_matched') or [])}")
+            print(f"    resume: {r['resume_version'] or '-'}; tailoring: {tinfo.get('method', 'none')}, "
+                  f"{len(tinfo.get('changes') or [])} change(s)")
+            if pv.get("fit"):
+                print(f"    fit check: {pv['fit']}")
+            print(f"    confirmation: {(r['confirmation'] or '-')[:150]}")
+        queued = p.db.one("SELECT count(*) FROM jobs WHERE status='QUALIFIED'")[0]
+        print(f"\n{len(rows)} application(s). Queue: {queued}")
         return 0
     if a.cmd == "gmail-test":
         from .tracking.google_setup import check_gmail

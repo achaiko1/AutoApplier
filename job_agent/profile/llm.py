@@ -356,6 +356,44 @@ class LLM:
             return c or None
         return c if c in opts else None
 
+    def fit_check(self, ctx: JobContext, p: Profile) -> Optional[dict]:
+        """Is this an entry-level role this candidate's resume fits? {"apply": bool, "level": ..., "reason": ...}
+        or None when no model is available. Pay is deliberately not a criterion."""
+        schema = {"type": "object", "additionalProperties": False, "required": ["level", "fit", "apply", "reason"],
+                  "properties": {"level": {"type": "string", "enum": ["entry", "early", "mid", "senior", "unclear"]},
+                                 "fit": {"type": "string", "enum": ["strong", "reasonable", "weak", "none"]},
+                                 "apply": {"type": "boolean"},
+                                 "reason": {"type": "string"}}}
+        prompt = (f"<candidate_facts>{_facts(p)}</candidate_facts>\n"
+                  f"<job_posting>Company: {ctx.company}\nTitle: {ctx.title}\nLocation: {ctx.location}\n"
+                  f"{(ctx.description or '')[:7000]}</job_posting>\n"
+                  "You are screening jobs for this candidate, a recent graduate with internship-level experience. "
+                  "Decide two things from the posting itself:\n"
+                  "level: entry (new grad / junior / 0-2 years), early (about 2-3 years but open to strong juniors), "
+                  "mid (3-5+ years, or expects ownership/leadership of systems, mentoring, an established track record), "
+                  "senior, or unclear.\n"
+                  "fit: how well the candidate's actual skills, coursework and experience match the job's core "
+                  "requirements (strong / reasonable / weak / none). A different specialty (e.g. hardware, sales, "
+                  "data-entry, a stack the candidate has never used as the main requirement) is weak or none.\n"
+                  "apply = true only if level is entry or early (or unclear with no sign of seniority) AND fit is "
+                  "strong or reasonable. Salary is NOT a factor: high pay is fine. "
+                  "reason: one short sentence. Reply with JSON only.")
+        out = self.call(prompt, max_tokens=400, effort="low", schema=schema)
+        if not out:
+            return None
+        try:
+            d = json.loads(out)
+        except json.JSONDecodeError:
+            m = re.search(r"\{.*\}", out, re.S)
+            try:
+                d = json.loads(m.group(0)) if m else None
+            except json.JSONDecodeError:
+                d = None
+        if not isinstance(d, dict) or "apply" not in d:
+            return None
+        return {"apply": bool(d.get("apply")), "level": d.get("level", "unclear"), "fit": d.get("fit", ""),
+                "reason": str(d.get("reason", ""))[:300]}
+
     def classify(self, fld: Field, ctx: JobContext, p: Profile) -> Optional[str]:
         """Map an unfamiliar question to one of the known rule names (or 'none')."""
         # Only low-risk factual categories may be reached through the model. Legal, eligibility and

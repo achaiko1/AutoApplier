@@ -98,3 +98,22 @@ def test_non_us_excluded(geo):
     from job_agent.qualify.geo import evaluate_location
     r = evaluate_location("London, United Kingdom", None, "", _loc(), geo)
     assert r.excluded or r.priority is None
+
+
+def test_intermediate_title_rejected(tm):
+    e = evaluate("Intermediate Backend Engineer", tm.match("Intermediate Backend Engineer"), "Build APIs.", None,
+                 SenioritySettings())
+    assert not e.eligible and any("mid-level" in r for r in e.reasons)
+
+
+def test_senior_signals_in_description_rejected(tm):
+    d = ("You will provide technical leadership, mentor junior engineers and bring a proven track record "
+         "of shipping distributed systems.")
+    e = evaluate("Software Engineer", tm.match("Software Engineer"), d, None, SenioritySettings())
+    assert not e.eligible
+
+
+def test_entry_signal_beats_senior_words(tm):
+    d = "New grad role. You will learn from a tech lead and grow with mentorship of junior engineers."
+    e = evaluate("Software Engineer", tm.match("Software Engineer"), d, None, SenioritySettings())
+    assert e.eligible, e.reasons
