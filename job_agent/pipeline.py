@@ -45,7 +45,7 @@ def form_url(r) -> str:
 
 
 # bump when qualification logic changes, so queued jobs are re-checked after an update
-RULES_VERSION = 3
+RULES_VERSION = 4
 
 class Pipeline:
     def __init__(self, store: Optional[ConfigStore] = None, db: Optional[DB] = None):
@@ -194,7 +194,10 @@ class Pipeline:
         for r in rows:
             res = q.qualify(title=r["title"], description=r["description"], location=r["location"],
                             workplace_type=r["workplace_type"], employment_type=r["employment_type"],
-                            posted_at=parse_iso(r["posted_at"]))
+                            posted_at=parse_iso(r["posted_at"]),
+                            live_on_employer_board=bool(REGISTRY.get(r["source"]) and REGISTRY[r["source"]].kind == "ats"
+                                                        and r["last_seen_at"] and parse_iso(r["last_seen_at"]) and
+                                                        (utcnow() - parse_iso(r["last_seen_at"])).days < 3))
             detail = res.to_dict()
             upd = dict(score=res.score, score_detail=detail, geo_priority=res.geo_priority, geo_label=res.geo_label,
                        seniority=res.seniority, workplace_type=r["workplace_type"] or res.workplace)

@@ -71,17 +71,23 @@ class Qualifier:
                                    settings.titles.extra_include_patterns)
 
     def qualify(self, *, title: str, description: str, location: str, workplace_type: Optional[str],
-                employment_type: Optional[str], posted_at: Optional[datetime]) -> Qualification:
+                employment_type: Optional[str], posted_at: Optional[datetime],
+                live_on_employer_board: bool = False) -> Qualification:
+        """live_on_employer_board: the posting was just read from the employer's own job board, so it is
+        open now however long ago it was first published (trading firms keep roles open for years)."""
         tm = self.titles.match(title)
         el = evaluate(title, tm, description, employment_type, self.s.seniority, self.p)
         geo = evaluate_location(location, workplace_type, description, self.s.location, self.geo)
         rec, tier, age_h = recency(posted_at, self.s)
+        if live_on_employer_board and age_h is not None and age_h > self.s.freshness.max_age_days * 24:
+            rec = max(rec, 0.5)  # evergreen but open: neither rejected nor ranked as stale
         overlap, hits = skill_overlap(description, self.p.skills)
 
         reasons = list(el.reasons)
         if geo.excluded:
             reasons.append(geo.reason)
-        if age_h is not None and age_h > self.s.freshness.max_age_days * 24 and not self.s.freshness.process_older:
+        if age_h is not None and age_h > self.s.freshness.max_age_days * 24 and not self.s.freshness.process_older \
+                and not live_on_employer_board:
             reasons.append(f"posted {int(age_h // 24)} days ago")
         if posted_at is None and not self.s.freshness.process_unknown_date:
             reasons.append("posting date unknown")

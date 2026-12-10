@@ -3,6 +3,28 @@
 # Boards found later (HN links, resolver) are appended automatically.
 # Add a board:   - {slug: <board-slug>, name: <Company>}    Disable: enabled: false
 greenhouse:
+- slug: fiveringsllc
+  name: "Five Rings"
+- slug: flowtraders
+  name: "Flow Traders"
+- slug: xtxmarketstechnologies
+  name: "XTX Markets"
+- slug: memx
+  name: "MEMX"
+- slug: transmarketgroup
+  name: "TransMarket Group"
+- slug: genevatrading
+  name: "Geneva Trading"
+- slug: jumpcrypto
+  name: "Jump Crypto"
+- slug: b2c2
+  name: "B2C2"
+- slug: dvtrading
+  name: "DV Trading"
+- slug: aquaticcapitalmanagement
+  name: "Aquatic Capital Management"
+- slug: thetradedesk
+  name: "The Trade Desk"
 - slug: appian
   name: "Appian"
 - slug: reddit
@@ -196,6 +218,8 @@ greenhouse:
 - slug: glossier
   name: Glossier
 lever:
+- slug: belvederetrading
+  name: "Belvedere Trading"
 - slug: jumpcloud
   name: "JumpCloud"
 - slug: hive
@@ -217,6 +241,12 @@ lever:
 - slug: olo
   name: Olo
 ashby:
+- slug: voleon
+  name: "Voleon"
+- slug: keyrock
+  name: "Keyrock"
+- slug: maven
+  name: "Maven Securities"
 - slug: linear
   name: "Linear"
 - slug: watershed

@@ -127,3 +127,16 @@ def test_workday_urls_and_locations():
     assert _workday_style("New York - New York") == "New York, NY"
     assert _workday_style("USA - New Jersey - Jersey City") == "Jersey City, NJ"
     assert _workday_style("Hoboken, NJ") == "Hoboken, NJ"
+
+
+def test_evergreen_posting_on_employer_board_not_age_rejected(geo, profile):
+    from datetime import datetime, timedelta, timezone
+    from job_agent.qualify.scoring import Qualifier
+    q = Qualifier(Settings(), profile, geo)
+    old = datetime.now(timezone.utc) - timedelta(days=400)
+    kw = dict(title="Software Engineer, New Grad", description="Entry level role. C++ and Python.",
+              location="New York, NY", workplace_type="onsite", employment_type="Full-time", posted_at=old)
+    stale = q.qualify(**kw)
+    assert any("days ago" in r for r in stale.reasons)
+    live = q.qualify(**kw, live_on_employer_board=True)
+    assert not any("days ago" in r for r in live.reasons)
