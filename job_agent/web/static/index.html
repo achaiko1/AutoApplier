@@ -252,7 +252,7 @@ async function openJob(id) {
   const a = j.attempts_log.map(a => `<div class="card"><b>${a.mode}</b> ${esc(a.status)} <span class="muted small">${a.started_at}</span><div class="small">${esc(a.reason||"")}</div>
      ${a.questions.length ? "<b class='small'>Unresolved</b><ul class='small'>" + a.questions.map(q => `<li>${esc(q.label)} <span class="muted">(${esc(q.reason)})</span></li>`).join("") + "</ul>" : ""}
      ${a.fields.length ? "<details><summary class='small'>Filled fields</summary><pre>" + esc(a.fields.map(f => f.label + " = " + f.value + "  [" + (f.provenance || "") + " · " + f.source + "]").join("\n")) + "</pre></details>" : ""}
-     ${a.screenshot ? `<a class="small" target="_blank" href="/files/screenshot/${encodeURIComponent(a.screenshot.split('/').pop())}${TOKEN ? '?token='+TOKEN : ''}">screenshot</a>` : ""}</div>`).join("");
+     ${a.screenshot ? `<a class="small" target="_blank" href="/files/screenshot/${encodeURIComponent(a.screenshot.split(/[\\/]/).pop())}${TOKEN ? '?token='+TOKEN : ''}">screenshot</a>` : ""}</div>`).join("");
   $("dlgBody").innerHTML = `<h3 style="margin-top:0">${esc(j.title)} · ${esc(j.company)}</h3>
     <div class="small">${esc(j.location)} · <span class="s-${j.status}">${j.status}</span> · score ${j.score ?? "–"} · ${esc(j.geo_label||"")}</div>
     <div class="row small" style="margin:8px 0"><a target="_blank" href="${esc(j.url)}">posting</a>${j.apply_url ? ` · <a target="_blank" href="${esc(j.apply_url)}">application form</a>` : ""}${j.resume_path ? ` · <a target="_blank" href="/files/resume/${j.id}${TOKEN ? '?token='+TOKEN : ''}">resume sent</a>` : ""}</div>

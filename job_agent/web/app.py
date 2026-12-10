@@ -6,6 +6,7 @@ Set JOB_AGENT_DASHBOARD_TOKEN to require `Authorization: Bearer <token>` (or
 from __future__ import annotations
 
 import json
+import re
 import os
 import shutil
 import tempfile
@@ -182,7 +183,7 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
                           "kind": kind, "kind_label": labels.get(kind, kind), "reason": iv.get("reason") or r["blocker"] or "",
                           "clause": iv.get("clause") or "", "link": iv.get("url") or form_url(r), "posting": r["url"],
                           "questions": qs, "prepared": iv.get("prepared") or [], "mode": r["application_mode"],
-                          "screenshot": (r["a_screenshot"] or "").split("/")[-1] or None,
+                          "screenshot": re.split(r"[\\/]", r["a_screenshot"] or "")[-1] or None,
                           "has_resume": bool(r["resume_path"]), "updated_at": r["updated_at"]})
         counts: dict = {}
         for i in items:
