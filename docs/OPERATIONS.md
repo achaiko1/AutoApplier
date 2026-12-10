@@ -80,6 +80,10 @@ Sheet or application records.
 
 - **Claude subscription (default AI)**: install Claude Code, run `claude` once and sign in with
   your Claude account. Then `python -m job_agent ai-test`. Usage is shared with your own chats.
+- **ChatGPT plan as backup (optional)**: when Claude's plan limit is hit, the agent continues with
+  OpenAI's Codex CLI signed in with your ChatGPT plan (`llm.fallback: codex`, the default). Install it
+  with `npm install -g @openai/codex`, run `codex login` and choose "Sign in with ChatGPT", then
+  `python -m job_agent ai-test`. Applications pause only when both plans are out of usage.
 - **Anthropic API (optional)**: `ANTHROPIC_API_KEY`, set `llm.backend: api`. Caps:
   `api_budget.anthropic_daily_usd` (default $1) and `anthropic_monthly_usd` (default $15).
 - **SerpApi**: `SERPAPI_API_KEY`. Daily search cap `api_budget.serpapi_daily_searches`.
