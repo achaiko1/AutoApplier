@@ -56,63 +56,105 @@ class GoogleJobs(Source):
     category = "general"
     homepage = "https://serpapi.com/google-jobs-api"
     requires_env = ("SERPAPI_API_KEY",)
-    min_interval_minutes = 240  # ~6 runs a day of 8 searches: fits the daily search budget
+    min_interval_minutes = 120  # each run spends its share of today's searches
     notes = ("Licensed search API over Google's job index, which includes LinkedIn/Indeed/ZipRecruiter/Glassdoor "
              "postings. Applies through the employer link from apply_options.")
 
+    QUERIES = [
+        "software engineer entry level", "junior software engineer", "new grad software engineer",
+        "associate software engineer", "software engineer I", "software developer", "junior developer",
+        "backend engineer", "frontend engineer", "full stack engineer", "python developer",
+        "AI engineer", "machine learning engineer entry level", "data engineer", "data scientist entry level",
+        "quantitative developer", "devops engineer", "site reliability engineer", "cloud engineer",
+        "QA automation engineer", "mobile developer", "solutions engineer", "technical analyst",
+        "software engineering apprenticeship"]
+    LOCATIONS = ["New York, New York, United States", "New Jersey, United States", "remote"]
+
+    def _searches_for_run(self, key: str) -> int:
+        """This run's share of today's searches, from the account's remaining monthly searches."""
+        import calendar
+        import math
+        from datetime import datetime
+        from ..usage import serp_left, set_serp_cap, today
+        budget = self.ctx.settings.api_budget
+        if getattr(budget, "serpapi_auto", False):
+            try:
+                acct = self.ctx.http.get_json("https://serpapi.com/account.json", params={"api_key": key})
+                left = int(acct.get("total_searches_left", acct.get("plan_searches_left")))
+                now = datetime.now()
+                days = calendar.monthrange(now.year, now.month)[1] - now.day + 1
+                set_serp_cap(int(today()["day"].get("serp", 0)) + left // days)
+            except Exception as e:
+                log.info("SerpApi account check failed (%s); using the daily setting", type(e).__name__)
+        remaining = serp_left(budget)
+        now = datetime.now()
+        mins_left = (24 * 60) - (now.hour * 60 + now.minute)
+        interval = float(self.options.get("min_interval_minutes", self.min_interval_minutes)) or 60
+        runs_left = max(1, math.ceil(mins_left / interval))
+        return min(remaining, max(1, math.ceil(remaining / runs_left)))
+
     def fetch(self) -> Iterator[RawJob]:
+        from ..usage import get_value, record_serp, serp_allowed, set_value
         key = os.environ["SERPAPI_API_KEY"]
-        queries = self.options.get("queries", [
-            "software engineer entry level", "junior software engineer", "new grad software engineer",
-            "software developer", "backend engineer junior", "AI engineer", "machine learning engineer entry level",
-            "quantitative developer", "data engineer junior", "full stack engineer"])
-        locations = self.options.get("locations", ["New York, New York, United States", "New Jersey, United States"])
-        max_pages = int(self.options.get("max_pages", 1))
-        per_run = int(self.options.get("queries_per_run", 4))
-        if per_run and len(queries) > per_run:
-            # spread the daily search budget: a different slice of the queries every run
-            from datetime import datetime
-            k = (datetime.now().timetuple().tm_yday * 24 + datetime.now().hour) % len(queries)
-            queries = (queries[k:] + queries[:k])[:per_run]
+        queries = self.options.get("queries") or self.QUERIES
+        locations = self.options.get("locations") or self.LOCATIONS
+        max_pages = int(self.options.get("max_pages", 3))
         chips = self.options.get("chips", "")  # e.g. "date_posted:week"; empty = any age (fresh ranked first)
-        for q in queries:
-            for loc in locations:
-                token = None
-                for _ in range(max_pages):
-                    from ..usage import record_serp, serp_allowed
-                    if not serp_allowed(self.ctx.settings.api_budget):
-                        log.warning("SerpApi daily search budget reached")
-                        return
-                    record_serp()
-                    params = {"engine": "google_jobs", "q": q, "location": loc, "api_key": key, "hl": "en"}
-                    if chips:
-                        params["chips"] = chips
-                    if token:
-                        params["next_page_token"] = token
-                    data = self.ctx.http.get_json("https://serpapi.com/search.json", params=params)
-                    for j in data.get("jobs_results", []):
-                        title = j.get("title", "")
-                        if not self.ctx.title_filter(title):
-                            continue
-                        opts = j.get("apply_options") or []
-                        links = [o.get("link", "") for o in opts]
-                        employer = [l for l in links if l and not any(d in l for d in _AGG_DOMAINS)]
-                        ext = j.get("detected_extensions") or {}
-                        via = j.get("via", "")
-                        jid = j.get("job_id") or hashlib.sha1(f"{j.get('company_name')}{title}".encode()).hexdigest()
-                        job = RawJob(
-                            source=self.id, source_job_id=jid[:200], company=j.get("company_name", ""), title=title,
-                            location=j.get("location", ""), description=j.get("description", ""),
-                            url=(j.get("share_link") or (links[0] if links else "")),
-                            apply_url=employer[0] if employer else "",
-                            posted_at=_relative_age(ext.get("posted_at", "")),
-                            workplace_type="remote" if ext.get("work_from_home") else None,
-                            employment_type=ext.get("schedule_type"), salary=ext.get("salary"),
-                            extra={"via": via, "apply_options": opts[:8]})
-                        yield _attach_ats(job, *links)
-                    token = (data.get("serpapi_pagination") or {}).get("next_page_token")
-                    if not token:
-                        break
+        allowance = self._searches_for_run(key)
+        combos = [(q, loc) for loc in locations for q in queries]
+        from ..usage import serp_cap
+        if serp_cap(self.ctx.settings.api_budget) < len(combos):
+            max_pages = 1  # small plan (e.g. 250 a month): a new query beats page 2 of an old one
+        start = int(get_value("serp_cursor", 0) or 0) % len(combos)
+        used = done = 0
+        # round-robin over every query and place, so each run covers new ground; more pages when budget allows
+        while used < allowance and done < len(combos):
+            q, loc = combos[(start + done) % len(combos)]
+            done += 1
+            token = None
+            for _ in range(max_pages):
+                if used >= allowance or not serp_allowed(self.ctx.settings.api_budget):
+                    break
+                record_serp()
+                used += 1
+                params = {"engine": "google_jobs", "q": q, "api_key": key, "hl": "en"}
+                if loc == "remote":
+                    params.update(location="United States", ltype="1")  # work from home
+                else:
+                    params["location"] = loc
+                if chips:
+                    params["chips"] = chips
+                if token:
+                    params["next_page_token"] = token
+                data = self.ctx.http.get_json("https://serpapi.com/search.json", params=params)
+                yield from self._jobs(data)
+                token = (data.get("serpapi_pagination") or {}).get("next_page_token")
+                if not token:
+                    break
+        set_value("serp_cursor", (start + done) % len(combos))
+        log.info("google_jobs: %d searches over %d query/place pairs", used, done)
+
+    def _jobs(self, data: dict) -> Iterator[RawJob]:
+        for j in data.get("jobs_results", []):
+            title = j.get("title", "")
+            if not self.ctx.title_filter(title):
+                continue
+            opts = j.get("apply_options") or []
+            links = [o.get("link", "") for o in opts]
+            employer = [l for l in links if l and not any(d in l for d in _AGG_DOMAINS)]
+            ext = j.get("detected_extensions") or {}
+            via = j.get("via", "")
+            jid = j.get("job_id") or hashlib.sha1(f"{j.get('company_name')}{title}".encode()).hexdigest()
+            job = RawJob(
+                source=self.id, source_job_id=jid[:200], company=j.get("company_name", ""), title=title,
+                location=j.get("location", ""), description=j.get("description", ""),
+                url=(j.get("share_link") or (links[0] if links else "")),
+                apply_url=employer[0] if employer else "",
+                posted_at=_relative_age(ext.get("posted_at", "")),
+                workplace_type="remote" if ext.get("work_from_home") else None,
+                employment_type=ext.get("schedule_type"), salary=ext.get("salary"),
+                extra={"via": via, "apply_options": opts[:8]})
+            yield _attach_ats(job, *links)
 
 
 # ---------------------------------------------------------------- job alert emails

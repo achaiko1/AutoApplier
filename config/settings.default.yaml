@@ -376,7 +376,7 @@ sources:
   google_jobs:
     enabled: true
     options:
-      max_pages: 1
+      max_pages: 3
   email_alerts:
     enabled: true
     options:
