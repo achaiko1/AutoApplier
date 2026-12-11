@@ -607,6 +607,58 @@
 "wilmington|DE": [
 39.7391,
 -75.5398
+],
+"tribeca|NY": [
+40.7163,
+-74.0086
+],
+"lower manhattan|NY": [
+40.7101,
+-74.0091
+],
+"greenwich village|NY": [
+40.7336,
+-74.0027
+],
+"west village|NY": [
+40.7358,
+-74.0036
+],
+"east village|NY": [
+40.7265,
+-73.9815
+],
+"lower east side|NY": [
+40.715,
+-73.9843
+],
+"chinatown|NY": [
+40.7158,
+-73.997
+],
+"noho|NY": [
+40.7282,
+-73.9942
+],
+"nolita|NY": [
+40.7229,
+-73.9955
+],
+"battery park city|NY": [
+40.7116,
+-74.0158
+],
+"flatiron|NY": [
+40.7411,
+-73.9897
+],
+"upper east side|NY": [
+40.7736,
+-73.9566
+],
+"upper west side|NY": [
+40.787,
+-73.9754
 ]
 },
 "aliases": {
@@ -625,7 +677,13 @@
 "dc": "washington|DC",
 "washington dc": "washington|DC",
 "washington d c": "washington|DC",
-"la": "los angeles|CA"
+"la": "los angeles|CA",
+"fidi": "financial district|NY",
+"wall street": "financial district|NY",
+"downtown manhattan": "lower manhattan|NY",
+"flatiron district": "flatiron|NY",
+"the village": "greenwich village|NY",
+"hudson square": "soho|NY"
 },
 "states": {
 "AL": "Alabama",

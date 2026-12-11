@@ -30,6 +30,7 @@ class Qualification:
     recency_tier: int = 9
     match_score: float = 0.0  # resume/skills overlap, 0..100
     family: Optional[str] = None
+    area_rank: Optional[int] = None  # where this location sits in the candidate's area order
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -111,4 +112,4 @@ class Qualifier:
             qualified=qualified, score=total, components=comps, reasons=reasons, geo_priority=geo.priority,
             geo_label=geo.label, workplace=geo.workplace, seniority=el.seniority_label, recency_tier=tier,
             match_score=round(100 * (0.6 * tm.fit + 0.4 * overlap), 1) if self.p.skills else round(100 * tm.fit, 1),
-            family=tm.family)
+            family=tm.family, area_rank=geo.rank)

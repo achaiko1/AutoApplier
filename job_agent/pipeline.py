@@ -47,11 +47,38 @@ def form_url(r) -> str:
 
 
 # bump when qualification logic changes, so queued jobs are re-checked after an update
-RULES_VERSION = 6
+RULES_VERSION = 7
 
 
 def _words(t: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9+#]+", (t or "").lower()) if w not in ("software", "engineer", "developer", "the", "and", "of", "-")}
+
+
+# Area order inside each match phase (the user's ranking, 2026-12-11). Lower rank = applied to first.
+AREA_REGIONS = [
+    {"id": "lower_manhattan", "name": "Lower Manhattan (SoHo, Tribeca, FiDi, Village)", "kind": "polygon",
+     "coordinates": [[40.7003, -74.0193], [40.709, -73.998], [40.7106, -73.9776], [40.7330, -73.9730],
+                     [40.7415, -74.0095], [40.715, -74.017]],
+     "priority": 1, "rank": 1, "mode": "include", "enabled": True, "bonus": 0.06},
+    {"id": "hoboken_jc", "name": "Hoboken / Jersey City", "kind": "circle", "center": [40.731, -74.040],
+     "radius_km": 4.5, "priority": 2, "rank": 3, "mode": "include", "enabled": True, "bonus": 0.04},
+    {"id": "bergen_commute", "name": "Bergen County commute area", "kind": "circle", "center": [40.9793, -74.1165],
+     "radius_km": 22, "priority": 2, "rank": 4, "mode": "include", "enabled": True, "bonus": 0.02},
+]
+AREA_RANKS = {"manhattan": 2, "brooklyn": 2, "queens": 2, "bronx": 2, "staten_island": 2,
+              "northern_nj": 6, "greater_metro": 7}
+REMOTE_RANK = 5
+
+
+def apply_area_order(st: Settings) -> None:
+    loc = st.location
+    have = {r.id for r in loc.regions}
+    from .config import Region
+    loc.regions = [Region(**r) for r in AREA_REGIONS if r["id"] not in have] + loc.regions
+    for r in loc.regions:
+        if r.id in AREA_RANKS:
+            r.rank = AREA_RANKS[r.id]
+    loc.remote.rank = REMOTE_RANK
 
 
 def update_pending() -> bool:
@@ -321,7 +348,7 @@ class Pipeline:
             """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL""" + gate + """ ORDER BY """ + tier_case(m.tiers) + """,
                CASE WHEN COALESCE(json_extract(score_detail,'$.components.min_years'), 0) < 1 THEN 0
                     WHEN json_extract(score_detail,'$.components.min_years') <= 2 THEN 1 ELSE 2 END,
-               COALESCE(geo_priority, 9),
+               COALESCE(json_extract(score_detail,'$.area_rank'), geo_priority * 10, 99),
                CASE WHEN posted_at IS NULL THEN 9
                     WHEN posted_at >= ? THEN 0 WHEN posted_at >= ? THEN 1 WHEN posted_at >= ? THEN 2 ELSE 3 END,
                COALESCE(match_score, 0) DESC, score DESC LIMIT ?""",
@@ -777,6 +804,11 @@ class Pipeline:
                 st.match.min_apply = 80
                 self.store.save_settings(st)
             self.db.set_state("min_apply_80", True)
+        if not self.db.get_state("area_order_1211", False):
+            st = self.store.settings()
+            apply_area_order(st)
+            self.store.save_settings(st)
+            self.db.set_state("area_order_1211", True)
         if not self.db.get_state("any_workplace", False):
             st = self.store.settings()  # the user takes onsite, hybrid and remote alike (2026-12-11)
             st.location.accept_onsite = st.location.accept_hybrid = st.location.remote.enabled = True

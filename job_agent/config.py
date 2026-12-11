@@ -58,6 +58,7 @@ class Region(BaseModel):
     mode: Literal["include", "exclude"] = "include"
     enabled: bool = True
     bonus: float = 0.0  # extra geography points inside this region (e.g. Manhattan)
+    rank: Optional[int] = None  # finer order inside the queue (1 = apply first); default priority * 10
 
 
 class RemotePolicy(BaseModel):
@@ -66,6 +67,7 @@ class RemotePolicy(BaseModel):
     accept_us_wide: bool = True
     accepted_states: list[str] = Field(default_factory=lambda: ["NY", "NJ"])
     reject_non_us_only: bool = True
+    rank: Optional[int] = None  # place in the area order (see Region.rank)
 
 
 class LocationSettings(BaseModel):

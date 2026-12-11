@@ -57,6 +57,7 @@ class GeoResult:
     workplace: str = "unknown"  # onsite | hybrid | remote | unknown
     excluded: bool = False
     reason: str = ""
+    rank: Optional[int] = None  # best area rank (lower = apply first), see Region.rank
 
 
 def haversine_km(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -275,9 +276,12 @@ def evaluate_location(location: str, workplace_type: Optional[str], description:
 
     regions = [r for r in cfg.regions if r.enabled]
     best: Optional[tuple[int, float, str]] = None  # (priority, score, label)
+    best_rank: Optional[int] = None
 
-    def consider(prio: int, label: str, bonus: float = 0.0) -> None:
-        nonlocal best
+    def consider(prio: int, label: str, bonus: float = 0.0, rank: Optional[int] = None) -> None:
+        nonlocal best, best_rank
+        rk = rank if rank is not None else prio * 10
+        best_rank = rk if best_rank is None else min(best_rank, rk)
         pts = min(1.0, cfg.priority_points.get(prio, 0.3) + bonus)
         if best is None or prio < best[0] or (prio == best[0] and pts > best[1]):
             best = (prio, pts, label)
@@ -294,22 +298,22 @@ def evaluate_location(location: str, workplace_type: Optional[str], description:
             if p.remote_scope == "non-us" and rp.reject_non_us_only:
                 ok = False
             if ok:
-                consider(rp.priority, f"Remote ({p.remote_scope})")
+                consider(rp.priority, f"Remote ({p.remote_scope})", 0.0, rp.rank)
             continue
         if p.lat is None:
             # state-level match: regions flagged with a state name in their id/name (e.g. "state:NJ")
             for r in regions:
                 if r.mode == "include" and p.state and r.id.lower() == f"state:{p.state.lower()}":
-                    consider(r.priority, r.name, r.bonus)
+                    consider(r.priority, r.name, r.bonus, r.rank)
             continue
         if any(r.mode == "exclude" and region_contains(r, p.lat, p.lon) for r in regions):
             continue
         for r in regions:
             if r.mode == "include" and region_contains(r, p.lat, p.lon):
-                consider(r.priority, r.name, r.bonus)
+                consider(r.priority, r.name, r.bonus, r.rank)
 
     if best:
-        return GeoResult(best[0], best[2], best[1], places, workplace)
+        return GeoResult(best[0], best[2], best[1], places, workplace, rank=best_rank)
     if not places or all(p.country == "unknown" or (p.lat is None and not p.remote and p.country == "US")
                          for p in places):
         return GeoResult(None, "unknown location", 0.1, places, workplace, False, "location unknown")

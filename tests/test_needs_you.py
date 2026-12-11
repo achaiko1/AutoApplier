@@ -60,3 +60,18 @@ def test_update_drain_stops_new_applications(data_dir):
     assert not update_pending()
     (dd() / "update.drain").write_text("x")
     assert update_pending()
+
+
+def test_area_order():
+    import yaml
+    from job_agent.config import Settings, TEMPLATE_DIR
+    from job_agent.qualify.geo import Geocoder, evaluate_location
+    st = Settings.model_validate(yaml.safe_load((TEMPLATE_DIR / "settings.default.yaml").read_text()))
+    g = Geocoder()
+    rank = lambda loc: evaluate_location(loc, None, "", st.location, g).rank
+    assert rank("SoHo, New York, NY") == 1 and rank("Tribeca, NY") == 1
+    assert rank("New York, NY") == 2 and rank("Upper West Side, NY") == 2
+    assert rank("Hoboken, NJ") == 3 and rank("Jersey City, NJ") == 3
+    assert rank("Paramus, NJ") == 4
+    assert rank("Remote - United States") == 5
+    assert rank("Newark, NJ") == 6

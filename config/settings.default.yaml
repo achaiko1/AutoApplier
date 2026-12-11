@@ -127,6 +127,55 @@ titles:
   extra_include_patterns: []
 location:
   regions:
+  - id: lower_manhattan
+    name: Lower Manhattan (SoHo, Tribeca, FiDi, Village)
+    kind: polygon
+    coordinates:
+    - - 40.7003
+      - -74.0193
+    - - 40.709
+      - -73.998
+    - - 40.7106
+      - -73.9776
+    - - 40.733
+      - -73.973
+    - - 40.7415
+      - -74.0095
+    - - 40.715
+      - -74.017
+    center: null
+    radius_km: 0.0
+    priority: 1
+    mode: include
+    enabled: true
+    bonus: 0.06
+    rank: 1
+  - id: hoboken_jc
+    name: Hoboken / Jersey City
+    kind: circle
+    coordinates: []
+    center:
+    - 40.731
+    - -74.04
+    radius_km: 4.5
+    priority: 2
+    mode: include
+    enabled: true
+    bonus: 0.04
+    rank: 3
+  - id: bergen_commute
+    name: Bergen County commute area
+    kind: circle
+    coordinates: []
+    center:
+    - 40.9793
+    - -74.1165
+    radius_km: 22.0
+    priority: 2
+    mode: include
+    enabled: true
+    bonus: 0.02
+    rank: 4
   - id: manhattan
     name: Manhattan
     kind: polygon
@@ -167,35 +216,43 @@ location:
       - -74.01
     - - 40.715
       - -74.017
+    center: null
+    radius_km: 0.0
     priority: 1
     mode: include
     enabled: true
     bonus: 0.05
+    rank: 2
   - id: brooklyn
     name: Brooklyn
     kind: circle
+    coordinates: []
     center:
     - 40.65
     - -73.95
-    radius_km: 9
+    radius_km: 9.0
     priority: 1
     mode: include
     enabled: true
-    bonus: 0
+    bonus: 0.0
+    rank: 2
   - id: queens
     name: Queens
     kind: circle
+    coordinates: []
     center:
     - 40.7282
     - -73.7949
-    radius_km: 13
+    radius_km: 13.0
     priority: 1
     mode: include
     enabled: true
-    bonus: 0
+    bonus: 0.0
+    rank: 2
   - id: bronx
     name: Bronx
     kind: circle
+    coordinates: []
     center:
     - 40.8448
     - -73.8648
@@ -203,18 +260,21 @@ location:
     priority: 1
     mode: include
     enabled: true
-    bonus: 0
+    bonus: 0.0
+    rank: 2
   - id: staten_island
     name: Staten Island
     kind: circle
+    coordinates: []
     center:
     - 40.5795
     - -74.1502
-    radius_km: 8
+    radius_km: 8.0
     priority: 1
     mode: include
     enabled: true
-    bonus: 0
+    bonus: 0.0
+    rank: 2
   - id: northern_nj
     name: Northern New Jersey
     kind: polygon
@@ -239,21 +299,26 @@ location:
       - -74.6
     - - 40.9
       - -74.6
+    center: null
+    radius_km: 0.0
     priority: 2
     mode: include
     enabled: true
-    bonus: 0
+    bonus: 0.0
+    rank: 6
   - id: greater_metro
     name: Greater NYC metro (commutable)
     kind: circle
+    coordinates: []
     center:
     - 40.7549
     - -73.984
-    radius_km: 75
+    radius_km: 75.0
     priority: 3
     mode: include
     enabled: true
-    bonus: 0
+    bonus: 0.0
+    rank: 7
   remote:
     enabled: true
     priority: 4
@@ -262,14 +327,15 @@ location:
     - NY
     - NJ
     reject_non_us_only: true
+    rank: 5
   accept_onsite: true
   accept_hybrid: true
   priority_points:
-    1: 0.95
-    2: 0.85
-    3: 0.72
-    4: 0.65
-    5: 0.4
+    '1': 0.95
+    '2': 0.85
+    '3': 0.72
+    '4': 0.65
+    '5': 0.4
   geocode_online: true
 sources:
   greenhouse:
