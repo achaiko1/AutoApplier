@@ -110,6 +110,34 @@ def cmd_diagnose() -> None:
             return f"{int((now - dt.datetime.fromisoformat(ts)).total_seconds() // 60)} min ago"
         except Exception:
             return str(ts)
+
+    import json as _j
+    print("== Agent ==")
+    try:
+        st = dict(c.execute("SELECT key, value FROM state WHERE key IN ('run_state','last_apply','next_cycle_at')"))
+        for k, v in st.items():
+            print(f"  {k}: {v[:300]}")
+    except Exception as e:
+        print(f"  state unreadable: {e}")
+    try:
+        if (ConfigStore().root / "KILL").exists():
+            print("  KILL switch file present: applying is stopped")
+        if (data_dir() / "update.drain").exists():
+            print("  update.drain present: the updater asked to pause new applications")
+    except Exception:
+        pass
+    for name, f in (("Claude", "llm_limit.json"), ("ChatGPT/Codex", "llm_limit_codex.json")):
+        try:
+            lim = _j.loads((data_dir() / f).read_text(encoding="utf-8"))
+            if dt.datetime.fromisoformat(lim["until"]) > now:
+                print(f"  {name} paused until {lim['until']}: {str(lim.get('reason', ''))[:200]}")
+            else:
+                print(f"  {name}: available")
+        except FileNotFoundError:
+            print(f"  {name}: available")
+        except Exception as e:
+            print(f"  {name}: {e}")
+    print()
     print("== Being filled in right now ==")
     rows = c.execute("SELECT a.started_at, j.company, j.title FROM attempts a JOIN jobs j ON j.id=a.job_id "
                      "WHERE a.finished_at IS NULL ORDER BY a.id DESC LIMIT 8").fetchall()
