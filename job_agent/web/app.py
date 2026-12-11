@@ -351,6 +351,10 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
 
     @app.get("/api/profile", dependencies=[Depends(auth)])
     def get_profile() -> dict:
+        try:
+            p._migrate_settings()  # adds any new confirm-once questions before the Profile tab shows them
+        except Exception:
+            pass
         d = p.store.profile().model_dump(mode="json")
         d["resume_text"] = d["resume_text"][:2000]
         return d

@@ -27,6 +27,10 @@ class Scheduler:
         self.busy = False
 
     def start_thread(self) -> None:
+        try:
+            self.p._migrate_settings()  # right at start, so new settings and Profile questions show immediately
+        except Exception:
+            log.exception("settings migration failed")
         n = self.p.db.recover_interrupted()
         if n:
             log.warning("recovered %d interrupted attempts", n)
