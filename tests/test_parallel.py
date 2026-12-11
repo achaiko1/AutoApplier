@@ -231,3 +231,52 @@ def test_captcha_detected_on_test_page():
         b.close()
     finally:
         pw.stop()
+
+
+def _page():
+    import pytest
+    try:
+        from playwright.sync_api import sync_playwright
+        pw = sync_playwright().start()
+    except Exception:
+        pytest.skip("playwright not available")
+    for kw in ({}, {"executable_path": "/opt/pw-browsers/chromium"}):
+        try:
+            b = pw.chromium.launch(**kw)
+            return pw, b, b.new_page()
+        except Exception:
+            continue
+    pw.stop()
+    pytest.skip("no browser")
+
+
+def test_false_positive_challenges_are_ignored():
+    from job_agent.apply.verification import blocked_before_form, challenge_visible
+    pw, b, page = _page()
+    try:
+        frame = '<iframe src="about:blank?recaptcha/api2/bframe" width=400 height=500></iframe>'
+        page.set_content(f'<div style="position:absolute;top:-10000px">{frame}</div>')
+        assert not challenge_visible(page)  # parked off screen, as reCAPTCHA keeps an unused challenge
+        page.set_content(f'<div style="visibility:hidden">{frame}</div>')
+        assert not challenge_visible(page)
+        page.set_content(frame)
+        assert challenge_visible(page)
+        page.set_content("<a>Sign in to apply with LinkedIn</a><form><input name=a><input name=b><textarea></textarea></form>")
+        assert blocked_before_form(page, page.inner_text("body")) is None
+        page.set_content("<p>Sign in to apply</p>")
+        assert blocked_before_form(page, page.inner_text("body"))
+    finally:
+        b.close()
+        pw.stop()
+
+
+def test_blocked_audit(profile, monkeypatch):
+    p, db = _setup(profile, monkeypatch, lambda **k: None)
+    a, b2, c = _job(db, "Acme", "ashby"), _job(db, "Beta", "greenhouse"), _job(db, "Gamma", "workday")
+    db.x("UPDATE jobs SET status='BLOCKED', blocker='CAPTCHA challenge after submit (not bypassed)', attempts=1 WHERE id=?", (a,))
+    db.x("UPDATE jobs SET status='BLOCKED', blocker='bot check or login wall before form', attempts=2 WHERE id=?", (b2,))
+    db.x("UPDATE jobs SET status='BLOCKED', blocker='Workday rejected the saved login; check it under Logins' WHERE id=?", (c,))
+    out = p.audit_blocked(requeue=True)
+    assert out["total"] == 3 and out["recoverable"]["retry"] == 2 and out["recoverable"]["account"] == 1
+    assert out["by_ats"] == {"ashby": 1, "greenhouse": 1, "workday": 1}
+    assert db.job(a)["status"] == "QUALIFIED" and db.job(c)["status"] == "BLOCKED"
