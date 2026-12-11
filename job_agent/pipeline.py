@@ -691,7 +691,7 @@ class Pipeline:
                 if time.time() - progress_at[0] > 60:  # what the run is doing, for diagnose
                     progress_at[0] = time.time()
                     if out["attempted"] != idle[1]:
-                        idle[:] = [time.time(), out["attempted"]]
+                        idle[0], idle[1] = time.time(), out["attempted"]  # keep idle[2] (last forced scan)
                     elif keep_going() and time.time() - idle[0] > 600 and time.time() - idle[2] > 900:
                         # nothing started for 10 minutes: the queue is dry or held back, so scan now instead
                         # of waiting for the next 30-minute scan
