@@ -145,6 +145,25 @@ def cmd_diagnose() -> None:
     print("\n== Last 15 agent events ==")
     for r in c.execute("SELECT ts, level, kind, message FROM events ORDER BY id DESC LIMIT 15"):
         print(f"  {ago(r['ts'])} [{r['level']}/{r['kind']}] {(r['message'] or '')[:150]}")
+    print("\n== Last 24 hours ==")
+    since = (now - dt.timedelta(hours=24)).isoformat()
+    tot = {"tries": 0, "sent": 0, "bot": 0}
+    for r in c.execute("SELECT COALESCE(j.ats,'other') ats, count(*) n, sum(a.status='SUBMITTED_CONFIRMED') sent, "
+                       "sum(a.status='BLOCKED' AND (a.reason LIKE '%CAPTCHA%' OR a.reason LIKE '%bot check%')) bot, "
+                       "sum(a.status='NEEDS_REVIEW') rev FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE "
+                       "a.started_at>=? AND a.finished_at IS NOT NULL GROUP BY 1 ORDER BY n DESC", (since,)):
+        tot["tries"] += r["n"]; tot["sent"] += r["sent"] or 0; tot["bot"] += r["bot"] or 0
+        print(f"  {r['ats']}: {r['n']} tries, {r['sent'] or 0} sent, {r['bot'] or 0} bot checks "
+              f"({round(100 * (r['bot'] or 0) / r['n'])}%), {r['rev'] or 0} need you")
+    print(f"  total: {tot['tries']} tries, {tot['sent']} sent ({tot['sent'] / 24:.1f}/hour), {tot['bot']} bot checks")
+    try:
+        from .usage import today as _today
+        calls = _today()["day"].get("calls", 0)
+        sent_today = c.execute("SELECT count(*) FROM jobs WHERE status='SUBMITTED_CONFIRMED' AND applied_at>=?",
+                               (now.replace(hour=0, minute=0, second=0).isoformat(),)).fetchone()[0]
+        print(f"  AI calls today: {calls}" + (f" ({calls / sent_today:.1f} per sent application)" if sent_today else ""))
+    except Exception:
+        pass
     print("\n== Sources (last run) ==")
     print(f"  SerpApi key loaded: {'yes' if os.environ.get('SERPAPI_API_KEY') else 'NO (add SERPAPI_API_KEY to .env)'}")
     for r in c.execute("SELECT s.source, s.started_at, s.found, s.new, s.error FROM source_runs s JOIN "

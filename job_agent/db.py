@@ -172,6 +172,13 @@ class DB:
             self.conn.commit()
             return cur.lastrowid
 
+    def xn(self, sql: str, args: Iterable[Any] = ()) -> int:
+        """Run an UPDATE/DELETE and return how many rows it changed."""
+        with self._write_lock:
+            cur = self.conn.execute(sql, tuple(args))
+            self.conn.commit()
+            return cur.rowcount
+
     # ------------------------------------------------------------ state
     def get_state(self, key: str, default: Any = None) -> Any:
         r = self.one("SELECT value FROM state WHERE key=?", (key,))

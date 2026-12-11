@@ -224,6 +224,19 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
             raise HTTPException(404)
         return {"started": handoff.start(p, job_id)}
 
+    @app.post("/api/attention/finish_all", dependencies=[Depends(auth)])
+    def finish_all() -> dict:
+        """Open every CAPTCHA/bot-check item in turn, filled in; the candidate solves the check and submits."""
+        from ..apply import handoff
+        ids = [r["id"] for r in p.db.q("SELECT id FROM jobs WHERE status IN ('BLOCKED','CANDIDATE_ACTION') "
+                                        "ORDER BY updated_at DESC LIMIT 200")]
+        return {"started": handoff.start_batch(p, ids), "total": len(ids), **handoff.batch_status()}
+
+    @app.get("/api/attention/finish_all", dependencies=[Depends(auth)])
+    def finish_all_status() -> dict:
+        from ..apply import handoff
+        return handoff.batch_status()
+
     # ------------------------------------------------------------ resume match & targeting
     @app.get("/api/matches", dependencies=[Depends(auth)])
     def matches(min_score: float = 90, limit: int = 200) -> dict:

@@ -34,6 +34,40 @@ def start(pipeline, job_id: int) -> bool:
     return True
 
 
+_BATCH = {"running": False, "done": 0, "total": 0, "submitted": 0}
+
+
+def batch_status() -> dict:
+    return dict(_BATCH)
+
+
+def start_batch(pipeline, job_ids: list[int]) -> bool:
+    """'Finish all': open the waiting applications one after another, each filled in. The next window
+    opens when the candidate submits or closes the current one."""
+    with _LOCK:
+        if _BATCH["running"]:
+            return False
+        _BATCH.update(running=True, done=0, total=len(job_ids), submitted=0)
+
+    def go():
+        try:
+            for jid in job_ids:
+                with _LOCK:
+                    if jid in _RUNNING:
+                        continue
+                    _RUNNING.add(jid)
+                _run(pipeline, jid)
+                r = pipeline.db.job(jid)
+                with _LOCK:
+                    _BATCH["done"] += 1
+                    _BATCH["submitted"] += int(bool(r and r["status"] == JobStatus.SUBMITTED_CONFIRMED.value))
+        finally:
+            with _LOCK:
+                _BATCH["running"] = False
+    threading.Thread(target=go, name="finish-all", daemon=True).start()
+    return True
+
+
 def _run(pipeline, job_id: int) -> None:
     try:
         _finish(pipeline, job_id)

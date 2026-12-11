@@ -91,6 +91,7 @@
   <div class="card">
     <b>Applications that need you</b>
     <p class="small muted">Everything else keeps applying in the background. Each item shows the exact reason and a direct link.</p>
+    <div class="row"><button class="btn primary" onclick="finishAll()">Finish all blocked (one window at a time, filled in)</button><span id="finishAllStatus" class="small muted"></span></div>
     <div id="attnCounts" class="row small"></div>
     <div id="attn"></div>
   </div>
@@ -439,6 +440,12 @@ async function loadReview() {
         : `<button class="btn" onclick="jobAction(${i.id},'requeue').then(loadReview)">Retry</button>`}
       <button class="btn" onclick="jobAction(${i.id},'skip').then(loadReview)">Skip</button>
       <button class="btn" onclick="openJob(${i.id})">Details</button></div></div>`).join("");
+}
+async function finishAll() {
+  const r = await api("/api/attention/finish_all", {method: "POST"});
+  toast(r.started ? `Opening ${r.total} applications one at a time, each filled in. Solve the check and press Submit; the next opens when you submit or close the window.` : "Finish all is already running.");
+  const tick = async () => { const s = await api("/api/attention/finish_all"); $("finishAllStatus").textContent = s.running ? ` ${s.done}/${s.total} done, ${s.submitted} submitted` : (s.total ? ` finished: ${s.submitted} of ${s.total} submitted` : ""); if (s.running) setTimeout(tick, 5000); };
+  tick();
 }
 async function finishApp(id) {
   const r = await api(`/api/attention/${id}/finish`, {method: "POST"});

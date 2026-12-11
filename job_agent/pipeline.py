@@ -538,6 +538,7 @@ class Pipeline:
         pending = list(todo)
         seen_ids = {r["id"]: time.time() for r in todo}
         busy_companies: set[str] = set()
+        busy_ats: dict[str, int] = {}
         stop = threading.Event()
         last_refill = [time.time()]
 
@@ -559,10 +560,13 @@ class Pipeline:
                     return None
                 if not pending and keep_going():
                     refill()
+                per_ats = max(1, int(getattr(s.rate_limits, "per_ats_concurrent", 2) or 2))
                 for i, r in enumerate(pending):
                     co = (r["company"] or "").lower()
-                    if co not in busy_companies:
+                    ats = r["ats"] or ""
+                    if co not in busy_companies and (not ats or busy_ats.get(ats, 0) < per_ats):
                         busy_companies.add(co)
+                        busy_ats[ats] = busy_ats.get(ats, 0) + 1
                         return pending.pop(i)
                 if not pending and keep_going():
                     return "wait"
@@ -592,6 +596,8 @@ class Pipeline:
                             set_active(None)
                             with lock:
                                 busy_companies.discard((r["company"] or "").lower())
+                                if r["ats"]:
+                                    busy_ats[r["ats"]] = max(0, busy_ats.get(r["ats"], 1) - 1)
                         if res == "stop":
                             stop.set()
                             return
@@ -610,9 +616,19 @@ class Pipeline:
         out["workers"] = n_workers
         return out
 
+    def requeue_bot_checks(self, hours: float = 6, max_attempts: int = 4) -> int:
+        """Bot checks are usually risk-based: the same form often goes through hours later. Applications
+        stopped by one (before anything was sent) get another try, a few times at most."""
+        n = self.db.xn("UPDATE jobs SET status='QUALIFIED' WHERE status='BLOCKED' AND COALESCE(attempts,0) < ? AND "
+                      "(blocker LIKE '%CAPTCHA%' OR blocker LIKE '%bot check%') AND updated_at < ?",
+                      (max_attempts, iso(utcnow() - timedelta(hours=hours)))) or 0
+        if n:
+            self.db.log("apply", f"retrying {n} applications that hit a bot check {hours:g}+ hours ago")
+        return n
+
     def requeue_reviews(self) -> int:
         """After the candidate answers review questions, retry those applications."""
-        return self.db.x("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'") or 0
+        return self.db.xn("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'") or 0
 
     def enable_live(self) -> None:
         s = self.settings
@@ -636,6 +652,32 @@ class Pipeline:
             log.warning("status rows failed: %s", e)
             status = None
         return Tracker(self.db, s.timezone, s.sheets_spreadsheet_name, status=status).sync()
+
+    def metrics(self, hours: float = 24) -> dict:
+        """Measured results for the last `hours`: sends per hour, bot-check rate per ATS, AI calls per send."""
+        since = iso(utcnow() - timedelta(hours=hours))
+        by_ats: dict = {}
+        for r in self.db.q("SELECT COALESCE(j.ats,'other') ats, a.status, a.reason FROM attempts a JOIN jobs j ON "
+                           "j.id=a.job_id WHERE a.started_at>=? AND a.mode='live' AND a.finished_at IS NOT NULL", (since,)):
+            e = by_ats.setdefault(r["ats"], {"tries": 0, "sent": 0, "bot_check": 0, "needs_you": 0})
+            e["tries"] += 1
+            e["sent"] += r["status"] == "SUBMITTED_CONFIRMED"
+            e["bot_check"] += r["status"] == "BLOCKED" and bool(re.search(r"captcha|bot check", r["reason"] or "", re.I))
+            e["needs_you"] += r["status"] == "NEEDS_REVIEW"
+        sent = sum(e["sent"] for e in by_ats.values())
+        last_hour = self.db.one("SELECT count(*) FROM attempts WHERE status='SUBMITTED_CONFIRMED' AND mode='live' AND "
+                                "finished_at>=?", (iso(utcnow() - timedelta(hours=1)),))[0]
+        recovered = self.db.one("SELECT count(*) FROM jobs WHERE confirmation LIKE '%Finish window%' AND applied_at>=?",
+                                (since,))[0]
+        try:
+            from .usage import today
+            calls = today()["day"].get("calls", 0)
+        except Exception:
+            calls = 0
+        sent_today = self.submitted_today()
+        return {"hours": hours, "sent": sent, "sent_last_hour": last_hour, "per_hour": round(sent / hours, 1),
+                "by_ats": by_ats, "finished_by_you": recovered,
+                "ai_calls_today": calls, "ai_calls_per_send": round(calls / sent_today, 1) if sent_today else None}
 
     def _needs_you_rows(self) -> list[list]:
         """What is holding applications in Needs you, most common first (for the Agent status tab)."""
@@ -703,6 +745,15 @@ class Pipeline:
                                                   + (f", error: {note['error']}" if note.get("error") else ""))],
         ]
         rows += self._needs_you_rows()
+        try:
+            m = self.metrics()
+            rows.append(["Sent last 24 h / last hour", f"{m['sent']} / {m['sent_last_hour']}"])
+            rows.append(["AI calls per sent application (today)", str(m["ai_calls_per_send"] or "-")])
+            for ats, e in sorted(m["by_ats"].items(), key=lambda x: -x[1]["tries"]):
+                rows.append([f"{ats} (24 h)", f"{e['tries']} tries, {e['sent']} sent, {e['bot_check']} bot checks "
+                             f"({round(100 * e['bot_check'] / e['tries']) if e['tries'] else 0}%), {e['needs_you']} need you"])
+        except Exception as e:
+            log.warning("metrics failed: %s", e)
         for r in self.db.q("SELECT ts, message FROM events WHERE level IN ('warning','error') ORDER BY id DESC LIMIT 5"):
             rows.append([f"Problem at {local(r['ts'])}", (r["message"] or "")[:300]])
         return rows
@@ -852,7 +903,7 @@ class Pipeline:
         ce_now = bool(ce.get("confirmed") and ce.get("answer") is True)
         if ce_now != bool(self.db.get_state("clearance_eligible_seen", False)):
             # the candidate confirmed (or withdrew) clearance eligibility: re-check those postings
-            n = self.db.x("UPDATE jobs SET status='DISCOVERED' WHERE status='REJECTED' AND blocker LIKE "
+            n = self.db.xn("UPDATE jobs SET status='DISCOVERED' WHERE status='REJECTED' AND blocker LIKE "
                           "'%security clearance required%' AND duplicate_of IS NULL") or 0
             self.db.log("qualify", f"clearance eligibility changed: re-checking {n} postings")
             self.db.set_state("clearance_eligible_seen", ce_now)
@@ -892,14 +943,14 @@ class Pipeline:
             self.store.save_settings(st)
             self.db.set_state("any_workplace", True)
         if not self.db.get_state("requeue_reviews_1211c", False):
-            n = self.db.x("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'") or 0
+            n = self.db.xn("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'") or 0
             self.db.log("apply", f"retrying {n} applications from Needs you with the new answer rules")
             self.db.set_state("requeue_reviews_1211c", True)
             self.db.set_state("requeue_reviews_1211b", True)
             self.db.set_state("requeue_reviews_1211", True)
         if not self.db.get_state("requeue_reviews_1211b", False):
             # graduation / still-a-student / affiliation rules and the AI fallback for typed answers: retry the pile
-            n = self.db.x("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'") or 0
+            n = self.db.xn("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'") or 0
             self.db.log("apply", f"retrying {n} applications from Needs you with the new answer rules")
             self.db.set_state("requeue_reviews_1211b", True)
             self.db.set_state("requeue_reviews_1211", True)
@@ -950,6 +1001,10 @@ class Pipeline:
         except Exception:
             log.exception("settings migration failed")
         out: dict = {"qualify_existing": self.qualify()}  # local and quick: re-checks after rule updates
+        try:
+            out["bot_check_retries"] = self.requeue_bot_checks()
+        except Exception as e:
+            log.warning("bot-check retry failed: %s", e)
         s = self.settings
         applier = None
         scanning = threading.Event()

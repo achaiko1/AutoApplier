@@ -111,3 +111,123 @@ def test_continuous_apply_picks_up_new_jobs(profile, monkeypatch):
     go.clear()
     th.join(10)
     assert res.get("attempted") == 2
+
+
+def _setup(profile, monkeypatch, apply_fn, workers=4):
+    import job_agent.apply.worker as wmod
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB
+    from job_agent.pipeline import Pipeline
+
+    class FakeWorker:
+        def __init__(self, *a, **k):
+            self.workday_review_first = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def apply(self, **k):
+            return apply_fn(**k)
+
+    monkeypatch.setattr(wmod, "BrowserWorker", FakeWorker)
+    store = ConfigStore()
+    store.save_profile(profile)
+    s = store.settings()
+    s.llm.backend = "none"
+    s.tailor_resume = False
+    s.rate_limits.parallel_workers = workers
+    s.match.enabled = False
+    store.save_settings(s)
+    db = DB()
+    return Pipeline(store=store, db=db), db
+
+
+def _job(db, co, ats="greenhouse"):
+    return db.x("INSERT INTO jobs(company, title, description, status, first_seen_at, updated_at, last_seen_at, url, source, "
+                "source_job_id, score, seniority, ats) VALUES(?,?,?,'QUALIFIED','2026-12-01','2026-12-01','2026-12-01',"
+                "'https://x','t',?,80,'entry',?)", (co, "Software Engineer", "Entry level C++", co, ats))
+
+
+def test_bot_check_never_stalls_the_rest(profile, monkeypatch):
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.models import JobStatus
+
+    def apply(*, ctx, **k):
+        if ctx.company == "Blocked":
+            return ApplyResult(JobStatus.BLOCKED, "CAPTCHA shown before submit")
+        return ApplyResult(JobStatus.DRY_RUN_OK, "ok")
+    p, db = _setup(profile, monkeypatch, apply)
+    for co in ("Blocked", "A", "B", "C", "D"):
+        _job(db, co, ats=None)
+    out = p.run_applications(20, live=False)
+    assert out["attempted"] == 5
+    assert db.one("SELECT count(*) FROM jobs WHERE status='DRY_RUN_OK'")[0] == 4
+
+
+def test_at_most_two_browsers_per_ats(profile, monkeypatch):
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.models import JobStatus
+    active, peak, lock = {"n": 0}, {"n": 0}, threading.Lock()
+
+    def apply(**k):
+        with lock:
+            active["n"] += 1
+            peak["n"] = max(peak["n"], active["n"])
+        time.sleep(0.05)
+        with lock:
+            active["n"] -= 1
+        return ApplyResult(JobStatus.DRY_RUN_OK, "ok")
+    p, db = _setup(profile, monkeypatch, apply, workers=6)
+    for i in range(8):
+        _job(db, f"Co{i}", ats="ashby")
+    out = p.run_applications(20, live=False)
+    assert out["attempted"] == 8 and peak["n"] <= 2
+
+
+def test_bot_check_retried_later(profile, monkeypatch):
+    from job_agent.db import iso
+    from job_agent.models import utcnow
+    from datetime import timedelta
+    p, db = _setup(profile, monkeypatch, lambda **k: None)
+    old = _job(db, "Old")
+    new = _job(db, "New")
+    db.x("UPDATE jobs SET status='BLOCKED', blocker='CAPTCHA challenge after submit (not bypassed)', attempts=1, "
+         "updated_at=? WHERE id=?", (iso(utcnow() - timedelta(hours=7)), old))
+    db.x("UPDATE jobs SET status='BLOCKED', blocker='CAPTCHA shown before submit', attempts=1, updated_at=? WHERE id=?",
+         (iso(utcnow()), new))
+    assert p.requeue_bot_checks() == 1
+    assert db.job(old)["status"] == "QUALIFIED" and db.job(new)["status"] == "BLOCKED"
+
+
+def test_captcha_detected_on_test_page():
+    """reCAPTCHA's challenge frame is detected (never interacted with). Uses a local page, no network."""
+    import pytest
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception:
+        pytest.skip("playwright not installed")
+    from job_agent.apply.worker import BrowserWorker
+    try:
+        pw = sync_playwright().start()
+    except Exception:
+        pytest.skip("no browser")
+    try:
+        try:
+            b = pw.chromium.launch()
+        except Exception:
+            try:
+                b = pw.chromium.launch(executable_path="/opt/pw-browsers/chromium")
+            except Exception:
+                pytest.skip("no browser")
+        page = b.new_page()
+        page.set_content('<iframe src="about:blank?recaptcha/api2/bframe" width=400 height=500></iframe>')
+        w = BrowserWorker.__new__(BrowserWorker)
+        assert BrowserWorker._captcha_visible(w, page)
+        page.set_content('<form><input name=a></form>')
+        assert not BrowserWorker._captcha_visible(w, page)
+        b.close()
+    finally:
+        pw.stop()
