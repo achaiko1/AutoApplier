@@ -113,7 +113,7 @@ def test_no_experience_roles_queued_before_one_to_two_years(profile):
     from job_agent.pipeline import current_tier
     assert current_tier(p.queue(10), [90, 80, 75]) == 90
     p._migrate_settings()
-    assert store.settings().match.min_apply == 65 and store.settings().match.tiers[0] == 90
+    assert store.settings().match.min_apply == 50 and store.settings().match.tiers[0] == 90
 
 
 def test_interviewed_role_not_sent_again():

@@ -3,6 +3,56 @@
 # Boards found later (HN links, resolver) are appended automatically.
 # Add a board:   - {slug: <board-slug>, name: <Company>}    Disable: enabled: false
 greenhouse:
+- slug: nextdoor
+  name: "Nextdoor"
+- slug: thenewyorktimes
+  name: "The New York Times"
+- slug: airbnb
+  name: "Airbnb"
+- slug: twitch
+  name: "Twitch"
+- slug: roblox
+  name: "Roblox"
+- slug: netlify
+  name: "Netlify"
+- slug: samsara
+  name: "Samsara"
+- slug: rubrik
+  name: "Rubrik"
+- slug: adyen
+  name: "Adyen"
+- slug: axios
+  name: "Axios"
+- slug: voxmedia
+  name: "Vox Media"
+- slug: alphasense
+  name: "AlphaSense"
+- slug: coursera
+  name: "Coursera"
+- slug: mixpanel
+  name: "Mixpanel"
+- slug: singlestore
+  name: "SingleStore"
+- slug: coreweave
+  name: "CoreWeave"
+- slug: cresta
+  name: "Cresta"
+- slug: lithic
+  name: "Lithic"
+- slug: highnote
+  name: "Highnote"
+- slug: pathrobotics
+  name: "Path Robotics"
+- slug: talkspace
+  name: "Talkspace"
+- slug: komodohealth
+  name: "Komodo Health"
+- slug: tailscale
+  name: "Tailscale"
+- slug: starburst
+  name: "Starburst"
+- slug: planetscale
+  name: "PlanetScale"
 - slug: worldquant
   name: "WorldQuant"
 - slug: chicagotrading
@@ -259,6 +309,40 @@ lever:
 - slug: olo
   name: Olo
 ashby:
+- slug: rogo
+  name: "Rogo"
+- slug: dave
+  name: "Dave"
+- slug: nuna
+  name: "Nuna"
+- slug: iterable
+  name: "Iterable"
+- slug: runpod
+  name: "RunPod"
+- slug: lambda
+  name: "Lambda"
+- slug: crusoe
+  name: "Crusoe"
+- slug: baseten
+  name: "Baseten"
+- slug: anyscale
+  name: "Anyscale"
+- slug: writer
+  name: "Writer"
+- slug: cognition
+  name: "Cognition"
+- slug: secureframe
+  name: "Secureframe"
+- slug: astronomer
+  name: "Astronomer"
+- slug: motherduck
+  name: "MotherDuck"
+- slug: clickhouse
+  name: "ClickHouse"
+- slug: supabase
+  name: "Supabase"
+- slug: prefect
+  name: "Prefect"
 - slug: talos-trading
   name: "Talos"
 - slug: exegy

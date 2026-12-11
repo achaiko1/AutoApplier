@@ -538,6 +538,13 @@ class Pipeline:
              else (f"out of usage until {local(codex['until'])}" if codex else ("ready" if llm.fallback else "off"))],
             ["Current phase", f"{tier:g}+ matches" if tier else "no matches waiting above the floor"],
             ["Waiting in queue", str(len(q))],
+            ["Scored below the floor", str(self.db.one(
+                "SELECT count(*) FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL AND "
+                "json_extract(match_detail,'$.deep.score') < ?", (s.match.min_apply,))[0])
+             + f" (floor {s.match.min_apply:g}; not sent)"],
+            ["Not scored yet", str(self.db.one(
+                "SELECT count(*) FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL AND "
+                "json_extract(match_detail,'$.deep') IS NULL")[0])],
             ["Last scan", local(last.get("at")) + (f": {note.get('attempted', 0)} attempted"
                                                   + (f", {note['note']}" if note.get("note") else "")
                                                   + (f", error: {note['error']}" if note.get("error") else ""))],
@@ -670,6 +677,13 @@ class Pipeline:
                 st.match.min_apply = 80
                 self.store.save_settings(st)
             self.db.set_state("min_apply_80", True)
+        if not self.db.get_state("tiers_to_50", False):
+            st = self.store.settings()
+            if st.match.min_apply >= 65:  # the user wants bulk: keep stepping down to 50 when the queue runs dry
+                st.match.min_apply = 50
+                st.match.tiers = [90, 80, 75, 70, 65, 60, 55, 50]
+                self.store.save_settings(st)
+            self.db.set_state("tiers_to_50", True)
         if not self.db.get_state("no_daily_cap", False):
             st = self.store.settings()
             st.daily_limit = 0  # the user asked for no daily cap (2026-12-10)
