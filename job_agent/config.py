@@ -35,12 +35,22 @@ def load_dotenv(path: Path | None = None) -> None:
     path = path or REPO_ROOT / ".env"
     if not path.exists():
         return
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
+    raw = path.read_bytes()
+    # Notepad and PowerShell can save as UTF-16 or with a byte-order mark; both hid the first key before
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = raw.decode("utf-16")
+    else:
+        text = raw.decode("utf-8-sig", errors="replace")
+    for line in text.splitlines():
+        line = line.strip().lstrip("\ufeff")
+        if line.lower().startswith("export "):
+            line = line[7:]
         if not line or line.startswith("#") or "=" not in line:
             continue
         k, v = line.split("=", 1)
-        os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+        k, v = k.strip(), v.strip().strip('"').strip("'")
+        if v and not os.environ.get(k):  # an empty variable in the environment shouldn't hide the file's value
+            os.environ[k] = v
 
 
 # ---------------------------------------------------------------- settings
@@ -275,7 +285,8 @@ class Profile(BaseModel):
     education: list[Education] = Field(default_factory=list)
     experience: list[Experience] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
-    languages: list[str] = Field(default_factory=list)  # spoken languages, e.g. [English]
+    languages: list[str] = Field(default_factory=list)  # spoken languages, e.g. [English (Native)]
+    high_school: Optional[str] = None
     preferred_work_locations: list[str] = Field(default_factory=list)  # for 'which offices?' questions
     projects: list[dict[str, Any]] = Field(default_factory=list)
     summary: str = ""

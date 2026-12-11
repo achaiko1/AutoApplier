@@ -142,3 +142,28 @@ def test_clearance_eligible_lets_obtainable_clearance_roles_in(profile):
     p.disclosures["clearance_eligible"] = {"answer": True, "confirmed": True}
     assert not any("clearance" in r for r in ev(obtain, p).reasons)
     assert any("clearance" in r for r in ev(active, p).reasons)
+
+
+def test_dotenv_utf16_and_bom(tmp_path, monkeypatch):
+    from job_agent.config import load_dotenv
+    monkeypatch.delenv("ZZ_KEY", raising=False)
+    monkeypatch.delenv("ZZ_TWO", raising=False)
+    f = tmp_path / ".env"
+    f.write_bytes("ZZ_KEY=abc\r\nZZ_TWO=\"x\"\r\n".encode("utf-16"))
+    load_dotenv(f)
+    import os
+    assert os.environ["ZZ_KEY"] == "abc" and os.environ["ZZ_TWO"] == "x"
+    monkeypatch.delenv("ZZ_KEY")
+    f.write_bytes(b"\xef\xbb\xbfZZ_KEY=def\n")
+    load_dotenv(f)
+    assert os.environ["ZZ_KEY"] == "def"
+
+
+def test_languages_with_levels(profile):
+    p = profile.model_copy(update={"languages": ["English (Native)", "Spanish (Fluent)"], "high_school": "Example High School"})
+    assert res(p, "What languages do you speak?").value == "English, Spanish"
+    assert res(p, "Languages you speak", type="checkbox_group", options=["English", "French", "Spanish"]).value == ["English", "Spanish"]
+    assert res(p, "Do you speak any languages other than English?").value == "Spanish"
+    assert res(p, "Proficiency in Spanish", type="select", options=["Basic", "Conversational", "Fluent", "Native"]).value == "Fluent"
+    assert res(p, "English proficiency level", type="select", options=["Basic", "Professional", "Native or bilingual"]).value == "Native or bilingual"
+    assert res(p, "High school name").value == "Example High School"
