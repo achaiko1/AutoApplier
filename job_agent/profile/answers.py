@@ -169,6 +169,64 @@ def _applied_before(p: Profile, fld: Field, ctx: JobContext):
     return Answer(bool(ctx.applied_before), "tracker:history")
 
 
+def _which_office(p: Profile, fld: Field, ctx: JobContext):
+    """'Which office are you applying to?': the posting's office nearest the candidate's priorities."""
+    if fld.options:
+        for want in (r"new york|nyc|manhattan", r"jersey|hoboken|newark", r"remote"):
+            o = next((o for o in fld.options if re.search(want, o, re.I)), None)
+            if o:
+                return Answer(o, "rule:office_in_target_area")
+        return Unresolved("no office in the target area among the options")
+    loc = ctx.location or ""
+    m = re.search(r"new york|nyc", loc, re.I)
+    return Answer("New York" if m else (loc.split(";")[0].split("|")[0].strip() or None), "rule:office_from_posting") \
+        if (m or loc) else Unresolved("office not clear")
+
+
+def _start_year(p: Profile, fld: Field, ctx: JobContext):
+    from datetime import date
+    y = str(date.today().year)
+    if p.earliest_start_date and re.match(r"\d{4}", p.earliest_start_date):
+        y = max(y, p.earliest_start_date[:4])
+    if fld.options:
+        o = choose_option(fld.options, y)
+        return Answer(o, "rule:start_year") if o else Unresolved("no start-year option")
+    return Answer(y, "rule:start_year")
+
+
+def _high_school(p: Profile, fld: Field, ctx: JobContext):
+    """High-school graduation year: the year college started (college right after high school)."""
+    if not re.search(r"year|graduat|date", fld.label, re.I):
+        return Unresolved("high school question")
+    e = p.education[0] if p.education else None
+    y = (e.start or "")[:4] if e else ""
+    if not y and e and re.match(r"\d{4}", e.graduation or ""):
+        y = str(int(e.graduation[:4]) - 4)
+    if not y:
+        return Unresolved("high school year unknown")
+    if fld.options:
+        o = choose_option(fld.options, y)
+        return Answer(o, "rule:high_school_year") if o else Unresolved("no matching year")
+    return Answer(y, "rule:high_school_year")
+
+
+def _region(p: Profile, fld: Field, ctx: JobContext):
+    if not fld.options:
+        return Answer("North America", "rule:region")
+    for want in (r"north america|americas|\bnam?\b|\bamer", r"united states|\bus\b|usa", r"east"):
+        o = next((o for o in fld.options if re.search(want, o, re.I)), None)
+        if o:
+            return Answer(o, "rule:region")
+    return Unresolved("no region option fits")
+
+
+def _ack_option(p: Profile, fld: Field, ctx: JobContext):
+    if fld.type == "checkbox":
+        return Answer(True, "rule:acknowledgement")
+    o = next((o for o in fld.options if re.search(r"acknowledg|understand|agree|^yes|i accept|confirm", o, re.I)), None)
+    return Answer(o, "rule:acknowledgement") if o else Unresolved("acknowledgement without a matching option")
+
+
 def _graduated(p: Profile) -> Optional[bool]:
     g = p.education[0].graduation if p.education else ""
     m = re.match(r"(\d{4})-(\d{2})", g or "")
@@ -179,6 +237,8 @@ def _graduated(p: Profile) -> Optional[bool]:
 
 
 def _still_student(p: Profile, fld: Field, ctx: JobContext):
+    if re.match(r"^(which|what|name|where)\b", norm_q(fld.label)):
+        return _edu("school")(p, fld, ctx)  # "which university are you currently attending"
     done = _graduated(p)
     if done is None:
         return Unresolved("graduation date not in profile")
@@ -511,11 +571,14 @@ RULES: list[Rule] = [
     ("sponsorship", re.compile(r"sponsor|visa (status|support|sponsorship)|h ?1 ?b|immigration (support|petition)"),
      lambda p, f, c: (_bool_fact("sponsorship_future")(p, f, c) if re.search(r"future|will you|eventually", f.label, re.I)
                       else _bool_fact("sponsorship_now")(p, f, c))),
+    ("military", re.compile(r"(served|serve|service) in the (u s |us |united states )?(military|armed forces)|"
+                            r"military service|(prior|previous|any) military (experience|background)"),
+     _disclosure("military_service")),
     ("export_control", re.compile(r"export|itar|\bear\b|u s person|us person|deemed export"),
      _disclosure("export_control_eligible")),
     ("clearance_have", re.compile(r"(do you|currently) (have|hold|possess).{0,30}clearance|active.{0,20}clearance"),
      _clearance_have),
-    ("clearance_obtain", re.compile(r"clearance"), lambda p, f, c: Unresolved("clearance eligibility not confirmed")),
+    ("clearance_obtain", re.compile(r"clearance"), _disclosure("clearance_eligible")),
     ("us_worker", re.compile(r"\b(united states|u s|us) worker\b"),
      lambda p, f, c: Answer(True, "profile:us_citizen") if p.us_citizen else Unresolved("'U.S. worker' status not confirmed")),
     ("current_company", re.compile(r"^.{0,25}\b(current|present)( or (most recent|previous|last))? (company|employer|organi[sz]ation)"
@@ -539,7 +602,21 @@ RULES: list[Rule] = [
                                         r"(employed|worked|contracted|interned) (by|for|at|with) .{0,40}"
                                         r"(subsidiar|affiliate|this company|us\b)|(former|previous) (intern|contractor)"),
      _previous_employee),
+    ("which_office", re.compile(r"^(which|what) .{0,30}(office|location)s?\b.{0,60}(applying|interested|prefer)|"
+                                r"office (location )?(you are|you re) applying"), _which_office),
+    ("opt_in", re.compile(r"opt ?in|whatsapp|marketing (emails|messages|communications)|newsletter|"
+                          r"receive (updates|news|marketing)"), lambda p, f, c: Answer(False, "rule:no_marketing_opt_in")),
+    ("offer_deadline", re.compile(r"(offer|recruiting|process) deadline|competing offer|other offers?\b"),
+     lambda p, f, c: Answer(False if f.options else "No", "rule:no_offer_deadline")),
+    ("start_year", re.compile(r"year .{0,20}(begin|start) (full ?time|working|employment)|"
+                              r"(begin|start) full ?time .{0,20}year"), _start_year),
+    ("high_school", re.compile(r"high school"), _high_school),
+    ("region", re.compile(r"^(please )?(select|choose)? ?(the |your )?region|region (you are|you re) (currently )?(located|based)"),
+     _region),
+    ("advised_ack", re.compile(r"^(please )?(specifically )?(be advised|please note|note that)|"
+                               r"interviews? .{0,60}(recorded|monitored)"), _ack_option),
     ("previous_employee", re.compile(r"(previously|ever|currently|formerly) (been )?(employed|worked) (by|for|at)|"
+                                     r"previous employee|"
                                      r"(have|had) you (ever )?been employed (by|at|with)|"
                                      r"(former|current) employee|worked (here|for us) before"), _previous_employee),
     ("applied_before", re.compile(r"(applied|interviewed).{0,30}before|previously applied"), _applied_before),
@@ -570,7 +647,7 @@ RULES: list[Rule] = [
     ("relocate", re.compile(r"relocat"), _relocate),
     ("onsite", re.compile(r"(on ?site|in (the )?office|in person|hybrid|commut).{0,60}(\?|willing|able|comfortable|days)|"
                           r"open to (working )?(in person|on ?site|hybrid|in (the )?office)|"
-                          r"(work|report) (from|to|in) (the|our|one of our) offices?|offices? listed|days (a|per) week in|"
+                          r"(work|report) (from|to|in) (the|our|one of our) offices?|days (a|per) week in|"
                           r"(willing|able|comfortable).{0,40}(on ?site|in (the )?office|in person|hybrid|commut)"), _onsite),
     ("salary", re.compile(r"salary|compensation|pay (expectation|requirement)|desired (pay|rate)|expected (pay|rate)"),
      _text_fact("salary_expectation")),
@@ -679,7 +756,16 @@ class AnswerEngine:
                 if isinstance(res, Unresolved) and name in ("skill_exp", "history_company", "history_title", "history_date",
                                                             "grad_date"):
                     break  # not a hard fact question: fall through to the fallbacks below
-                return self._fit(fld, res) if isinstance(res, Answer) else self._optional(fld, res)
+                fit = self._fit(fld, res) if isinstance(res, Answer) else None
+                if isinstance(fit, Unresolved) and fit.reason.startswith("no option matches") and fld.options \
+                        and self.chooser and not LEGALISH.search(q):
+                    # the fact is known but the options are worded differently (or it is not a yes/no question)
+                    pick = self.chooser(fld, ctx, self.p)
+                    if pick:
+                        return self._fit(fld, Answer(pick, "ai_choice"))
+                if fit is not None:
+                    return fit
+                return self._optional(fld, res)
         if self.classifier:
             name = self.classifier(fld, ctx, self.p)
             for rname, _, fn in RULES:
@@ -748,6 +834,14 @@ class AnswerEngine:
                     opt = choose_option(fld.options, alias)
                     if opt:
                         break
+            if not opt and isinstance(v, str) and re.fullmatch(r"[A-Z]{2}", v.strip()):
+                from ..apply.worker import US_STATES  # "NJ" -> "New Jersey"
+                full = US_STATES.get(v.strip().upper())
+                opt = choose_option(fld.options, full) if full else None
+            if not opt and re.search(r"phone|country code|dial", fld.label, re.I) and "+1" in str(v):
+                opt = next((o for o in fld.options if re.search(r"\+\s?1\b", o) and
+                            re.search(r"united states|\bus\b|usa|\bu\.s", o, re.I)), None) or \
+                    next((o for o in fld.options if re.search(r"^\s*\+\s?1\s*$|united states", o, re.I)), None)
             if not opt and fld.type == "combobox" and len(fld.options) >= 15 and isinstance(v, str):
                 # long searchable list (schools, cities): only the first page was captured; type to search
                 return Answer(v, ans.source, ans.sensitive)

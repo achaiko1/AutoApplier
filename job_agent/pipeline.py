@@ -839,6 +839,30 @@ class Pipeline:
                 st.match.min_apply = 80
                 self.store.save_settings(st)
             self.db.set_state("min_apply_80", True)
+        prof = self.store.profile()
+        import yaml as _yaml
+        from .config import TEMPLATE_DIR
+        tmpl = (_yaml.safe_load((TEMPLATE_DIR / "candidate_profile.template.yaml").read_text(encoding="utf-8"))
+                or {}).get("disclosures") or {}
+        missing = {k: v for k, v in tmpl.items() if k not in prof.disclosures}
+        if missing:  # new confirm-once questions show up in the dashboard's Profile tab
+            prof.disclosures.update(missing)
+            self.store.save_profile(prof)
+        ce = prof.disclosures.get("clearance_eligible") or {}
+        ce_now = bool(ce.get("confirmed") and ce.get("answer") is True)
+        if ce_now != bool(self.db.get_state("clearance_eligible_seen", False)):
+            # the candidate confirmed (or withdrew) clearance eligibility: re-check those postings
+            n = self.db.x("UPDATE jobs SET status='DISCOVERED' WHERE status='REJECTED' AND blocker LIKE "
+                          "'%security clearance required%' AND duplicate_of IS NULL") or 0
+            self.db.log("qualify", f"clearance eligibility changed: re-checking {n} postings")
+            self.db.set_state("clearance_eligible_seen", ce_now)
+        if not self.db.get_state("tiers_to_30", False):
+            st = self.store.settings()
+            if st.match.min_apply >= 40:  # bulk: keep stepping down past 50 when the queue runs dry (2026-12-11)
+                st.match.min_apply = 30
+                st.match.tiers = [90, 80, 75, 70, 65, 60, 55, 50, 45, 40, 35, 30]
+                self.store.save_settings(st)
+            self.db.set_state("tiers_to_30", True)
         if not self.db.get_state("scan_every_30", False):
             st = self.store.settings()
             st.scan_interval_minutes = 30  # the user: rescan every board every 30 minutes (2026-12-11)
@@ -854,6 +878,12 @@ class Pipeline:
             st.location.accept_onsite = st.location.accept_hybrid = st.location.remote.enabled = True
             self.store.save_settings(st)
             self.db.set_state("any_workplace", True)
+        if not self.db.get_state("requeue_reviews_1211c", False):
+            n = self.db.x("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'") or 0
+            self.db.log("apply", f"retrying {n} applications from Needs you with the new answer rules")
+            self.db.set_state("requeue_reviews_1211c", True)
+            self.db.set_state("requeue_reviews_1211b", True)
+            self.db.set_state("requeue_reviews_1211", True)
         if not self.db.get_state("requeue_reviews_1211b", False):
             # graduation / still-a-student / affiliation rules and the AI fallback for typed answers: retry the pile
             n = self.db.x("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'") or 0

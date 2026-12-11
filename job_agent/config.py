@@ -157,8 +157,8 @@ class MatchSettings(BaseModel):
     enabled: bool = True
     # Phases: apply to every available 90+ match first, then 80+, then 75+ ... A refresh that finds new 90+
     # roles puts them back at the front. min_apply is the floor: nothing below it is ever sent.
-    tiers: list[float] = Field(default_factory=lambda: [90, 80, 75, 70, 65, 60, 55, 50])
-    min_apply: float = 50  # below 50 the rubric means a different specialty or clearly too senior
+    tiers: list[float] = Field(default_factory=lambda: [90, 80, 75, 70, 65, 60, 55, 50, 45, 40, 35, 30])
+    min_apply: float = 30  # below 50 the rubric means a different specialty or clearly too senior
     quick_min_for_deep: float = 40  # below this quick score, a job isn't worth a Claude read
     per_cycle: int = 25  # Claude match reads per scan cycle
     fallback_quick_min: float = 70  # without Claude: quick score needed to apply

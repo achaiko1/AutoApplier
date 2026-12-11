@@ -102,3 +102,43 @@ def test_ai_fallback_for_typed_fields(profile):
     eng = AnswerEngine(profile, generator=lambda f, c, p: "2")
     r = eng.resolve(Field(key="q", label="Number of hackathons attended", type="number", required=True), CTX)
     assert r.value == "2"
+
+
+def test_field_mapping_fixes(profile):
+    p = profile.model_copy(deep=True)
+    p.state = "NJ"
+    p.education[0].start = "2022-09"
+    p.education[0].graduation = "2026-05"
+    assert res(p, "State", type="select", options=["New Jersey", "New York"]).value == "New Jersey"
+    assert res(p, "Country Phone Code", type="select",
+               options=["Canada (+1)", "United States (+1)", "India (+91)"]).value == "United States (+1)"
+    assert res(p, "Are you a previous Employee of PayPal or any of its subsidiaries?", type="select",
+               options=["Yes", "No"]).value == "No"
+    uni = res(p, "Which university are you currently attending or did you last attend?", type="text")
+    assert uni.value == p.education[0].school
+    assert res(p, "Year of High School Graduation").value == "2022"
+    assert res(p, "Which HRT office listed in the job posting are you applying to?", type="select",
+               options=["London", "New York", "Singapore"]).value == "New York"
+    assert res(p, "Do you opt-in to receive WhatsApp messages from Stripe Recruiting?", type="select",
+               options=["Yes", "No"]).value == "No"
+    assert res(p, "Please select the region you are currently located in", type="select",
+               options=["EMEA", "North America", "APAC"]).value == "North America"
+    assert isinstance(res(p, "Have you served in the military?", type="select", options=["Yes", "No"]), Unresolved)
+    p.disclosures["military_service"] = {"answer": False, "confirmed": True}
+    assert res(p, "Have you served in the military?", type="select", options=["Yes", "No"]).value == "No"
+
+
+def test_clearance_eligible_lets_obtainable_clearance_roles_in(profile):
+    from job_agent.config import SenioritySettings
+    from job_agent.qualify.eligibility import evaluate
+    from job_agent.qualify.titles import TitleMatcher
+    tm = TitleMatcher()
+    obtain = "Entry level role. Must be able to obtain a Secret clearance; clearance required within 6 months."
+    active = "Entry level role. Active TS/SCI clearance required."
+    p = profile.model_copy(deep=True)
+    p.security_clearance = None
+    ev = lambda d, pr: evaluate("Software Engineer", tm.match("Software Engineer"), d, None, SenioritySettings(), pr)
+    assert any("clearance" in r for r in ev(obtain, p).reasons)
+    p.disclosures["clearance_eligible"] = {"answer": True, "confirmed": True}
+    assert not any("clearance" in r for r in ev(obtain, p).reasons)
+    assert any("clearance" in r for r in ev(active, p).reasons)

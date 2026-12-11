@@ -50,6 +50,8 @@ disclosures:
   previous_employers_complete: {answer: null, confirmed: false, question: "Is the previous_employers list complete (so we can answer 'No' for every other company)?"}
   has_no_clearance:           {answer: null, confirmed: false, question: "Confirm you do NOT currently hold a security clearance."}
   previously_applied_policy:  {answer: null, confirmed: false, question: "When asked 'Have you applied here before?', may we answer from the tracker history?"}
+  military_service:           {answer: null, confirmed: false, question: "Have you served in the U.S. military?"}
+  clearance_eligible:         {answer: null, confirmed: false, question: "Are you eligible to obtain a U.S. security clearance (roles that sponsor one)?"}
   agree_to_arbitration:       {answer: null, confirmed: false, question: "Some employers (e.g. Anthropic, Coinbase) require agreeing to their arbitration agreement to apply. Agree when it is a condition of applying?"}
 
 previous_employers: []   # exact company names; used for "have you worked here before?"

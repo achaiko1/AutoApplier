@@ -21,6 +21,11 @@ NOT_EXP_CTX = re.compile(r"years? (old|of age)|founded|in business|history|anniv
 CLEARANCE = re.compile(r"(active|current|must (have|possess|hold)|required?)[^.\n]{0,60}"
                        r"(ts/sci|top secret|secret|security|dod|public trust) clearance|"
                        r"(ts/sci|top secret|secret) clearance[^.\n]{0,40}(required|must)", re.I)
+# needs a clearance the candidate already holds (not just the ability to obtain one)
+ACTIVE_CLEARANCE = re.compile(r"\b(active|current|existing|in-scope)\b[^.\n]{0,30}(ts/sci|top secret|secret|security|dod|public trust)?"
+                              r" ?clearance|must (currently )?(have|possess|hold) (an? )?(active |current )?"
+                              r"(ts/sci|top secret|secret|security|dod|public trust) clearance|"
+                              r"clearance[^.\n]{0,30}(required|is a must) (at|on|prior to|before) (time of )?(hire|start|day one)", re.I)
 STUDENT_ONLY = re.compile(r"(must be|currently) (currently )?enrolled|returning to (school|university)|"
                           r"pursuing a (bachelor|master|degree)[^.\n]{0,40}(graduat\w+ (in|by) 202[89])|"
                           r"rising (junior|senior)", re.I)
@@ -113,7 +118,9 @@ def evaluate(title: str, tm: TitleMatch, description: str, employment_type: str 
     if tm.level_hint == "level2" and not cfg.allow_level_ii:
         reasons.append("level II")
     if cfg.exclude_clearance_required and CLEARANCE.search(d):
-        if not (profile and profile.security_clearance):
+        eligible = bool(profile and ((profile.disclosures.get("clearance_eligible") or {}).get("confirmed")
+                                     and (profile.disclosures.get("clearance_eligible") or {}).get("answer") is True))
+        if not (profile and profile.security_clearance) and (not eligible or ACTIVE_CLEARANCE.search(d)):
             reasons.append("security clearance required")
     if STUDENT_ONLY.search(d):
         reasons.append("student-only")
