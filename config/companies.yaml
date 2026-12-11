@@ -3,6 +3,24 @@
 # Boards found later (HN links, resolver) are appended automatically.
 # Add a board:   - {slug: <board-slug>, name: <Company>}    Disable: enabled: false
 greenhouse:
+- slug: codeandtheory
+  name: "Code and Theory"
+- slug: convene
+  name: "Convene"
+- slug: nayya
+  name: "Nayya"
+- slug: pathstream
+  name: "Pathstream"
+- slug: rga
+  name: "R/GA"
+- slug: ruelala
+  name: "Rue La La"
+- slug: slice
+  name: "Slice"
+- slug: squad
+  name: "Squad"
+- slug: vts
+  name: "VTS"
 # added 2026-12-11: verified with NYC/NJ/remote engineering roles
 - slug: sezzle
   name: "Sezzle"
@@ -389,6 +407,12 @@ greenhouse:
 - slug: glossier
   name: Glossier
 lever:
+- slug: arcadia
+  name: "Arcadia"
+- slug: enveda
+  name: "Enveda"
+- slug: voltus
+  name: "Voltus"
 # added 2026-12-11: verified with NYC/NJ/remote engineering roles
 - slug: aledade
   name: "Aledade"
@@ -433,6 +457,30 @@ lever:
 - slug: olo
   name: Olo
 ashby:
+- slug: bounce
+  name: "Bounce"
+- slug: clubhouse
+  name: "Clubhouse"
+- slug: enpal
+  name: "Enpal"
+- slug: hopper
+  name: "Hopper"
+- slug: imprint
+  name: "Imprint"
+- slug: madhive
+  name: "Madhive"
+- slug: monday.com
+  name: "monday.com"
+- slug: owner
+  name: "Owner"
+- slug: sunday
+  name: "Sunday"
+- slug: tremendous
+  name: "Tremendous"
+- slug: valon
+  name: "Valon"
+- slug: vori
+  name: "Vori"
 # added 2026-12-11: verified with NYC/NJ/remote engineering roles
 - slug: skydio
   name: "Skydio"
