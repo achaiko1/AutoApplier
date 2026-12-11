@@ -11,7 +11,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Iterator, Optional
 
 from ..db import parse_iso
-from ..http import html_to_text
+from .. import usage
+from ..http import RateLimited, html_to_text
 from ..models import RawJob
 from .base import Source, log, register
 
@@ -28,19 +29,50 @@ class _BoardSource(Source):
     def boards(self) -> list[dict]:
         return [c for c in self.ctx.store.companies().get(self.ats_name, []) or [] if c.get("enabled", True)]
 
+    COOLDOWN_HOURS = 3
+
+    def _cooldowns(self) -> dict:
+        try:
+            return dict(usage.get_value("board_cooldown", {}) or {})
+        except Exception:
+            return {}
+
+    def _cool(self, slug: str) -> None:
+        cd = self._cooldowns()
+        now = datetime.now(timezone.utc)
+        cd = {k: v for k, v in cd.items() if (parse_iso(v) or now) > now}  # forget expired entries
+        cd[f"{self.ats_name}:{slug}"] = (now + timedelta(hours=self.COOLDOWN_HOURS)).isoformat()
+        try:
+            usage.set_value("board_cooldown", cd)
+        except Exception:
+            pass
+
     def fetch(self) -> Iterator[RawJob]:
-        ok = bad = 0
+        ok = bad = limited = cooled = 0
+        cd, now = self._cooldowns(), datetime.now(timezone.utc)
         for b in self.boards():
+            until = parse_iso(cd.get(f"{self.ats_name}:{b['slug']}"))
+            if until and until > now:
+                cooled += 1  # it rate limited us recently: give it a rest, check the others
+                continue
             try:
                 yield from self.fetch_board(b["slug"], b.get("name") or b["slug"])
                 ok += 1
+            except RateLimited as e:
+                limited += 1
+                if e.cooling:  # a shared host resting from another board's 429: just skip this run
+                    continue
+                log.info("%s board %s is rate limiting; skipping it for %dh", self.ats_name, b.get("slug"),
+                         self.COOLDOWN_HOURS)
+                self._cool(b["slug"])
             except Exception as e:  # one bad board never stops the run
                 bad += 1
                 log.warning("%s board %s failed: %s", self.ats_name, b.get("slug"), e)
                 code = getattr(getattr(e, "response", None), "status_code", None)
                 if code in (400, 404, 410, 422):  # the board no longer exists / wrong name: stop polling it
                     self._disable(b["slug"], f"disabled automatically: HTTP {code}")
-        self.ctx.stats[self.id] = {"boards_ok": ok, "boards_failed": bad}
+        self.ctx.stats[self.id] = {"boards_ok": ok, "boards_failed": bad, "rate_limited": limited,
+                                   "cooling_down": cooled}
 
     def _disable(self, slug: str, note: str) -> None:
         try:
@@ -293,6 +325,8 @@ class Workday(_BoardSource):
                         continue
                     try:
                         d = self.ctx.http.get_json(f"{api}{path}").get("jobPostingInfo", {})
+                    except RateLimited:
+                        raise
                     except Exception as e:
                         log.debug("workday detail %s: %s", path, e)
                         continue
