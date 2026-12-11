@@ -90,6 +90,27 @@ CODE_INPUTS_JS = r"""() => {
   });
   return out;
 }"""
+HIGHLIGHT_JS = r"""(keys) => {
+  let first = null;
+  for (const k of keys) {
+    const el = document.querySelector(`[data-ja="${k}"]`); if (!el) continue;
+    el.style.outline = '3px solid #f59e0b'; el.style.outlineOffset = '2px';
+    first = first || el;
+  }
+  if (first) first.scrollIntoView({block: 'center'});
+}"""
+READ_VALUES_JS = r"""(keys) => {
+  const out = {};
+  for (const k of keys) {
+    const el = document.querySelector(`[data-ja="${k}"]`); if (!el) continue;
+    let v = '';
+    if (el.tagName === 'SELECT') v = el.selectedIndex > 0 ? el.options[el.selectedIndex].text : '';
+    else if (el.type === 'checkbox' || el.type === 'radio') v = '';
+    else v = el.value || '';
+    if (v && v.trim()) out[k] = v.trim().slice(0, 2000);
+  }
+  return out;
+}"""
 INVALID_TEXT = re.compile(r"(this field is required|please (complete|fill out) (this|all required)|"
                           r"is required|can.t be blank|invalid (email|phone))", re.I)
 
@@ -175,6 +196,7 @@ class BrowserWorker:
         self.headless = (os.environ.get("JOB_AGENT_HEADLESS", "true").lower() != "false") if headless is None else headless
         self._pw = None
         self._browser = None
+        self.handoff = False  # "Finish" from the dashboard: fill everything, never submit, leave the window to the candidate
 
     # ------------------------------------------------------------------ lifecycle
     def __enter__(self):
@@ -268,7 +290,7 @@ class BrowserWorker:
             if re.search(r"(job|position|posting) (is )?(no longer|not) (available|open|accepting)|"
                          r"this job (has been )?(closed|filled)|page (you.re looking for )?(was )?not found", body, re.I):
                 return ApplyResult(JobStatus.CLOSED, "posting no longer accepting applications")
-            if BLOCK_TEXT.search(body) or self._captcha_visible(page):
+            if (BLOCK_TEXT.search(body) or self._captcha_visible(page)) and not self.handoff:
                 page.screenshot(path=shot, full_page=True)
                 return ApplyResult(JobStatus.BLOCKED, "bot check or login wall before form", screenshot=shot)
             for sel in prof.pre_click:
@@ -281,6 +303,8 @@ class BrowserWorker:
                       for f in page.evaluate(EXTRACT_JS)]
             fields = [f for f in fields if f.label or f.type == "file"]
             if not fields:
+                if self.handoff:
+                    return self._handoff_wait(page, prof, [], [])
                 return ApplyResult(JobStatus.FAILED_RETRYABLE, "no form fields found")
             self._load_combobox_options(page, fields)
             _tag_sections(fields)
@@ -303,7 +327,7 @@ class BrowserWorker:
             plan, unresolved = [], []
             att_keys = {f.key for f in att_fields}
             for f in fields:
-                ko = self._knockout(f)
+                ko = None if self.handoff else self._knockout(f)
                 if ko:
                     return ApplyResult(JobStatus.SKIPPED, ko)
                 if f.type == "file" or f.key in att_keys:
@@ -311,7 +335,7 @@ class BrowserWorker:
                 res = self.engine.resolve(f, ctx)
                 if isinstance(res, Unresolved):
                     unresolved.append({"label": f.label, "type": f.type, "options": f.options[:20],
-                                       "reason": res.reason, "required": f.required})
+                                       "reason": res.reason, "required": f.required, "key": f.key})
                 else:
                     plan.append((f, res))
 
@@ -335,7 +359,7 @@ class BrowserWorker:
                     plan.append((f, fit if isinstance(fit, Answer) else Answer(val, f"attestation:{why}")))
             plan = [(f, Answer(None, "file")) for f in fields if f.type == "file"] + plan
 
-            if unresolved and mode != "preserve":
+            if unresolved and mode != "preserve" and not self.handoff:
                 page.screenshot(path=shot, full_page=True)
                 return ApplyResult(JobStatus.NEEDS_REVIEW, f"{len(unresolved)} unresolved required question(s)",
                                    questions=unresolved, screenshot=shot, resume_version=resume.id)
@@ -352,19 +376,22 @@ class BrowserWorker:
                             self._set_file(page, f, path)
                             cover_generated = True
                             filled.append({"label": f.label, "value": path.name, "source": self._job["cover_src"]})
-                        elif f.required:
+                        elif f.required and not self.handoff:
                             return ApplyResult(JobStatus.NEEDS_REVIEW, "cover letter required but could not be generated",
                                                questions=[{"label": f.label, "reason": "cover letter"}], screenshot=shot)
                     elif re.search(r"resume|\bcv\b|curriculum", lab) or not any(str(x["source"]).startswith("resume") for x in filled):
                         self._set_file(page, f, resume_path)
                         filled.append({"label": f.label, "value": resume_path.name, "source": self._job["resume_src"]})
-                    elif f.required:
+                    elif f.required and not self.handoff:
                         return ApplyResult(JobStatus.NEEDS_REVIEW, f"unknown required upload: {f.label}",
                                            questions=[{"label": f.label, "reason": "upload"}], screenshot=shot)
                     continue
                 if ans.value is None:
                     continue
                 ok = self._fill(page, f, ans.value)
+                if not ok and f.required and self.handoff:
+                    unresolved.append({"label": f.label, "key": f.key, "type": f.type, "reason": "could not fill"})
+                    continue
                 if not ok and f.required:
                     page.screenshot(path=shot, full_page=True)
                     return ApplyResult(JobStatus.NEEDS_REVIEW, f"could not fill '{f.label[:80]}'",
@@ -385,11 +412,13 @@ class BrowserWorker:
                 res = self.engine.resolve(f, ctx)
                 if isinstance(res, Unresolved):
                     unresolved.append({"label": f.label, "type": f.type, "options": f.options[:20], "reason": res.reason,
-                                       "required": f.required})
+                                       "required": f.required, "key": f.key})
                 elif res.value is not None:
                     self._fill(page, f, res.value)
                     filled.append({"label": f.label[:120], "value": "[redacted]" if res.sensitive else str(res.value)[:200],
                                    "source": res.source})
+            if self.handoff:
+                return self._handoff_wait(page, prof, filled, unresolved)
             if unresolved and mode != "preserve":
                 page.screenshot(path=shot, full_page=True)
                 return ApplyResult(JobStatus.NEEDS_REVIEW, "unresolved conditional question(s)", questions=unresolved,
@@ -445,10 +474,13 @@ class BrowserWorker:
     def _apply_workday(self, context, page, url, ctx, live, resume_path, resume, shot) -> ApplyResult:
         from .workday import WorkdayFlow
         try:
-            review_first = self.workday_review_first > 0
-            flow = WorkdayFlow(self, page, ctx, url, live, resume_path, self.accounts, self._job.get("job_id"),
-                               review_first)
+            review_first = self.workday_review_first > 0 or self.handoff
+            flow = WorkdayFlow(self, page, ctx, url, live or self.handoff, resume_path, self.accounts,
+                               self._job.get("job_id"), review_first)
             res = flow.run()
+            if self.handoff:
+                return self._handoff_wait(page, ATS["workday"], res.fields, [
+                    {"label": q.get("label"), "reason": q.get("reason")} for q in (res.questions or [])])
             res.resume_version = resume.id
             try:
                 page.screenshot(path=shot, full_page=True)
@@ -470,6 +502,43 @@ class BrowserWorker:
             return ApplyResult(JobStatus.FAILED_RETRYABLE, f"Workday: {type(e).__name__}: {str(e)[:200]}", screenshot=shot)
         finally:
             context.close()
+
+    # ------------------------------------------------------------------ hand-off to the candidate
+    def _handoff_wait(self, page, prof: AtsProfile, filled: list[dict], unresolved: list[dict],
+                      max_hours: float = 3.0) -> ApplyResult:
+        """The form is filled as far as the agent can go. Mark what is left, then wait while the candidate
+        finishes it (CAPTCHA, remaining questions, Submit). Nothing here clicks Submit."""
+        keys = [u["key"] for u in unresolved if u.get("key")]
+        try:
+            page.bring_to_front()
+            page.evaluate(HIGHLIGHT_JS, keys)
+        except Exception:
+            pass
+        answers: dict[str, str] = {}
+        deadline = time.time() + max_hours * 3600
+        start_url = page.url
+        while time.time() < deadline:
+            try:
+                if page.is_closed():
+                    break
+                vals = page.evaluate(READ_VALUES_JS, keys) if keys else {}
+                for u in unresolved:
+                    v = (vals or {}).get(u.get("key") or "")
+                    if v:
+                        answers[u["label"]] = v
+                body = page.inner_text("body")[:20000]
+                moved = page.url != start_url
+                if any(re.search(x, page.url, re.I) for x in prof.success_url) or \
+                        (moved or not page.locator("input[type=file]").count()) and \
+                        any(re.search(x, body, re.I) for x in prof.success_text):
+                    return ApplyResult(JobStatus.SUBMITTED_CONFIRMED, "you finished and submitted it",
+                                       confirmation="submitted by you from the Finish window", fields=filled,
+                                       questions=[{"label": k, "answer": v} for k, v in answers.items()])
+                page.wait_for_timeout(2000)
+            except Exception:
+                break  # window or browser closed
+        return ApplyResult(JobStatus.CANDIDATE_ACTION, "Finish window closed before a confirmation showed",
+                           fields=filled, questions=[{"label": k, "answer": v} for k, v in answers.items()])
 
     # ------------------------------------------------------------------ helpers
     def _knockout(self, f: Field) -> Optional[str]:

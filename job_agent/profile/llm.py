@@ -123,6 +123,10 @@ def _facts(p: Profile) -> str:
         "education": [e.model_dump() for e in p.education], "experience": [e.model_dump() for e in p.experience],
         "skills": p.skills, "projects": p.projects, "summary": p.summary,
         "resume_text": p.resume_text[:12000],
+        "situation": {k: v for k, v in {
+            "earliest_start_date": p.earliest_start_date, "open_to_onsite": p.open_to_onsite,
+            "open_to_remote": p.open_to_remote, "full_time_years_of_experience": p.professional_experience_years,
+        }.items() if v not in (None, "")},
     }, ensure_ascii=False)
 
 
@@ -411,7 +415,11 @@ class LLM:
         prompt = (f"<candidate_facts>{_facts(p)}</candidate_facts>\n"
                   f"<job_posting>Company: {ctx.company}\nTitle: {ctx.title}\nLocation: {ctx.location}\n"
                   f"{ctx.description[:8000]}</job_posting>\n"
-                  f"Answer this application question for the candidate: \"{fld.label}\".{limit}")
+                  f"Answer this application question for the candidate: \"{fld.label}\".{limit} "
+                  "Open-ended questions (why this company or role, interests, a project, a challenge, strengths, "
+                  "what you want to learn, anything else to share) always get an answer built from the resume and the "
+                  "candidate's situation. Reply NO_ANSWER only when the question asks for a specific fact that is not "
+                  "in the facts (an ID number, a reference's contact details, a legal status).")
         return self.call(prompt)
 
     def cover_letter(self, ctx: JobContext, p: Profile) -> Optional[str]:

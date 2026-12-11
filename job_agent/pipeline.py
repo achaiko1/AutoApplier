@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from .config import ConfigStore, Settings
+from .config import ConfigStore, Settings, data_dir
 from .db import DB, iso, parse_iso
 from .accounts import Accounts
 from .http import Http
@@ -52,6 +52,15 @@ RULES_VERSION = 6
 
 def _words(t: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9+#]+", (t or "").lower()) if w not in ("software", "engineer", "developer", "the", "and", "of", "-")}
+
+
+def update_pending() -> bool:
+    """The auto-updater asks for a pause: finish the applications in progress, start no new ones."""
+    f = data_dir() / "update.drain"
+    try:
+        return f.exists() and time.time() - f.stat().st_mtime < 45 * 60
+    except OSError:
+        return False
 
 
 def interviewed_for(company: str, title: str, interviews: list[dict]) -> str | None:
@@ -497,7 +506,7 @@ class Pipeline:
         def take():
             """Next job whose company no other worker is applying to right now."""
             with lock:
-                if stop.is_set() or out["attempted"] + len(busy_companies) >= cap or stop_check():
+                if stop.is_set() or out["attempted"] + len(busy_companies) >= cap or stop_check() or update_pending():
                     return None
                 for i, r in enumerate(pending):
                     co = (r["company"] or "").lower()
@@ -574,6 +583,28 @@ class Pipeline:
             status = None
         return Tracker(self.db, s.timezone, s.sheets_spreadsheet_name, status=status).sync()
 
+    def _needs_you_rows(self) -> list[list]:
+        """What is holding applications in Needs you, most common first (for the Agent status tab)."""
+        from collections import Counter
+        kinds, qs = Counter(), Counter()
+        for r in self.db.q("SELECT j.status, j.blocker, a.questions FROM jobs j LEFT JOIN attempts a ON a.id = "
+                           "(SELECT max(id) FROM attempts WHERE job_id=j.id) WHERE j.status IN "
+                           "('NEEDS_REVIEW','BLOCKED','CANDIDATE_ACTION','SUBMISSION_UNCERTAIN')"):
+            kinds[{"NEEDS_REVIEW": "question", "BLOCKED": "CAPTCHA or login", "CANDIDATE_ACTION": "you submit",
+                   "SUBMISSION_UNCERTAIN": "check if sent"}[r["status"]]] += 1
+            if r["status"] == "NEEDS_REVIEW":
+                try:
+                    labels = {(q.get("label") or "")[:70] for q in json.loads(r["questions"] or "[]")}
+                except Exception:
+                    labels = set()
+                for lab in labels or {(r["blocker"] or "other")[:70]}:
+                    qs[lab] += 1
+        if not kinds:
+            return [["Needs you", "nothing"]]
+        rows = [["Needs you", ", ".join(f"{k}: {n}" for k, n in kinds.most_common())]]
+        rows += [[f"Needs you: top question {i + 1}", f"{lab} ({n})"] for i, (lab, n) in enumerate(qs.most_common(6))]
+        return rows
+
     def status_rows(self) -> list[list]:
         """Plain-language agent status for the Sheet's "Agent status" tab (readable from a phone)."""
         from zoneinfo import ZoneInfo
@@ -617,6 +648,7 @@ class Pipeline:
                                                   + (f", {note['note']}" if note.get("note") else "")
                                                   + (f", error: {note['error']}" if note.get("error") else ""))],
         ]
+        rows += self._needs_you_rows()
         for r in self.db.q("SELECT ts, message FROM events WHERE level IN ('warning','error') ORDER BY id DESC LIMIT 5"):
             rows.append([f"Problem at {local(r['ts'])}", (r["message"] or "")[:300]])
         return rows
@@ -745,6 +777,10 @@ class Pipeline:
                 st.match.min_apply = 80
                 self.store.save_settings(st)
             self.db.set_state("min_apply_80", True)
+        if not self.db.get_state("requeue_reviews_1211", False):
+            # new rules answer current company/title, race, disability and open-ended questions: retry the review pile
+            self.db.x("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'")
+            self.db.set_state("requeue_reviews_1211", True)
         if not self.db.get_state("requeue_code_blocks", False):
             # codes that "did not arrive" while several browsers ran at once: the mail filter was too strict
             self.db.x("UPDATE jobs SET status='QUALIFIED', blocker=NULL WHERE status='BLOCKED' AND "

@@ -225,6 +225,7 @@
 
 <section id="profile">
   <div class="card"><b>Candidate profile</b> <span class="small muted">The only source of answers. Leave blank anything you have not confirmed.</span><div id="profileForm" class="grid"></div></div>
+  <div class="card"><b>Voluntary self-identification</b> <span class="small muted">Used only on the optional EEO questions. "Decline" picks "I don't wish to answer".</span><div id="eeoForm" class="grid"></div></div>
   <div class="card"><b>Confirmed disclosures</b><div id="disclosures"></div></div>
   <div class="card"><b>Saved answers</b> <span class="small muted">learned from the exception queue</span><div id="saved"></div></div>
   <div class="card">
@@ -428,7 +429,8 @@ async function loadReview() {
     ${i.clause ? `<div class="small muted" style="margin:4px 0">Employer wording: ${esc(i.clause)}</div>` : ""}
     ${i.questions.length ? "<ul class='small'>" + i.questions.map(q => `<li>${esc(q.label)} <span class="muted">(${esc(q.reason)})</span></li>`).join("") + "</ul>" : ""}
     ${i.prepared.length ? `<details><summary class="small">Prepared answers (${i.prepared.length})</summary><pre>${esc(i.prepared.map(f => f.label + ": " + f.value + "   [" + f.provenance + "]").join("\n"))}</pre></details>` : ""}
-    <div class="row small"><a class="btn primary" target="_blank" href="${esc(i.link)}">Open application</a>
+    <div class="row small">${i.kind !== "verify_submission" ? `<button class="btn primary" onclick="finishApp(${i.id})">Finish (opens it filled in)</button>` : ""}
+      <a class="btn" target="_blank" href="${esc(i.link)}">Open blank form</a>
       <a target="_blank" href="${esc(i.posting)}">posting</a>
       ${i.has_resume ? `<a target="_blank" href="/files/resume/${i.id}${tok}">resume to upload</a>` : ""}
       ${i.screenshot ? `<a target="_blank" href="/files/screenshot/${encodeURIComponent(i.screenshot)}${tok}">screenshot</a>` : ""}
@@ -437,6 +439,11 @@ async function loadReview() {
         : `<button class="btn" onclick="jobAction(${i.id},'requeue').then(loadReview)">Retry</button>`}
       <button class="btn" onclick="jobAction(${i.id},'skip').then(loadReview)">Skip</button>
       <button class="btn" onclick="openJob(${i.id})">Details</button></div></div>`).join("");
+}
+async function finishApp(id) {
+  const r = await api(`/api/attention/${id}/finish`, {method: "POST"});
+  toast(r.started ? "Opening a browser window with the form filled in. Solve any CAPTCHA, fill the orange-outlined fields and press Submit. It's recorded automatically."
+                  : "That one is already open in a Finish window.");
 }
 async function answerQ(i) {
   const q = window._QS[i]; const v = $("qa" + i).value.trim(); if (!v) return;
@@ -559,6 +566,11 @@ async function loadProfile() {
      <div><label class="f">Skills (comma separated, from your resume)</label><input data-l="skills" value="${esc(p.skills.join(", "))}"></div>
      <div><label class="f">Preferred work locations</label><input data-l="preferred_work_locations" value="${esc(p.preferred_work_locations.join(", "))}"></div>
      <div><label class="f">Cover letters</label><select data-p="cover_letter_policy">${["llm","template","never"].map(o => `<option ${p.cover_letter_policy===o?"selected":""}>${o}</option>`).join("")}</select></div>`;
+  const ea = p.eeo_answers || {}, on = p.eeo_policy === "answers";
+  const eeoSel = (k, n, opts) => `<div><label class="f">${n}</label><select data-e="${k}"><option value="">Decline</option>${opts.map(o => `<option ${on && ea[k]===o?"selected":""}>${o}</option>`).join("")}</select></div>`;
+  $("eeoForm").innerHTML = eeoSel("race", "Race", ["Two or more races","White","Black or African American","Asian","Hispanic or Latino","American Indian or Alaska Native","Native Hawaiian or Other Pacific Islander"]) +
+    eeoSel("race_fallback", "Race if that option isn't offered", ["White","Two or more races","Black or African American","Asian","Hispanic or Latino"]) +
+    eeoSel("disability", "Disability (CC-305)", ["Yes","No"]);
   $("disclosures").innerHTML = "<table>" + Object.entries(p.disclosures).map(([k, d]) => `<tr><td>${esc(d.question || k)}</td><td><select data-d="${k}"><option value="">not confirmed</option><option value="true" ${d.confirmed&&d.answer===true?"selected":""}>Yes</option><option value="false" ${d.confirmed&&d.answer===false?"selected":""}>No</option></select></td></tr>`).join("") + "</table>";
   $("saved").innerHTML = "<table>" + Object.entries(p.saved_answers).map(([q, a]) => `<tr><td>${esc(q)}</td><td><input data-s="${esc(q)}" value="${esc(a)}"></td><td><button class="btn danger" onclick="delete PROFILE.saved_answers['${esc(q).replace(/'/g, "\\'")}'];this.closest('tr').remove()">✕</button></td></tr>`).join("") + "</table>";
   $("resumes").innerHTML = "<table>" + p.resumes.map(r => `<tr><td>${esc(r.label)}</td><td class="small muted">${esc(r.uploaded_at)}</td><td>${r.default ? "<b>default</b>" : `<button class="btn" onclick="api('/api/resume/default',{method:'POST',json:{id:'${r.id}'}}).then(loadProfile)">Make default</button>`}</td></tr>`).join("") + "</table>";
@@ -570,6 +582,9 @@ async function saveProfile() {
   document.querySelectorAll("[data-l]").forEach(e => p[e.dataset.l] = e.value.split(",").map(x => x.trim()).filter(Boolean));
   document.querySelectorAll("[data-d]").forEach(e => { const d = p.disclosures[e.dataset.d]; d.confirmed = e.value !== ""; d.answer = e.value === "" ? null : e.value === "true"; });
   document.querySelectorAll("[data-s]").forEach(e => p.saved_answers[e.dataset.s] = e.value);
+  const ea = {}; document.querySelectorAll("[data-e]").forEach(e => { if (e.value) ea[e.dataset.e] = e.value; });
+  if (ea.race_fallback === "White" || ea.race === "White") ea.race_multi = ["^white\\b"];
+  p.eeo_answers = ea; p.eeo_policy = Object.keys(ea).length ? "answers" : "decline";
   await api("/api/profile", {method: "PUT", json: p}); toast("Profile saved");
 }
 async function uploadResume() {

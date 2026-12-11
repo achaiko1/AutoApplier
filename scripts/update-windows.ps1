@@ -34,7 +34,9 @@ try {
     Say "local code changes found; not updating automatically (run: git status)"; exit 1
   }
 
-  # wait (up to 30 min) for any application in progress to finish
+  # ask the agent to start no new applications, then wait (up to 30 min) for the ones in progress to finish
+  $Drain = Join-Path $Root "data\update.drain"
+  Set-Content -Path $Drain -Value (Get-Date -Format o)
   for ($i = 0; $i -lt 60; $i++) {
     & $VPy -m job_agent idle | Out-Null
     if ($LASTEXITCODE -eq 0) { break }
@@ -57,6 +59,7 @@ try {
   $tests = & $VPy -m pytest -q -x --no-header -p no:cacheprovider 2>&1 | Out-String
   if ($LASTEXITCODE -ne 0) { Say ($tests.Trim().Split("`n") | Select-Object -Last 3 | Out-String); throw "tests failed" }
 
+  Remove-Item -Path $Drain -ErrorAction SilentlyContinue
   Stop-ScheduledTask -TaskName "JobAgent" -ErrorAction SilentlyContinue
   Start-Sleep -Seconds 3
   Start-ScheduledTask -TaskName "JobAgent"
@@ -70,6 +73,7 @@ try {
 }
 catch {
   Say "update failed: $($_.Exception.Message). Going back to $($old.Substring(0,7))"
+  if ($Drain) { Remove-Item -Path $Drain -ErrorAction SilentlyContinue }
   if ($old) {
     RunGit reset --hard --quiet $old | Out-Null
     if ($depsChanged) { & $VPy -m pip install --quiet --disable-pip-version-check -e . 2>&1 | Out-Null }
@@ -81,5 +85,6 @@ catch {
   exit 1
 }
 finally {
+  if ($Drain) { Remove-Item -Path $Drain -ErrorAction SilentlyContinue }
   Remove-Item -Path $Lock -ErrorAction SilentlyContinue
 }

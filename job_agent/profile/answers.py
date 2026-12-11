@@ -59,7 +59,7 @@ NO = re.compile(r"^\s*(no|n|false|i am not|i do not|i don.?t|i will not|i won.?t
 LEGALISH = re.compile(r"sponsor|visa|immigration|authori[sz]ed|citizen|clearance|convict|felon|criminal|arrest|"
                       r"disab|veteran|gender|\brace\b|ethnic|sexual|pronoun|date of birth|birth ?date|\bage\b|"
                       r"social security|\bssn\b|salary history|current (salary|compensation)|terminat|non ?compete|"
-                      r"lawsuit|litigation|bankrupt|drug|background (check|screen)|relative|related to|government|"
+                      r"lawsuit|litigation|bankrupt|drug|background (check|screen)|\brelatives?\b|related to (anyone|someone|any|an? (current )?employee)|government|"
                       r"export|itar|signature|legal name|certify|attest|under penalty|consent")
 GENERIC_WORDS = {"university", "college", "of", "the", "and", "at", "in", "institute", "school", "state", "degree",
                  "s", "a", "an", "for", "campus", "main", "new"}
@@ -223,12 +223,19 @@ def _eeo(p: Profile, fld: Field, ctx: JobContext):
         if single and fld.options:
             opt = choose_option(fld.options, single) or next(
                 (o for o in fld.options if re.search(r"two or more|multi", o, re.I)), None)
+            fb = p.eeo_answers.get("race_fallback")
+            if not opt and fb:
+                opt = choose_option(fld.options, fb)
             if opt:
                 return Answer(opt, "profile:eeo_answers", sensitive=True)
     if p.eeo_policy == "answers":
         for k, v in p.eeo_answers.items():
             if k in ("race", "race_multi", "ethnicity"):
                 continue
+            if k in ("race_fallback",) or not isinstance(v, str):
+                continue
+            if k.lower() == "disability" and re.search(r"accommodat|veteran", lab):
+                continue  # "do you need an accommodation" is a different question
             if k.lower() in lab:
                 return Answer(v, "profile:eeo_answers", sensitive=True)
     if fld.options:
@@ -238,6 +245,29 @@ def _eeo(p: Profile, fld: Field, ctx: JobContext):
     if not fld.required:
         return Answer(None, "skip")
     return Unresolved("EEO question without a decline option")
+
+
+def _employed_now(p: Profile) -> bool:
+    end = (p.experience[0].end or "").strip().lower() if p.experience else "x"
+    return end in ("", "present", "current", "now")
+
+
+def _current_job(p: Profile, fld: Field, what: str):
+    """Current company / title. Someone not employed right now gets the most recent job when the label
+    also allows it ("current or most recent"), nothing when the field is optional, and
+    "Not currently employed" when it is required (the candidate's own wording, 2026-12-11)."""
+    if not p.experience or not getattr(p.experience[0], what):
+        return Answer(None, "skip") if not fld.required else Unresolved(f"no {what} in profile")
+    val = getattr(p.experience[0], what)
+    lab = norm_q(fld.label)
+    if _employed_now(p) or re.search(r"most recent|previous|last|prior|former", lab):
+        return Answer(val, "profile:experience")
+    if not fld.required:
+        return Answer(None, "skip")
+    if fld.options:
+        o = next((o for o in fld.options if re.search(r"not (currently )?employed|unemployed|none|n/?a\b", o, re.I)), None)
+        return Answer(o, "rule:not_employed") if o else Answer(val, "profile:experience")
+    return Answer("Not currently employed", "rule:not_employed")
 
 
 def _min_years(p: Profile, fld: Field, ctx: JobContext):
@@ -433,6 +463,9 @@ RULES: list[Rule] = [
     ("clearance_obtain", re.compile(r"clearance"), lambda p, f, c: Unresolved("clearance eligibility not confirmed")),
     ("us_worker", re.compile(r"\b(united states|u s|us) worker\b"),
      lambda p, f, c: Answer(True, "profile:us_citizen") if p.us_citizen else Unresolved("'U.S. worker' status not confirmed")),
+    ("current_company", re.compile(r"^.{0,25}\b(current|present)( or (most recent|previous|last))? (company|employer|organi[sz]ation)"
+                                   r"( name)?\b.{0,15}$|^who is your (current )?employer$"),
+     lambda p, f, c: _current_job(p, f, "company")),
     ("last_company", re.compile(r"^.{0,25}\b(last|most recent|previous|prior) (company|employer)\b.{0,15}$"),
      lambda p, f, c: Answer(p.experience[0].company, "profile:experience") if p.experience and p.experience[0].company
      else Unresolved("no employer in profile")),
@@ -534,8 +567,7 @@ RULES: list[Rule] = [
      lambda p, f, c: Answer(False, "rule:prefers_office_for_metro_roles") if c.geo_priority in (1, 2, 3) and p.open_to_onsite
      else (Answer(True, "rule:remote") if p.open_to_remote else Unresolved("remote plan"))),
     ("last_title", re.compile(r"^.{0,20}(current|most recent|previous|last)( or (previous|last|most recent))? (job )?title"),
-     lambda p, f, c: Answer(p.experience[0].title, "profile:experience") if p.experience and p.experience[0].title
-     else Unresolved("no title in profile")),
+     lambda p, f, c: _current_job(p, f, "title")),
     ("city_only", re.compile(r"^city$|^town$|^city town$"),
      lambda p, f, c: Answer(p.city, "profile:city") if p.city else Unresolved("profile.city missing")),
     ("location", re.compile(r"^(current )?(location|city)|where (are you|do you) (currently )?(located|live|based)|"

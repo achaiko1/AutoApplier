@@ -255,7 +255,7 @@ class Profile(BaseModel):
     previous_employers: list[str] = Field(default_factory=list)
     # EEO preference: "decline" or a dict of explicit answers
     eeo_policy: str = "decline"
-    eeo_answers: dict[str, str] = Field(default_factory=dict)
+    eeo_answers: dict[str, Any] = Field(default_factory=dict)
     how_did_you_hear_default: str = "Company website"
 
     education: list[Education] = Field(default_factory=list)

@@ -215,6 +215,15 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
             counts[i["kind"]] = counts.get(i["kind"], 0) + 1
         return {"items": items, "counts": counts, "labels": labels}
 
+    @app.post("/api/attention/{job_id}/finish", dependencies=[Depends(auth)])
+    def finish(job_id: int) -> dict:
+        """Open the application on this computer with every known field filled in; the candidate
+        solves any CAPTCHA, answers what is highlighted and presses Submit."""
+        from ..apply import handoff
+        if p.db.job(job_id) is None:
+            raise HTTPException(404)
+        return {"started": handoff.start(p, job_id)}
+
     # ------------------------------------------------------------ resume match & targeting
     @app.get("/api/matches", dependencies=[Depends(auth)])
     def matches(min_score: float = 90, limit: int = 200) -> dict:

@@ -1,0 +1,62 @@
+"""Rules that keep applications out of Needs you (2026-12-11)."""
+import time
+
+from job_agent.profile.answers import AnswerEngine, Field, JobContext, Unresolved
+
+CTX = JobContext(company="ExampleCo", title="Software Engineer", location="New York, NY", description="")
+
+
+def res(p, label, type="text", options=(), required=True):
+    return AnswerEngine(p).resolve(Field(key="q", label=label, type=type, required=required, options=list(options)), CTX)
+
+
+def _ended(profile):
+    p = profile.model_copy(deep=True)
+    p.experience[0].end = "2025-08"
+    return p
+
+
+def test_current_company_not_employed(profile):
+    p = _ended(profile)
+    assert res(p, "Current company").value == "Not currently employed"
+    assert res(p, "Current Company", required=False).value is None
+    assert res(p, "Current or most recent employer").value == p.experience[0].company
+    assert res(p, "Current employer", type="select", options=["Select", "Unemployed", "Other"]).value == "Unemployed"
+    assert res(p, "Current job title").value == "Not currently employed"
+
+
+def test_current_company_when_employed(profile):
+    p = profile.model_copy(deep=True)
+    p.experience[0].end = "Present"
+    assert res(p, "Current company").value == p.experience[0].company
+
+
+def test_eeo_answers(profile):
+    p = profile.model_copy(deep=True)
+    p.eeo_policy = "answers"
+    p.eeo_answers = {"race": "Two or more races", "race_multi": [r"^white\b"], "race_fallback": "White", "disability": "Yes"}
+    race = res(p, "Race", type="select", options=["White", "Two or More Races", "Decline to self-identify"])
+    assert race.value == "Two or More Races"
+    assert res(p, "Race", type="select", options=["Asian", "White", "Decline"]).value == "White"
+    dis = res(p, "Disability Status", type="select",
+              options=["Yes, I have a disability (or previously had a disability)",
+                       "No, I do not have a disability and have not had one in the past", "I do not want to answer"])
+    assert dis.value.startswith("Yes")
+    acc = res(p, "Do you need an accommodation for a disability during interviews?", type="select",
+              options=["Yes", "No", "Prefer not to say"], required=False)
+    assert acc.value != "Yes"
+
+
+def test_open_question_with_related_to_is_generated(profile):
+    eng = AnswerEngine(profile, generator=lambda f, c, p: "My internship work.")
+    r = eng.resolve(Field(key="q", label="Describe a relatively complex project related to distributed systems",
+                          type="textarea", required=True), CTX)
+    assert not isinstance(r, Unresolved) and r.value == "My internship work."
+
+
+def test_update_drain_stops_new_applications(data_dir):
+    from job_agent.config import data_dir as dd
+    from job_agent.pipeline import update_pending
+    assert not update_pending()
+    (dd() / "update.drain").write_text("x")
+    assert update_pending()
