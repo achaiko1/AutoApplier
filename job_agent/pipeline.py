@@ -776,26 +776,41 @@ class Pipeline:
             self.db.set_state("workday_autosubmit", True)
 
     def cycle(self, stop_check=lambda: False) -> dict:
+        """Apply from the queue right away while new postings are fetched, checked and scored alongside,
+        so applications never wait for a full scan of every job board."""
         try:
             self._migrate_settings()
         except Exception:
             log.exception("settings migration failed")
-        out = {"discover": self.discover(), "qualify": self.qualify()}
+        out: dict = {"qualify_existing": self.qualify()}  # local and quick: re-checks after rule updates
+        s = self.settings
+        applier = None
+        if not stop_check():
+            per_cycle = 25 * max(1, int(s.rate_limits.parallel_workers or 1))
+            if s.daily_limit > 0:
+                per_cycle = max(1, min(per_cycle, s.daily_limit))
+
+            def apply_phase():
+                try:
+                    out["apply"] = self.run_applications(per_cycle, stop_check=stop_check)
+                except Exception as e:
+                    log.exception("apply phase failed")
+                    out["apply"] = {"error": str(e)[:300]}
+            applier = threading.Thread(target=apply_phase, name="apply-phase", daemon=True)
+            applier.start()
+        try:
+            out["discover"] = self.discover()
+            out["qualify"] = self.qualify()
+        except Exception as e:
+            log.exception("discovery failed")
+            out["discover_error"] = str(e)[:200]
         try:
             out["match"] = self.match_jobs()
         except Exception as e:
             log.exception("resume match failed")
             out["match"] = {"error": str(e)[:200]}
-        if not stop_check():
-            s = self.settings
-            per_cycle = 25 * max(1, int(s.rate_limits.parallel_workers or 1))
-            if s.daily_limit > 0:
-                per_cycle = max(1, min(per_cycle, s.daily_limit))
-            try:
-                out["apply"] = self.run_applications(per_cycle, stop_check=stop_check)
-            except Exception as e:
-                log.exception("apply phase failed")
-                out["apply"] = {"error": str(e)[:300]}
+        if applier is not None:
+            applier.join()
         try:
             out["confirmed_by_email"] = self.confirm_by_email()
         except Exception as e:
