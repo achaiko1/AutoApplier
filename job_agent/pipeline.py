@@ -363,7 +363,10 @@ class Pipeline:
         return self.db.count_today(("SUBMITTED_CONFIRMED", "SUBMISSION_UNCERTAIN"), self._tz_offset())
 
     # ------------------------------------------------------------------ apply
-    def run_applications(self, limit: int, live: Optional[bool] = None, stop_check=lambda: False) -> dict:
+    def run_applications(self, limit: int, live: Optional[bool] = None, stop_check=lambda: False,
+                         keep_going=lambda: False) -> dict:
+        """keep_going(): while it returns True (the cycle is still scanning and scoring), workers that run out
+        of queued jobs wait for newly scored ones instead of stopping."""
         s = self.settings
         live = s.live_mode if live is None else live
         prof = self._links_from_resume(self.store.profile())
@@ -377,7 +380,7 @@ class Pipeline:
         if remaining <= 0:
             return {"attempted": 0, "note": "daily limit reached"}
         todo = self.queue(limit=max(limit * 3, 30))
-        if not todo:
+        if not todo and not keep_going():
             return out
         last_host: dict[str, float] = self.db.get_state("last_submit_by_host", {})
         deterministic = s.application_mode == "deterministic"
@@ -527,19 +530,35 @@ class Pipeline:
 
         cap = min(limit, remaining)
         pending = list(todo)
+        seen_ids = {r["id"] for r in todo}
         busy_companies: set[str] = set()
         stop = threading.Event()
+        last_refill = [time.time()]
+
+        def refill() -> None:
+            """New matches scored during this cycle join the run (called with the lock held)."""
+            if time.time() - last_refill[0] < 20:
+                return
+            last_refill[0] = time.time()
+            for r in self.queue(limit=max(limit * 3, 30)):
+                if r["id"] not in seen_ids:
+                    seen_ids.add(r["id"])
+                    pending.append(r)
 
         def take():
             """Next job whose company no other worker is applying to right now."""
             with lock:
                 if stop.is_set() or out["attempted"] + len(busy_companies) >= cap or stop_check() or update_pending():
                     return None
+                if not pending and keep_going():
+                    refill()
                 for i, r in enumerate(pending):
                     co = (r["company"] or "").lower()
                     if co not in busy_companies:
                         busy_companies.add(co)
                         return pending.pop(i)
+                if not pending and keep_going():
+                    return "wait"
                 return "wait" if pending and busy_companies else None
 
         def run_worker(n: int) -> None:
@@ -551,7 +570,7 @@ class Pipeline:
                         if r is None:
                             return
                         if r == "wait":
-                            time.sleep(2)
+                            time.sleep(5 if not pending else 2)
                             continue
                         try:
                             from .mailbox import set_active
@@ -574,7 +593,8 @@ class Pipeline:
                 with lock:
                     out.setdefault("errors", []).append(str(e)[:200])
 
-        n_workers = max(1, min(int(s.rate_limits.parallel_workers or 1), len(pending)))
+        n_workers = max(1, int(s.rate_limits.parallel_workers or 1) if keep_going() else
+                        min(int(s.rate_limits.parallel_workers or 1), len(pending)))
         threads = [threading.Thread(target=run_worker, args=(i,), name=f"apply-{i}", daemon=True) for i in range(n_workers)]
         for t in threads:
             t.start()
@@ -863,6 +883,8 @@ class Pipeline:
         out: dict = {"qualify_existing": self.qualify()}  # local and quick: re-checks after rule updates
         s = self.settings
         applier = None
+        scanning = threading.Event()
+        scanning.set()
         if not stop_check():
             per_cycle = 25 * max(1, int(s.rate_limits.parallel_workers or 1))
             if s.daily_limit > 0:
@@ -870,7 +892,7 @@ class Pipeline:
 
             def apply_phase():
                 try:
-                    out["apply"] = self.run_applications(per_cycle, stop_check=stop_check)
+                    out["apply"] = self.run_applications(per_cycle, stop_check=stop_check, keep_going=scanning.is_set)
                 except Exception as e:
                     log.exception("apply phase failed")
                     out["apply"] = {"error": str(e)[:300]}
@@ -887,6 +909,7 @@ class Pipeline:
         except Exception as e:
             log.exception("resume match failed")
             out["match"] = {"error": str(e)[:200]}
+        scanning.clear()  # workers finish what is queued, then the cycle ends
         if applier is not None:
             applier.join()
         try:
