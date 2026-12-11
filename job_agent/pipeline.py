@@ -239,7 +239,8 @@ class Pipeline:
                     if qualify_each and is_new and new % 150 == 0:
                         self.qualify()  # big sources (100+ boards) take minutes: start filling the queue
             except Exception as e:
-                err = f"{type(e).__name__}: {e}"
+                from .redact import redact
+                err = redact(f"{type(e).__name__}: {e}")
                 log.warning("source %s failed: %s", sid, err)
             self.db.x("INSERT INTO source_runs(source,started_at,finished_at,ok,found,new,error) VALUES(?,?,?,?,?,?,?)",
                       (sid, started, iso(utcnow()), int(err is None), n, new, err))
@@ -982,12 +983,21 @@ class Pipeline:
             last.pop("workday", None)  # fetch older Workday postings on the next scan
             self.db.set_state("source_last_run", last)
             self.db.set_state("age_is_order_only", True)
-        if not self.db.get_state("browsers_12", False):
-            st = self.store.settings()  # the user asked to go from 8 to 12 browsers (2026-12-11)
-            if st.rate_limits.parallel_workers < 12:
-                st.rate_limits.parallel_workers = 12
+        if not self.db.get_state("google_broad_1211", False):
+            st = self.store.settings()  # Google Jobs: more searches, pages and roles, sized to the account's quota
+            g = st.sources.get("google_jobs")
+            if g is not None:
+                for k in ("max_pages", "queries_per_run", "queries", "locations", "min_interval_minutes"):
+                    g.options.pop(k, None)
+                g.options["max_pages"] = 3
                 self.store.save_settings(st)
-            self.db.set_state("browsers_12", True)
+            self.db.set_state("google_broad_1211", True)
+        if not self.db.get_state("browsers_16", False):
+            st = self.store.settings()  # the user asked for 12, then 16 browsers (2026-12-11)
+            if st.rate_limits.parallel_workers < 16:
+                st.rate_limits.parallel_workers = 16
+                self.store.save_settings(st)
+            self.db.set_state("browsers_16", True)
         if not self.db.get_state("ai_calls_60", False):
             st = self.store.settings()  # long forms ran out of AI calls (15) and sent the rest to Needs you
             if st.api_budget.max_llm_calls_per_application < 60:

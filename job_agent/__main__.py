@@ -32,7 +32,13 @@ def _setup_logging() -> None:
                                                            backupCount=5, encoding="utf-8")]
     if sys.stderr is not None:  # pythonw.exe (Windows background start) has no console
         handlers.append(logging.StreamHandler())
+    from .redact import RedactFilter, scrub_logs
+    scrub_logs(data_dir() / "logs")
+    for h in handlers:
+        h.addFilter(RedactFilter())
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", handlers=handlers)
+    for noisy in ("httpx", "httpcore"):  # request lines carry API keys in the URL
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
 def cmd_setup(store: ConfigStore) -> None:
@@ -166,6 +172,11 @@ def cmd_diagnose() -> None:
         pass
     print("\n== Sources (last run) ==")
     print(f"  SerpApi key loaded: {'yes' if os.environ.get('SERPAPI_API_KEY') else 'NO (add SERPAPI_API_KEY to .env)'}")
+    try:
+        from .usage import serp_cap, today as _t
+        print(f"  SerpApi searches today: {_t()['day'].get('serp', 0)} of {serp_cap(ConfigStore().settings().api_budget)}")
+    except Exception:
+        pass
     for r in c.execute("SELECT s.source, s.started_at, s.found, s.new, s.error FROM source_runs s JOIN "
                        "(SELECT source, max(id) id FROM source_runs GROUP BY source) m ON m.id=s.id ORDER BY s.source"):
         print(f"  {r['source']}: {ago(r['started_at'])}, {r['found']} found, {r['new']} new"
