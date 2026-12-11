@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--live", action="store_true"); run.add_argument("--limit", type=int, default=5)
     sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test"); sub.add_parser("gmail-test")
     gl = sub.add_parser("google-login"); gl.add_argument("--no-gmail", action="store_true")
-    sub.add_parser("accounts"); sub.add_parser("idle")
+    sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("gmail-filters")
     rp = sub.add_parser("report"); rp.add_argument("--days", type=int, default=2)
     for c in ("start", "pause", "stop"):
         sub.add_parser(c)
@@ -219,6 +219,12 @@ def main(argv: list[str] | None = None) -> int:
         for acc in Accounts(p.db).list():
             print(f"{acc['host']:40} {acc['username']:30} {acc.get('companies') or ''}")
         print("Show a password in the dashboard (Accounts tab).")
+        return 0
+    if a.cmd == "gmail-filters":
+        from .tracking.gmail_filters import setup
+        print("A Google sign-in page opens: allow it once (this access is used now and not saved).")
+        for r in setup():
+            print(f"{r['label']}: filter {r['filter']}, {r['moved_from_inbox']} existing emails moved out of the inbox")
         return 0
     if a.cmd == "ai-test":
         from .profile.llm import LLM, clear_limit
