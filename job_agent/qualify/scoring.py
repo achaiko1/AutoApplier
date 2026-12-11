@@ -17,6 +17,14 @@ SKILL_ALIASES = {"c++": r"c\+\+|cpp", "c#": r"c#|\.net", "javascript": r"javascr
                  "machine learning": r"machine learning|\bml\b", "react": r"react(\.js)?"}
 
 
+_FOREIGN_TITLE = re.compile(
+    r"[(\[\-–,]\s*(chile|colombia|mexico|brazil|argentina|peru|canada|uk|united kingdom|ireland|germany|france|spain|"
+    r"portugal|poland|romania|netherlands|india|philippines|singapore|japan|china|australia|israel|ukraine|serbia|"
+    r"costa rica|latam|emea|apac|europe|toronto|vancouver|london|berlin|bangalore|bengaluru|dublin|paris|"
+    r"amsterdam|tel aviv|sydney|krakow|warsaw|lisbon|madrid|sao paulo|são paulo|mexico city|bogota|bogotá|"
+    r"buenos aires|santiago|manila|tokyo)\b", re.I)
+
+
 @dataclass
 class Qualification:
     qualified: bool
@@ -79,6 +87,12 @@ class Qualifier:
         tm = self.titles.match(title)
         el = evaluate(title, tm, description, employment_type, self.s.seniority, self.p)
         geo = evaluate_location(location, workplace_type, description, self.s.location, self.geo)
+        foreign = _FOREIGN_TITLE.search(title or "")
+        if foreign and not geo.excluded and not re.search(r"\b(us|usa|united states|u\.s\.|nyc|new york|americas)\b",
+                                                          title, re.I):
+            # "Junior Software Engineer (Chile)": the title names another country although the location says remote
+            geo = geo.__class__(None, "outside target areas", 0.0, geo.places, geo.workplace, True,
+                                f"outside target areas: {foreign.group(0)} in the title")
         rec, tier, age_h = recency(posted_at, self.s)
         if live_on_employer_board and age_h is not None and age_h > self.s.freshness.max_age_days * 24:
             rec = max(rec, 0.5)  # evergreen but open: neither rejected nor ranked as stale

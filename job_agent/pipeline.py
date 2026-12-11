@@ -47,7 +47,7 @@ def form_url(r) -> str:
 
 
 # bump when qualification logic changes, so queued jobs are re-checked after an update
-RULES_VERSION = 8
+RULES_VERSION = 9
 
 
 def _words(t: str) -> set[str]:
