@@ -135,6 +135,7 @@ class Pipeline:
     def __init__(self, store: Optional[ConfigStore] = None, db: Optional[DB] = None):
         self.store = store or ConfigStore()
         self._sync_lock = threading.Lock()
+        self._attention_lock = threading.RLock()
         self.db = db or DB()
         self.http = Http(rps_per_host=self.settings.rate_limits.discovery_requests_per_second)
         self.resolver = Resolver(self.http, self.store)
@@ -346,7 +347,8 @@ class Pipeline:
         else:
             gate, gargs = " AND (match_score IS NULL OR match_score >= ?)", (m.fallback_quick_min,)
         return self.db.q(
-            """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL""" + gate + """ ORDER BY
+            """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL
+               AND (not_before IS NULL OR not_before <= ?)""" + gate + """ ORDER BY
                CASE WHEN COALESCE(attempts, 0) > 0 THEN 1 ELSE 0 END,""" + tier_case(m.tiers) + """,
                CASE WHEN posted_at IS NULL THEN 2
                     WHEN posted_at >= ? THEN 0 WHEN posted_at >= ? THEN 1 WHEN posted_at >= ? THEN 2 ELSE 3 END,
@@ -355,8 +357,77 @@ class Pipeline:
                     WHEN json_extract(score_detail,'$.components.min_years') <= 2 THEN 1 ELSE 2 END,
                COALESCE(json_extract(score_detail,'$.area_rank'), geo_priority * 10, 99),
                COALESCE(match_score, 0) DESC, score DESC LIMIT ?""",
-            (*gargs, iso(utcnow() - timedelta(hours=tiers[0])), iso(utcnow() - timedelta(hours=tiers[1])),
-             iso(utcnow() - timedelta(hours=tiers[2])), limit))
+            (iso(utcnow()), *gargs, iso(utcnow() - timedelta(hours=tiers[0])),
+             iso(utcnow() - timedelta(hours=tiers[1])), iso(utcnow() - timedelta(hours=tiers[2])), limit))
+
+    # ------------------------------------------------------------ the candidate's daily allowance
+    PILE = ("NEEDS_REVIEW", "BLOCKED", "CANDIDATE_ACTION")  # SUBMISSION_UNCERTAIN may be sent: never parked
+    TRANSIENT = re.compile(r"could not fill|form rejected input|unresolved conditional|cover letter required but",
+                           re.I)
+    BEST_FIRST = ("COALESCE(json_extract(score_detail,'$.area_rank'), geo_priority * 10, 99), "
+                  "COALESCE(match_score, 0) DESC, score DESC")
+
+    def _day(self) -> str:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo(self.settings.timezone)).strftime("%Y-%m-%d")
+
+    def attention_used(self) -> int:
+        st = self.db.get_state("attention_day", {}) or {}
+        return int(st.get("n", 0)) if st.get("day") == self._day() else 0
+
+    def _attention_add(self, n: int) -> None:
+        self.db.set_state("attention_day", {"day": self._day(), "n": self.attention_used() + n})
+
+    def attention_full(self) -> bool:
+        mx = int(self.settings.attention_daily_max or 0)
+        return bool(mx) and self.attention_used() >= mx
+
+    def route_attention(self, job: dict, status: JobStatus, reason: str) -> tuple[JobStatus, dict]:
+        """Where a result that would need the candidate goes: retried later when that usually works,
+        shown to the candidate while today's allowance lasts, otherwise parked for a later day."""
+        tries = int(job["attempts"] or 0) + 1
+        v = self.settings.verification
+        why = reason or ""
+        if status == JobStatus.BLOCKED and re.search(r"captcha|bot check", why, re.I) and tries < v.max_tries:
+            return JobStatus.QUALIFIED, {"not_before": iso(utcnow() + timedelta(hours=v.retry_after_hours)),
+                                         "blocker": f"bot check (try {tries}); tried again later"}
+        if status == JobStatus.NEEDS_REVIEW and self.TRANSIENT.search(why) and tries < 2:
+            return JobStatus.QUALIFIED, {"not_before": iso(utcnow() + timedelta(hours=1)),
+                                         "blocker": f"{why[:150]} (tried again later)"}
+        if status.value in self.PILE:
+            with self._attention_lock:
+                if self.attention_full():
+                    return JobStatus.PARKED, {"parked_status": status.value}
+                self._attention_add(1)
+        return status, {}
+
+    def release_parked(self) -> int:
+        """Each day, the best parked items join the candidate's list, up to the daily allowance."""
+        mx = int(self.settings.attention_daily_max or 0)
+        with self._attention_lock:
+            free = 10 ** 6 if not mx else mx - self.attention_used()
+            if free <= 0:
+                return 0
+            rows = self.db.q(f"SELECT id, parked_status FROM jobs WHERE status='PARKED' ORDER BY {self.BEST_FIRST} "
+                             "LIMIT ?", (free,))
+            for r in rows:
+                self.db.update_job(r["id"], status=r["parked_status"] or "NEEDS_REVIEW", parked_status=None)
+            if rows and mx:
+                self._attention_add(len(rows))
+        if rows:
+            self.db.log("apply", f"{len(rows)} parked applications moved to your list for today")
+        return len(rows)
+
+    def bot_check_heavy_ats(self) -> set[str]:
+        """Platforms where at least half of the last 14 days' live tries ended at a bot check."""
+        out = set()
+        for r in self.db.q("SELECT COALESCE(j.ats,'') ats, count(*) n, sum(a.status='BLOCKED' AND "
+                           "(a.reason LIKE '%CAPTCHA%' OR a.reason LIKE '%bot check%')) b FROM attempts a "
+                           "JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' AND a.started_at>=? GROUP BY 1",
+                           (iso(utcnow() - timedelta(days=14)),)):
+            if r["n"] >= 5 and (r["b"] or 0) / r["n"] >= 0.5:
+                out.add(r["ats"])
+        return out
 
     def _low_completion_case(self) -> str:
         """1 for platforms where most recent tries ended blocked or unanswered (measured, last 14 days),
@@ -513,6 +584,13 @@ class Pipeline:
                 return "stop"
             if status == JobStatus.FAILED_RETRYABLE and (r["attempts"] or 0) + 1 >= s.max_attempts:
                 status = JobStatus.FAILED
+            routed = {}
+            if live:
+                status, routed = self.route_attention(r, status, res.reason or "")
+                if routed.get("not_before"):
+                    bump("retry_later")
+                elif status == JobStatus.PARKED:
+                    bump("parked")
             upd = dict(status=(JobStatus.QUALIFIED.value if status == JobStatus.FAILED_RETRYABLE else status.value),
                        blocker=(res.reason if status not in (JobStatus.SUBMITTED_CONFIRMED, JobStatus.DRY_RUN_OK) else None),
                        resume_version=res.resume_version, cover_letter_generated=int(res.cover_letter_generated),
@@ -523,6 +601,7 @@ class Pipeline:
                 with lock:
                     last_host[r["ats"] or ""] = time.time()
                     self.db.set_state("last_submit_by_host", dict(last_host))
+            upd.update(routed)
             if fit is not None:
                 upd["provenance"] = {**(res.provenance or {}), "fit": fit}
             self.db.update_job(r["id"], **upd)
@@ -559,6 +638,8 @@ class Pipeline:
         stop = threading.Event()
         last_refill = [time.time()]
 
+        gate_at, gated = [0.0], set()
+
         def refill() -> None:
             """New matches scored during this cycle join the run (called with the lock held)."""
             if time.time() - last_refill[0] < 20:
@@ -578,9 +659,16 @@ class Pipeline:
                 if not pending and keep_going():
                     refill()
                 per_ats = max(1, int(s.verification.per_ats_concurrent or 2))
+                if time.time() - gate_at[0] > 300:  # today's allowance used: skip sites that mostly stop at a check
+                    gate_at[0] = time.time()
+                    gated.clear()
+                    if live and self.attention_full():
+                        gated.update(self.bot_check_heavy_ats())
                 for i, r in enumerate(pending):
                     co = (r["company"] or "").lower()
                     ats = r["ats"] or ""
+                    if ats and ats in gated:
+                        continue
                     ats_cap = int((s.verification.per_ats_overrides or {}).get(ats, per_ats))
                     if co not in busy_companies and (not ats or busy_ats.get(ats, 0) < ats_cap):
                         busy_companies.add(co)
@@ -691,7 +779,28 @@ class Pipeline:
 
     def requeue_reviews(self) -> int:
         """After the candidate answers review questions, retry those applications."""
-        return self.db.xn("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'") or 0
+        return self.db.xn("UPDATE jobs SET status='QUALIFIED', parked_status=NULL WHERE status='NEEDS_REVIEW' OR "
+                          "(status='PARKED' AND parked_status='NEEDS_REVIEW')") or 0
+
+    def park_over_allowance(self) -> dict:
+        """Keep the best items on the candidate's list up to today's allowance and park the rest. Bot checks that
+        still have a try left go back in the queue for later."""
+        v = self.settings.verification
+        retry = self.db.xn("UPDATE jobs SET status='QUALIFIED', not_before=? WHERE status='BLOCKED' AND "
+                           "COALESCE(attempts,0) < ? AND (blocker LIKE '%CAPTCHA%' OR blocker LIKE '%bot check%')",
+                           (iso(utcnow() + timedelta(hours=v.retry_after_hours)), v.max_tries)) or 0
+        mx = int(self.settings.attention_daily_max or 0)
+        rows = self.db.q(f"SELECT id, status FROM jobs WHERE status IN ('NEEDS_REVIEW','BLOCKED','CANDIDATE_ACTION') "
+                         f"AND duplicate_of IS NULL ORDER BY {self.BEST_FIRST}")
+        keep = rows[:mx] if mx else rows
+        for r in rows[len(keep):]:
+            self.db.update_job(r["id"], status="PARKED", parked_status=r["status"])
+        with self._attention_lock:
+            self.db.set_state("attention_day", {"day": self._day(), "n": len(keep)})
+        out = {"retry_later": retry, "kept": len(keep), "parked": len(rows) - len(keep)}
+        self.db.log("apply", f"needs-you allowance: kept {out['kept']}, parked {out['parked']}, "
+                             f"{retry} bot checks retried later")
+        return out
 
     def enable_live(self) -> None:
         s = self.settings
@@ -992,6 +1101,12 @@ class Pipeline:
                 g.options["max_pages"] = 3
                 self.store.save_settings(st)
             self.db.set_state("google_broad_1211", True)
+        if not self.db.get_state("attention_1211", False):
+            st = self.store.settings()  # the user: at most 10 items a day should need them (2026-12-11)
+            if st.verification.max_tries > 2:
+                st.verification.max_tries = 2
+            self.store.save_settings(st)
+            self.db.set_state("attention_1211", self.park_over_allowance())
         if not self.db.get_state("browsers_16", False):
             st = self.store.settings()  # the user asked for 12, then 16 browsers (2026-12-11)
             if st.rate_limits.parallel_workers < 16:
@@ -1090,6 +1205,10 @@ class Pipeline:
         except Exception:
             log.exception("settings migration failed")
         out: dict = {"qualify_existing": self.qualify()}  # local and quick: re-checks after rule updates
+        try:
+            out["released_to_you"] = self.release_parked()
+        except Exception as e:
+            log.warning("releasing parked items failed: %s", e)
         try:
             out["bot_check_retries"] = self.requeue_bot_checks()
         except Exception as e:
