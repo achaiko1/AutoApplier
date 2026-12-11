@@ -206,6 +206,8 @@ class BrowserWorker:
         from playwright.sync_api import sync_playwright
         self._pw = sync_playwright().start()
         kw: dict[str, Any] = {"headless": self.headless}
+        if not self.headless:
+            kw["args"] = ["--start-maximized"]  # a normal, full-size window the person can scroll
         # A real Google Chrome install, when there is one, rather than Playwright's stripped-down test shell.
         ch = os.environ.get("JOB_AGENT_BROWSER_CHANNEL", "chrome")
         if ch and ch != "chromium":
@@ -280,7 +282,11 @@ class BrowserWorker:
         if not resume_path.exists():
             return ApplyResult(JobStatus.NEEDS_REVIEW, f"resume file missing: {resume.filename}")
 
-        context = self._browser.new_context(viewport={"width": 1280, "height": 1800},
+        if self.handoff:
+            # the window's own size, so the page scrolls normally (a fixed 1800 px viewport can't)
+            context = self._browser.new_context(no_viewport=True, locale="en-US", timezone_id="America/New_York")
+        else:
+            context = self._browser.new_context(viewport={"width": 1280, "height": 1800},
                                             locale="en-US", timezone_id="America/New_York")
         page = context.new_page()
         shot = str(data_dir() / "screenshots" / f"{shot_name}.png")
@@ -627,6 +633,9 @@ class BrowserWorker:
         page.wait_for_timeout(1500)
 
     def _cover_letter_file(self, ctx: JobContext, name: str, allow_ai: bool = True) -> Optional[Path]:
+        if getattr(self, "cover_override", None) and Path(self.cover_override).exists():
+            self._job["cover_src"] = getattr(self, "cover_override_src", None) or "cover:ai"
+            return Path(self.cover_override)  # Finish: the letter written for the earlier attempt
         p = self.profile
         text = None
         if allow_ai and p.cover_letter_policy == "llm" and self.cover_letter_fn:
