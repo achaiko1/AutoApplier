@@ -333,7 +333,7 @@ class Pipeline:
         return n
 
     # ------------------------------------------------------------------ queue
-    def queue(self, limit: int = 50) -> list:
+    def queue(self, limit: int = 50, skip_ats: tuple = ()) -> list:
         s = self.settings
         tiers = s.freshness.tiers_hours
         m = s.match
@@ -348,7 +348,8 @@ class Pipeline:
             gate, gargs = " AND (match_score IS NULL OR match_score >= ?)", (m.fallback_quick_min,)
         return self.db.q(
             """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL
-               AND (not_before IS NULL OR not_before <= ?)""" + gate + """ ORDER BY
+               AND (not_before IS NULL OR not_before <= ?)""" + gate + (
+                " AND COALESCE(ats,'') NOT IN (" + ",".join("?" * len(skip_ats)) + ")" if skip_ats else "") + """ ORDER BY
                CASE WHEN COALESCE(attempts, 0) > 0 THEN 1 ELSE 0 END,""" + tier_case(m.tiers) + """,
                CASE WHEN posted_at IS NULL THEN 2
                     WHEN posted_at >= ? THEN 0 WHEN posted_at >= ? THEN 1 WHEN posted_at >= ? THEN 2 ELSE 3 END,
@@ -357,7 +358,7 @@ class Pipeline:
                     WHEN json_extract(score_detail,'$.components.min_years') <= 2 THEN 1 ELSE 2 END,
                COALESCE(json_extract(score_detail,'$.area_rank'), geo_priority * 10, 99),
                COALESCE(match_score, 0) DESC, score DESC LIMIT ?""",
-            (iso(utcnow()), *gargs, iso(utcnow() - timedelta(hours=tiers[0])),
+            (iso(utcnow()), *gargs, *skip_ats, iso(utcnow() - timedelta(hours=tiers[0])),
              iso(utcnow() - timedelta(hours=tiers[1])), iso(utcnow() - timedelta(hours=tiers[2])), limit))
 
     # ------------------------------------------------------------ the candidate's daily allowance
@@ -645,7 +646,7 @@ class Pipeline:
             if time.time() - last_refill[0] < 20:
                 return
             last_refill[0] = time.time()
-            for r in self.queue(limit=200):
+            for r in self.queue(limit=200, skip_ats=tuple(sorted(gated))):
                 # jobs passed over earlier (company busy or at its daily cap) come back after 30 minutes
                 if time.time() - seen_ids.get(r["id"], 0) > 1800:
                     seen_ids[r["id"]] = time.time()
@@ -664,6 +665,11 @@ class Pipeline:
                     gated.clear()
                     if live and self.attention_full():
                         gated.update(self.bot_check_heavy_ats())
+                    if gated:  # drop paused sites from the run so they can't fill it up and stall the rest
+                        pending[:] = [x for x in pending if (x["ats"] or "") not in gated]
+                        if not pending and keep_going():
+                            last_refill[0] = 0
+                            refill()
                 for i, r in enumerate(pending):
                     co = (r["company"] or "").lower()
                     ats = r["ats"] or ""
@@ -674,6 +680,8 @@ class Pipeline:
                         busy_companies.add(co)
                         busy_ats[ats] = busy_ats.get(ats, 0) + 1
                         return pending.pop(i)
+                if keep_going():
+                    refill()  # nothing here can start now: look further down the queue (at most every 20 s)
                 if not pending and keep_going():
                     return "wait"
                 return "wait" if pending and busy_companies else None
@@ -1107,6 +1115,11 @@ class Pipeline:
                 st.verification.max_tries = 2
             self.store.save_settings(st)
             self.db.set_state("attention_1211", self.park_over_allowance())
+        if not self.db.get_state("attention_off_1211", False):
+            st = self.store.settings()  # the user: 10 a day is a goal, not a cap; never hold anything back
+            st.attention_daily_max = 0
+            self.store.save_settings(st)
+            self.db.set_state("attention_off_1211", {"released": self.release_parked()})
         if not self.db.get_state("browsers_16", False):
             st = self.store.settings()  # the user asked for 12, then 16 browsers (2026-12-11)
             if st.rate_limits.parallel_workers < 16:

@@ -190,7 +190,7 @@ class Settings(BaseModel):
     verification: VerificationSettings = Field(default_factory=VerificationSettings)
     # most applications a day that are handed to the candidate (questions, bot checks, personal submit);
     # the rest wait, best first, for the next day. 0 = no limit
-    attention_daily_max: int = 10
+    attention_daily_max: int = 0  # a goal for later, off for now (user, 2026-12-11)
     daily_limit: int = 0  # 0 = no daily cap: keep applying, pausing only while AI usage limits reset
     scan_interval_minutes: int = 30
     live_mode: bool = False  # dry-run by default

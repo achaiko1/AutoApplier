@@ -7,7 +7,7 @@ def _pipe(profile, monkeypatch, apply, mx=3):
     s = p.store.settings()
     s.attention_daily_max = mx
     p.store.save_settings(s)
-    for k in ("attention_1211", "browsers_16"):
+    for k in ("attention_1211", "attention_off_1211", "browsers_16"):
         db.set_state(k, True)
     return p, db
 
@@ -58,3 +58,22 @@ def test_existing_pile_trimmed_to_allowance(profile, monkeypatch):
     out = p.park_over_allowance()
     assert out["kept"] == 2 and out["parked"] == 3
     assert p.requeue_reviews() == 5  # answering questions retries parked ones too
+
+
+def test_paused_site_does_not_stall_others(profile, monkeypatch):
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.db import iso
+    from job_agent.models import JobStatus, utcnow
+    p, db = _pipe(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.SUBMITTED_CONFIRMED, "ok"), mx=1)
+    db.set_state("attention_day", {"day": p._day(), "n": 1})  # today's allowance used
+    old = _job(db, "Old", ats="ashby")
+    db.x("UPDATE jobs SET status='BLOCKED' WHERE id=?", (old,))
+    for _ in range(6):
+        db.x("INSERT INTO attempts(job_id,mode,started_at,status,reason) VALUES(?,?,?,?,?)",
+             (old, "live", iso(utcnow()), "BLOCKED", "CAPTCHA shown before submit"))
+    for i in range(30):
+        _job(db, f"A{i}", ats="ashby")
+    gh = [_job(db, f"G{i}") for i in range(3)]
+    out = p.run_applications(50, live=True)
+    assert all(db.job(g)["status"] == "SUBMITTED_CONFIRMED" for g in gh)
+    assert db.one("SELECT count(*) FROM jobs WHERE ats='ashby' AND status='QUALIFIED'")[0] == 30
