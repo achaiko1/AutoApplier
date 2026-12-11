@@ -653,9 +653,16 @@ class Pipeline:
                     seen_ids[r["id"]] = time.time()
                     pending.append(r)
 
+        progress_at = [0.0]
+
         def take():
             """Next job whose company no other worker is applying to right now."""
             with lock:
+                if time.time() - progress_at[0] > 60:  # what the run is doing, for diagnose
+                    progress_at[0] = time.time()
+                    self.db.set_state("apply_progress", {"at": iso(utcnow()), **{k: v for k, v in out.items()
+                                      if isinstance(v, (int, str))}, "pending": len(pending),
+                                      "busy": len(busy_companies)})
                 if stop.is_set() or out["attempted"] + len(busy_companies) >= cap or stop_check() or update_pending():
                     return None
                 if not pending and keep_going():

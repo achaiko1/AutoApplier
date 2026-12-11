@@ -114,7 +114,7 @@ def cmd_diagnose() -> None:
     import json as _j
     print("== Agent ==")
     try:
-        st = dict(c.execute("SELECT key, value FROM state WHERE key IN ('run_state','last_apply','next_cycle_at')"))
+        st = dict(c.execute("SELECT key, value FROM state WHERE key IN ('run_state','last_apply','apply_progress','next_cycle_at')"))
         for k, v in st.items():
             print(f"  {k}: {v[:300]}")
     except Exception as e:
