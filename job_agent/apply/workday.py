@@ -619,6 +619,11 @@ class WorkdayFlow:
                             page.locator(sel).first, alt)
                         if got:
                             break
+                if not got and re.search(r"country (phone )?code|phone country", f["label"], re.I):
+                    for alt in ("United States of America (+1)", "United States of America", "United States", "+1"):
+                        got = self._prompt_select(page.locator(sel).first, alt)
+                        if got:
+                            break
                 return got
             if f["kind"] == "radio":
                 pick = choose_option(opts, v)

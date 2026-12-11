@@ -167,3 +167,13 @@ def test_languages_with_levels(profile):
     assert res(p, "Proficiency in Spanish", type="select", options=["Basic", "Conversational", "Fluent", "Native"]).value == "Fluent"
     assert res(p, "English proficiency level", type="select", options=["Basic", "Professional", "Native or bilingual"]).value == "Native or bilingual"
     assert res(p, "High school name").value == "Example High School"
+
+
+def test_country_of_residence(profile):
+    assert res(profile, "What country do you currently reside in?").value == "United States"
+    assert res(profile, "What country do you currently reside in?", type="select",
+               options=["Canada", "United States", "Mexico"]).value == "United States"
+
+
+def test_bare_acknowledge(profile):
+    assert res(profile, "Acknowledge/Confirm", type="select", options=["Select", "I acknowledge"]).value == "I acknowledge"

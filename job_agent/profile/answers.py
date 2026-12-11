@@ -629,6 +629,8 @@ RULES: list[Rule] = [
                              r".{0,12}\d*.{0,6}(years|yrs)"), _min_years),
     ("years_experience", re.compile(r"how many years|years of (relevant |professional |post college |industry |full time )*"
                                     r"(work )?experience do you have|total years of experience"), lambda p, f, c: _years(p, f, c)),
+    ("country_reside", re.compile(r"(what|which) country (do|are) you (currently )?(reside|live|located)|"
+                                  r"country (of|you) (current )?(residence|reside|live)"), _text_fact("country")),
     ("state_resident", re.compile(r"(are you|currently) (a )?resident of|do you (currently )?(live|reside) in"),
      lambda p, f, c: _state_resident(p, f, c)),
     ("sponsorship", re.compile(r"sponsor|visa (status|support|sponsorship)|h ?1 ?b|immigration (support|petition)"),
@@ -676,6 +678,8 @@ RULES: list[Rule] = [
     ("high_school", re.compile(r"high school"), _high_school),
     ("region", re.compile(r"^(please )?(select|choose)? ?(the |your )?region|region (you are|you re) (currently )?(located|based)"),
      _region),
+    ("bare_ack", re.compile(r"^(i )?(acknowledge|confirm)( ?/? ?(acknowledge|confirm))?$|^acknowledg(e|ement)$"),
+     _ack_option),
     ("advised_ack", re.compile(r"^(please )?(specifically )?(be advised|please note|note that)|"
                                r"interviews? .{0,60}(recorded|monitored)"), _ack_option),
     ("previous_employee", re.compile(r"(previously|ever|currently|formerly) (been )?(employed|worked) (by|for|at)|"
