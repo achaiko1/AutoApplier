@@ -65,11 +65,8 @@ ATS = {
         success_text=[r"application (was |has been )?submitted", r"thank you for applying"]),
 }
 
-CAPTCHA_FRAMES = ["iframe[src*='recaptcha/api2/bframe']", "iframe[src*='recaptcha/enterprise/bframe']",
-                  "iframe[src*='hcaptcha.com'][title*='challenge' i]", "iframe[title*='hCaptcha challenge' i]",
-                  "iframe[src*='challenges.cloudflare.com']", "iframe[src*='arkoselabs']", "iframe[src*='funcaptcha']"]
-BLOCK_TEXT = re.compile(r"verify (that )?you are (a )?human|are you a robot|unusual traffic|access denied|"
-                        r"sign in to (continue|apply)|create an account to apply|log ?in to apply", re.I)
+from .verification import BLOCK_TEXT, CHALLENGE_FRAMES as CAPTCHA_FRAMES  # noqa: F401  (re-exported)
+from .verification import blocked_before_form, challenge_visible, settle_after_submit
 CODE_PROMPT = re.compile(r"code (was|has been|we) (just )?sent|sent (you )?(a|an|the) .{0,40}code|"
                          r"(security|verification|confirmation|one[- ]time|\d-digit|\d-character) code", re.I)
 EMAIL_LINK_PROMPT = re.compile(r"check your (e-?mail|inbox).{0,120}(confirm|verify|activate|complete)|"
@@ -201,6 +198,7 @@ class BrowserWorker:
         self.headless = (os.environ.get("JOB_AGENT_HEADLESS", "true").lower() != "false") if headless is None else headless
         self._pw = None
         self._browser = None
+        self.verify_wait = 15.0  # seconds to let an invisible check clear by itself after Submit
         self.handoff = False  # "Finish" from the dashboard: fill everything, never submit, leave the window to the candidate
 
     # ------------------------------------------------------------------ lifecycle
@@ -297,9 +295,10 @@ class BrowserWorker:
             if re.search(r"(job|position|posting) (is )?(no longer|not) (available|open|accepting)|"
                          r"this job (has been )?(closed|filled)|page (you.re looking for )?(was )?not found", body, re.I):
                 return ApplyResult(JobStatus.CLOSED, "posting no longer accepting applications")
-            if (BLOCK_TEXT.search(body) or self._captcha_visible(page)) and not self.handoff:
+            why = None if self.handoff else blocked_before_form(page, body)
+            if why:
                 page.screenshot(path=shot, full_page=True)
-                return ApplyResult(JobStatus.BLOCKED, "bot check or login wall before form", screenshot=shot)
+                return ApplyResult(JobStatus.BLOCKED, why, screenshot=shot)
             if self.handoff:
                 self._wait_for_form(page, prof)
             for sel in prof.pre_click:
@@ -597,16 +596,7 @@ class BrowserWorker:
         return None
 
     def _captcha_visible(self, page) -> bool:
-        for sel in CAPTCHA_FRAMES:
-            loc = page.locator(sel)
-            for i in range(min(loc.count(), 3)):
-                try:
-                    bb = loc.nth(i).bounding_box()
-                    if loc.nth(i).is_visible() and bb and bb["width"] > 100 and bb["height"] > 100:
-                        return True
-                except Exception:
-                    continue
-        return False
+        return challenge_visible(page)
 
     def _load_combobox_options(self, page, fields: list[Field]) -> None:
         for f in fields:
@@ -835,6 +825,14 @@ class BrowserWorker:
                                    confirmation=conf or f"confirmation page: {url[:150]}", fields=filled,
                                    screenshot=shot, cover_letter_generated=cover, resume_version=resume_id)
             if self._captcha_visible(page):
+                # invisible checks often clear by themselves: wait before calling it blocked
+                state = settle_after_submit(
+                    page, lambda: any(re.search(rx, page.url) for rx in prof.success_url) or
+                    any(re.search(rx, page.inner_text("body")[:20000], re.I) for rx in prof.success_text),
+                    self.verify_wait)
+                if state in ("done", "clear"):
+                    deadline = max(deadline, time.time() + 10)
+                    continue
                 page.screenshot(path=shot, full_page=True)
                 return ApplyResult(JobStatus.BLOCKED, "CAPTCHA challenge after submit (not bypassed)",
                                    fields=filled, screenshot=shot, resume_version=resume_id)

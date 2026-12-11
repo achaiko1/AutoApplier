@@ -204,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--live", action="store_true"); run.add_argument("--limit", type=int, default=5)
     sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test"); sub.add_parser("gmail-test")
     gl = sub.add_parser("google-login"); gl.add_argument("--no-gmail", action="store_true")
-    sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("gmail-filters"); sub.add_parser("diagnose")
+    sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("gmail-filters"); sub.add_parser("diagnose"); sub.add_parser("audit-blocked")
     rp = sub.add_parser("report"); rp.add_argument("--days", type=int, default=2)
     for c in ("start", "pause", "stop"):
         sub.add_parser(c)
@@ -279,6 +279,18 @@ def main(argv: list[str] | None = None) -> int:
                         (_iso(_now() - _td(minutes=20)),))[0]
         print("busy" if busy else "idle")
         return 1 if busy else 0
+    if a.cmd == "audit-blocked":
+        first = p.db.get_state("blocked_audit_1211")
+        a2 = p.audit_blocked(requeue=False)
+        if isinstance(first, dict):
+            print(f"At the update: {first['total']} blocked; re-queued {first['requeued']} "
+                  f"({first['recoverable']}); by platform {first['by_ats']}\n")
+        print(f"Blocked now: {a2['total']}")
+        for k in ("by_ats", "recoverable", "by_reason", "by_company"):
+            print(f"\n{k.replace('_', ' ')}:")
+            for name, n in sorted(a2[k].items(), key=lambda x: -x[1])[:20]:
+                print(f"  {n:3d}  {name}")
+        return 0
     if a.cmd == "report":
         import json as _j
         from pathlib import Path as _P
