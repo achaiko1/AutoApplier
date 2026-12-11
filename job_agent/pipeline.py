@@ -349,12 +349,26 @@ class Pipeline:
                CASE WHEN COALESCE(attempts, 0) > 0 THEN 1 ELSE 0 END,""" + tier_case(m.tiers) + """,
                CASE WHEN posted_at IS NULL THEN 2
                     WHEN posted_at >= ? THEN 0 WHEN posted_at >= ? THEN 1 WHEN posted_at >= ? THEN 2 ELSE 3 END,
+               """ + self._low_completion_case() + """,
                CASE WHEN COALESCE(json_extract(score_detail,'$.components.min_years'), 0) < 1 THEN 0
                     WHEN json_extract(score_detail,'$.components.min_years') <= 2 THEN 1 ELSE 2 END,
                COALESCE(json_extract(score_detail,'$.area_rank'), geo_priority * 10, 99),
                COALESCE(match_score, 0) DESC, score DESC LIMIT ?""",
             (*gargs, iso(utcnow() - timedelta(hours=tiers[0])), iso(utcnow() - timedelta(hours=tiers[1])),
              iso(utcnow() - timedelta(hours=tiers[2])), limit))
+
+    def _low_completion_case(self) -> str:
+        """1 for platforms where most recent tries ended blocked or unanswered (measured, last 14 days),
+        so channels that finish on their own go first; 0 otherwise."""
+        low = []
+        for r in self.db.q("SELECT COALESCE(j.ats,'') ats, count(*) n, sum(a.status='SUBMITTED_CONFIRMED') sent "
+                           "FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' AND a.finished_at IS NOT NULL "
+                           "AND a.started_at>=? GROUP BY 1", (iso(utcnow() - timedelta(days=14)),)):
+            if r["n"] >= 5 and (r["sent"] or 0) / r["n"] < 0.3 and re.fullmatch(r"[a-z_]+", r["ats"] or ""):
+                low.append(r["ats"])
+        if not low:
+            return "COALESCE(NULL, 0)"  # an expression: a bare number would mean "sort by column N"
+        return "CASE WHEN COALESCE(ats,'') IN (" + ",".join(f"'{a}'" for a in low) + ") THEN 1 ELSE 0 END"
 
     def _tz_offset(self) -> float:
         from zoneinfo import ZoneInfo
@@ -528,11 +542,13 @@ class Pipeline:
             eng = AnswerEngine(prof, generator=llm.generate if use_ai else None,
                                classifier=llm.classify if use_ai else None,
                                chooser=llm.choose if use_ai else None)
-            return BrowserWorker(prof, eng, cover_letter_fn=None if deterministic else (llm.cover_letter if llm.configured else None),
-                                 experience_years=prof.professional_experience_years,
-                                 default_mode="deterministic" if deterministic else "assisted",
-                                 mailbox=self._mailbox(), accounts=Accounts(self.db),
-                                 workday_review_first=max(0, s.workday_review_first - int(self.db.get_state("workday_prepared", 0))))
+            w = BrowserWorker(prof, eng, cover_letter_fn=None if deterministic else (llm.cover_letter if llm.configured else None),
+                              experience_years=prof.professional_experience_years,
+                              default_mode="deterministic" if deterministic else "assisted",
+                              mailbox=self._mailbox(), accounts=Accounts(self.db),
+                              workday_review_first=max(0, s.workday_review_first - int(self.db.get_state("workday_prepared", 0))))
+            w.verify_wait = s.verification.wait_after_submit_seconds
+            return w
 
         cap = min(limit, remaining)
         pending = list(todo)
@@ -560,7 +576,7 @@ class Pipeline:
                     return None
                 if not pending and keep_going():
                     refill()
-                per_ats = max(1, int(getattr(s.rate_limits, "per_ats_concurrent", 2) or 2))
+                per_ats = max(1, int(s.verification.per_ats_concurrent or 2))
                 for i, r in enumerate(pending):
                     co = (r["company"] or "").lower()
                     ats = r["ats"] or ""
@@ -616,15 +632,60 @@ class Pipeline:
         out["workers"] = n_workers
         return out
 
-    def requeue_bot_checks(self, hours: float = 6, max_attempts: int = 4) -> int:
+    def requeue_bot_checks(self, hours: Optional[float] = None, max_attempts: Optional[int] = None) -> int:
         """Bot checks are usually risk-based: the same form often goes through hours later. Applications
         stopped by one (before anything was sent) get another try, a few times at most."""
+        v = self.settings.verification
+        hours = v.retry_after_hours if hours is None else hours
+        max_attempts = v.max_tries if max_attempts is None else max_attempts
         n = self.db.xn("UPDATE jobs SET status='QUALIFIED' WHERE status='BLOCKED' AND COALESCE(attempts,0) < ? AND "
                       "(blocker LIKE '%CAPTCHA%' OR blocker LIKE '%bot check%') AND updated_at < ?",
                       (max_attempts, iso(utcnow() - timedelta(hours=hours)))) or 0
         if n:
             self.db.log("apply", f"retrying {n} applications that hit a bot check {hours:g}+ hours ago")
         return n
+
+    def audit_blocked(self, requeue: bool = False) -> dict:
+        """Every blocked application, grouped by platform and reason, with what can be recovered:
+          retry       - a CAPTCHA / bot check stopped it before anything was sent: detection is stricter now
+                        and risk-based checks often don't return, so it is tried again
+          other_route - the same company has an open role with a similar title on a route that isn't blocked
+          account     - a Workday login / verification step (fixable in Logins or with Gmail connected)
+          code_email  - a verification email that didn't arrive (retried)
+          you         - needs the candidate (Finish window)
+        requeue=True puts every 'retry' and 'code_email' item back in the queue now."""
+        rows = self.db.q("SELECT id, company, title, ats, blocker, attempts FROM jobs WHERE status='BLOCKED' "
+                         "AND duplicate_of IS NULL")
+        max_tries = self.settings.verification.max_tries
+        out = {"total": len(rows), "by_ats": {}, "by_company": {}, "by_reason": {}, "recoverable": {}, "items": []}
+        retry_ids = []
+        for r in rows:
+            b = (r["blocker"] or "").lower()
+            if "captcha" in b or "bot check" in b:
+                kind = "retry" if (r["attempts"] or 0) < max_tries + 2 else "you"
+            elif "verification code" in b or "verification email" in b:
+                kind = "code_email"
+            elif "workday" in b or "login" in b or "account" in b:
+                kind = "account"
+            else:
+                kind = "you"
+            alt = self.db.one("SELECT id, ats FROM jobs WHERE lower(company)=lower(?) AND id<>? AND status='QUALIFIED' "
+                              "AND COALESCE(ats,'')<>COALESCE(?,'') LIMIT 1", (r["company"], r["id"], r["ats"]))
+            if kind == "you" and alt:
+                kind = "other_route"
+            if kind in ("retry", "code_email"):
+                retry_ids.append(r["id"])
+            for key, val in (("by_ats", r["ats"] or "other"), ("by_company", r["company"]),
+                             ("by_reason", re.sub(r"\(.*?\)", "", r["blocker"] or "")[:60].strip()), ("recoverable", kind)):
+                out[key][val] = out[key].get(val, 0) + 1
+            out["items"].append({"id": r["id"], "company": r["company"], "ats": r["ats"], "kind": kind,
+                                 "reason": r["blocker"]})
+        if requeue and retry_ids:
+            # one try past the normal limit: detection changed (stricter, waits for invisible checks)
+            self.db.xn(f"UPDATE jobs SET status='QUALIFIED' WHERE id IN ({','.join(str(int(i)) for i in retry_ids)})")
+            self.db.log("apply", f"blocked audit: {len(retry_ids)} of {len(rows)} blocked applications re-queued")
+        out["requeued"] = len(retry_ids) if requeue else 0
+        return out
 
     def requeue_reviews(self) -> int:
         """After the candidate answers review questions, retry those applications."""
@@ -920,6 +981,10 @@ class Pipeline:
             last.pop("workday", None)  # fetch older Workday postings on the next scan
             self.db.set_state("source_last_run", last)
             self.db.set_state("age_is_order_only", True)
+        if not self.db.get_state("blocked_audit_1211", False):
+            # stricter CAPTCHA detection shipped: re-run every application a bot check stopped
+            a = self.audit_blocked(requeue=True)
+            self.db.set_state("blocked_audit_1211", {k: a[k] for k in ("total", "by_ats", "recoverable", "requeued")})
         if not self.db.get_state("tiers_to_30", False):
             st = self.store.settings()
             if st.match.min_apply >= 40:  # bulk: keep stepping down past 50 when the queue runs dry (2026-12-11)
