@@ -356,11 +356,14 @@ class DB:
                " WHERE id=?", (iso(utcnow()), status.value, reason, json.dumps(questions or []),
                                json.dumps(fields or [], default=str), confirmation, screenshot, attempt_id))
 
-    def recover_interrupted(self) -> int:
+    def recover_interrupted(self, older_than_minutes: int = 0) -> int:
         """After a crash: attempts that clicked submit become UNCERTAIN (never blindly retried);
-        attempts that never clicked submit go back to the queue."""
+        attempts that never clicked submit go back to the queue. older_than_minutes > 0 only touches attempts
+        that have been open that long (a hung browser while the agent keeps running)."""
         n = 0
-        for a in self.q("SELECT id, job_id, submit_clicked FROM attempts WHERE finished_at IS NULL"):
+        cut = iso(utcnow() - timedelta(minutes=older_than_minutes)) if older_than_minutes else "9999"
+        for a in self.q("SELECT id, job_id, submit_clicked FROM attempts WHERE finished_at IS NULL AND started_at < ?",
+                        (cut,)):
             if a["submit_clicked"]:
                 self.finish_attempt(a["id"], JobStatus.SUBMISSION_UNCERTAIN, "process stopped after submit click")
                 self.update_job(a["job_id"], status=JobStatus.SUBMISSION_UNCERTAIN.value,

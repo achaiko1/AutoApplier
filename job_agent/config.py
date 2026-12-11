@@ -294,6 +294,7 @@ class Profile(BaseModel):
     # anything else true about the candidate that applications ask (test scores, interests, strengths):
     # given to the AI as facts, kept only on this computer
     about_me: str = ""
+    actively_interviewing: Optional[bool] = None
     preferred_work_locations: list[str] = Field(default_factory=list)  # for 'which offices?' questions
     projects: list[dict[str, Any]] = Field(default_factory=list)
     summary: str = ""
