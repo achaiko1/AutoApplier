@@ -280,3 +280,17 @@ def test_blocked_audit(profile, monkeypatch):
     assert out["total"] == 3 and out["recoverable"]["retry"] == 2 and out["recoverable"]["account"] == 1
     assert out["by_ats"] == {"ashby": 1, "greenhouse": 1, "workday": 1}
     assert db.job(a)["status"] == "QUALIFIED" and db.job(c)["status"] == "BLOCKED"
+
+
+def test_finish_replays_last_answers(profile, monkeypatch):
+    import json
+    from job_agent.apply.handoff import _last_answers
+    p, db = _setup(profile, monkeypatch, lambda **k: None)
+    j = _job(db, "Acme")
+    aid = db.start_attempt(j, "live")
+    db.x("UPDATE attempts SET fields=? WHERE id=?", (json.dumps([
+        {"label": "Why Acme?", "value": "Because of the trading systems work.", "source": "generated"},
+        {"label": "Gender", "value": "[redacted]", "source": "eeo"},
+        {"label": "Resume", "value": "First_Last_Resume.pdf", "source": "resume:original"}]), aid))
+    answers, cover = _last_answers(p, j)
+    assert answers == {"why acme": "Because of the trading systems work."} and cover is None
