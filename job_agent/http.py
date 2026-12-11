@@ -1,0 +1,81 @@
+"""Shared HTTP client: polite per-host rate limiting, retries, identifiable UA."""
+from __future__ import annotations
+
+import html
+import re
+import threading
+import time
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+
+USER_AGENT = "job-agent/0.1 (personal job search assistant; respectful polling)"
+
+
+class Http:
+    def __init__(self, rps_per_host: float = 4.0, timeout: float = 30.0):
+        self.min_gap = 1.0 / max(rps_per_host, 0.1)
+        self._last: dict[str, float] = {}
+        self._lock = threading.Lock()
+        self.client = httpx.Client(timeout=timeout, follow_redirects=True,
+                                   headers={"User-Agent": USER_AGENT, "Accept": "application/json, */*"})
+
+    def _wait(self, url: str, min_gap: float | None = None) -> None:
+        host = urlparse(url).netloc
+        gap = self.min_gap if min_gap is None else min_gap
+        with self._lock:
+            now = time.monotonic()
+            wait = self._last.get(host, 0) + gap - now
+            self._last[host] = max(now, self._last.get(host, 0) + gap)
+        if wait > 0:
+            time.sleep(wait)
+
+    def request(self, method: str, url: str, *, retries: int = 3, min_gap: float | None = None,
+                **kw: Any) -> httpx.Response:
+        last_exc: Exception | None = None
+        for i in range(retries):
+            self._wait(url, min_gap)
+            try:
+                r = self.client.request(method, url, **kw)
+                if r.status_code in (429, 500, 502, 503, 504):
+                    ra = r.headers.get("retry-after")
+                    time.sleep(min(float(ra) if ra and ra.isdigit() else 2 ** (i + 1), 60))
+                    last_exc = httpx.HTTPStatusError(f"HTTP {r.status_code}", request=r.request, response=r)
+                    continue
+                return r
+            except (httpx.TransportError,) as e:
+                last_exc = e
+                time.sleep(2 ** (i + 1))
+        raise last_exc or RuntimeError("request failed")
+
+    def get_json(self, url: str, **kw: Any) -> Any:
+        r = self.request("GET", url, **kw)
+        r.raise_for_status()
+        return r.json()
+
+    def post_json(self, url: str, json: Any, **kw: Any) -> Any:
+        r = self.request("POST", url, json=json, **kw)
+        r.raise_for_status()
+        return r.json()
+
+    def get_text(self, url: str, **kw: Any) -> str:
+        r = self.request("GET", url, **kw)
+        r.raise_for_status()
+        return r.text
+
+
+_TAG = re.compile(r"<[^>]+>")
+_BLOCK = re.compile(r"</?(p|div|br|li|ul|ol|h[1-6]|tr|section)[^>]*>", re.I)
+
+
+def html_to_text(s: str | None) -> str:
+    if not s:
+        return ""
+    s = html.unescape(s)  # Greenhouse double-escapes content
+    s = _BLOCK.sub("\n", s)
+    s = _TAG.sub("", s)
+    s = html.unescape(s)
+    s = re.sub(r"[ \t\r\f\v]+", " ", s)
+    s = re.sub(r"\n\s*\n+", "\n\n", s)
+    return s.strip()

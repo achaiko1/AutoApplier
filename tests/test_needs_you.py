@@ -1,0 +1,144 @@
+"""Rules that keep applications out of Needs you (2026-12-11)."""
+import time
+
+from job_agent.profile.answers import AnswerEngine, Field, JobContext, Unresolved
+
+CTX = JobContext(company="ExampleCo", title="Software Engineer", location="New York, NY", description="")
+
+
+def res(p, label, type="text", options=(), required=True):
+    return AnswerEngine(p).resolve(Field(key="q", label=label, type=type, required=required, options=list(options)), CTX)
+
+
+def _ended(profile):
+    p = profile.model_copy(deep=True)
+    p.experience[0].end = "2025-08"
+    return p
+
+
+def test_current_company_not_employed(profile):
+    p = _ended(profile)
+    assert res(p, "Current company").value == "Not currently employed"
+    assert res(p, "Current Company", required=False).value is None
+    assert res(p, "Current or most recent employer").value == p.experience[0].company
+    assert res(p, "Current employer", type="select", options=["Select", "Unemployed", "Other"]).value == "Unemployed"
+    assert res(p, "Current job title").value == "Not currently employed"
+
+
+def test_current_company_when_employed(profile):
+    p = profile.model_copy(deep=True)
+    p.experience[0].end = "Present"
+    assert res(p, "Current company").value == p.experience[0].company
+
+
+def test_eeo_answers(profile):
+    p = profile.model_copy(deep=True)
+    p.eeo_policy = "answers"
+    p.eeo_answers = {"race": "Two or more races", "race_multi": [r"^white\b"], "race_fallback": "White", "disability": "Yes"}
+    race = res(p, "Race", type="select", options=["White", "Two or More Races", "Decline to self-identify"])
+    assert race.value == "Two or More Races"
+    assert res(p, "Race", type="select", options=["Asian", "White", "Decline"]).value == "White"
+    dis = res(p, "Disability Status", type="select",
+              options=["Yes, I have a disability (or previously had a disability)",
+                       "No, I do not have a disability and have not had one in the past", "I do not want to answer"])
+    assert dis.value.startswith("Yes")
+    acc = res(p, "Do you need an accommodation for a disability during interviews?", type="select",
+              options=["Yes", "No", "Prefer not to say"], required=False)
+    assert acc.value != "Yes"
+
+
+def test_open_question_with_related_to_is_generated(profile):
+    eng = AnswerEngine(profile, generator=lambda f, c, p: "My internship work.")
+    r = eng.resolve(Field(key="q", label="Describe a relatively complex project related to distributed systems",
+                          type="textarea", required=True), CTX)
+    assert not isinstance(r, Unresolved) and r.value == "My internship work."
+
+
+def test_update_drain_stops_new_applications(data_dir):
+    from job_agent.config import data_dir as dd
+    from job_agent.pipeline import update_pending
+    assert not update_pending()
+    (dd() / "update.drain").write_text("x")
+    assert update_pending()
+
+
+def test_area_order():
+    import yaml
+    from job_agent.config import Settings, TEMPLATE_DIR
+    from job_agent.qualify.geo import Geocoder, evaluate_location
+    st = Settings.model_validate(yaml.safe_load((TEMPLATE_DIR / "settings.default.yaml").read_text()))
+    g = Geocoder()
+    rank = lambda loc: evaluate_location(loc, None, "", st.location, g).rank
+    assert rank("SoHo, New York, NY") == 1 and rank("Tribeca, NY") == 1
+    assert rank("New York, NY") == 2 and rank("Upper West Side, NY") == 2
+    assert rank("Hoboken, NJ") == 3 and rank("Jersey City, NJ") == 3
+    assert rank("Paramus, NJ") == 4
+    assert rank("Remote - United States") == 5
+    assert rank("Newark, NJ") == 6
+
+
+def test_diagnose_runs(data_dir, capsys):
+    from job_agent.db import DB
+    from job_agent.__main__ import cmd_diagnose
+    DB().log("apply", "hello")
+    cmd_diagnose()
+    assert "hello" in capsys.readouterr().out
+
+
+def test_graduation_and_student_and_affiliation(profile):
+    p = profile.model_copy(deep=True)
+    p.education[0].graduation = "2026-05"
+    assert res(p, "Are you currently pursuing a degree?", type="select", options=["Yes", "No"]).value == "No"
+    assert res(p, "When do you graduate?").value == "May 2026"
+    assert res(p, "Expected graduation date", type="select", options=["Dec 2025", "May 2026", "Dec 2026"]).value == "May 2026"
+    assert res(p, "Graduation year").value == "2026"
+    assert res(p, "Will you graduate by December 2026?", type="select", options=["Yes", "No"]).value == "Yes"
+    assert res(p, "Have you previously been employed by ExampleCo or any of its subsidiaries?", type="select",
+               options=["Yes", "No"]).value == "No"
+    assert res(p, "Do you have a previous affiliation with ExampleCo?", type="select", options=["Yes", "No"]).value == "No"
+
+
+def test_ai_fallback_for_typed_fields(profile):
+    eng = AnswerEngine(profile, generator=lambda f, c, p: "2")
+    r = eng.resolve(Field(key="q", label="Number of hackathons attended", type="number", required=True), CTX)
+    assert r.value == "2"
+
+
+def test_field_mapping_fixes(profile):
+    p = profile.model_copy(deep=True)
+    p.state = "NJ"
+    p.education[0].start = "2022-09"
+    p.education[0].graduation = "2026-05"
+    assert res(p, "State", type="select", options=["New Jersey", "New York"]).value == "New Jersey"
+    assert res(p, "Country Phone Code", type="select",
+               options=["Canada (+1)", "United States (+1)", "India (+91)"]).value == "United States (+1)"
+    assert res(p, "Are you a previous Employee of PayPal or any of its subsidiaries?", type="select",
+               options=["Yes", "No"]).value == "No"
+    uni = res(p, "Which university are you currently attending or did you last attend?", type="text")
+    assert uni.value == p.education[0].school
+    assert res(p, "Year of High School Graduation").value == "2022"
+    assert res(p, "Which HRT office listed in the job posting are you applying to?", type="select",
+               options=["London", "New York", "Singapore"]).value == "New York"
+    assert res(p, "Do you opt-in to receive WhatsApp messages from Stripe Recruiting?", type="select",
+               options=["Yes", "No"]).value == "No"
+    assert res(p, "Please select the region you are currently located in", type="select",
+               options=["EMEA", "North America", "APAC"]).value == "North America"
+    assert isinstance(res(p, "Have you served in the military?", type="select", options=["Yes", "No"]), Unresolved)
+    p.disclosures["military_service"] = {"answer": False, "confirmed": True}
+    assert res(p, "Have you served in the military?", type="select", options=["Yes", "No"]).value == "No"
+
+
+def test_clearance_eligible_lets_obtainable_clearance_roles_in(profile):
+    from job_agent.config import SenioritySettings
+    from job_agent.qualify.eligibility import evaluate
+    from job_agent.qualify.titles import TitleMatcher
+    tm = TitleMatcher()
+    obtain = "Entry level role. Must be able to obtain a Secret clearance; clearance required within 6 months."
+    active = "Entry level role. Active TS/SCI clearance required."
+    p = profile.model_copy(deep=True)
+    p.security_clearance = None
+    ev = lambda d, pr: evaluate("Software Engineer", tm.match("Software Engineer"), d, None, SenioritySettings(), pr)
+    assert any("clearance" in r for r in ev(obtain, p).reasons)
+    p.disclosures["clearance_eligible"] = {"answer": True, "confirmed": True}
+    assert not any("clearance" in r for r in ev(obtain, p).reasons)
+    assert any("clearance" in r for r in ev(active, p).reasons)

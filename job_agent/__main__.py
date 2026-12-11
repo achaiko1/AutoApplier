@@ -1,0 +1,359 @@
+"""Command line interface:  python -m job_agent <command>
+
+  serve                  dashboard + continuous scheduler (the normal way to run it)
+  setup                  one-time onboarding questionnaire (missing facts and disclosures)
+  resume add FILE        upload a resume version (PDF/DOCX/TXT)
+  discover [--source X]  run discovery once
+  qualify                qualify discovered jobs
+  run [--dry-run|--live] [--limit N]   process the application queue once
+  sync                   mirror the tracker to Google Sheets (or CSV)
+  review                 list applications waiting on an answer from you
+  status                 counts and recent activity
+  start | pause | stop   control the continuous scheduler
+  live on|off            enable/disable real submissions
+  sources [--markdown]   list every source and its integration status
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import re
+import sys
+from pathlib import Path
+
+from .config import ConfigStore, data_dir, load_dotenv
+
+
+def _setup_logging() -> None:
+    from logging.handlers import RotatingFileHandler
+    handlers: list[logging.Handler] = [RotatingFileHandler(data_dir() / "logs" / "job_agent.log", maxBytes=5_000_000,
+                                                           backupCount=5, encoding="utf-8")]
+    if sys.stderr is not None:  # pythonw.exe (Windows background start) has no console
+        handlers.append(logging.StreamHandler())
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", handlers=handlers)
+
+
+def cmd_setup(store: ConfigStore) -> None:
+    p = store.profile()
+    print("One-time setup. Press Enter to keep the current value. Answers are stored only in data/.")
+    for attr, q in [("first_name", "First name"), ("last_name", "Last name"), ("email", "Email"), ("phone", "Phone"),
+                    ("city", "City you live in now"), ("state", "State (2 letters)"), ("postal_code", "ZIP code"),
+                    ("linkedin", "LinkedIn URL"), ("github", "GitHub URL"), ("website", "Portfolio URL")]:
+        cur = getattr(p, attr)
+        v = input(f"{q} [{cur}]: ").strip()
+        if v:
+            setattr(p, attr, v)
+    yn = lambda s: {"y": True, "yes": True, "n": False, "no": False}.get(s.strip().lower())
+    for attr, q in [("over_18", "Are you at least 18? (y/n)")]:
+        if getattr(p, attr) is None:
+            v = yn(input(q + " "))
+            if v is not None:
+                setattr(p, attr, v)
+    if p.professional_experience_years is None:
+        v = input("Years of full-time professional experience (e.g. 0, 0.5, 1): ").strip()
+        if v:
+            p.professional_experience_years = float(v)
+    for key, d in p.disclosures.items():
+        if d.get("confirmed"):
+            continue
+        v = input(f"{d.get('question', key)} (y/n, Enter to skip): ").strip().lower()
+        if v in ("y", "yes", "n", "no"):
+            d["answer"] = v.startswith("y")
+            d["confirmed"] = True
+    store.save_profile(p)
+    print("Saved to", store.profile_path)
+
+
+def cmd_sources(markdown: bool) -> None:
+    from .sources.catalog import CATALOG
+    from .sources import REGISTRY
+    if markdown:
+        print("| Source | Category | Status | Adapter | Applications | Notes |\n|---|---|---|---|---|---|")
+        for c in CATALOG:
+            print(f"| {c['name']} | {c['cat']} | {c['status']} | {c['adapter']} | {c['submit']} | {c['limit']} |")
+        return
+    for sid, cls in REGISTRY.items():
+        print(f"{sid:18} {cls.name}  needs={','.join(cls.requires_env) or '-'}")
+
+
+def _ensure_streams() -> None:
+    """pythonw.exe (the Windows background start) has no console: sys.stdout/stderr are None,
+    which crashes libraries that write to them or call isatty(). Send them to a log file."""
+    if sys.stdout is None or sys.stderr is None:
+        fh = open(data_dir() / "logs" / "console.log", "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = fh
+        if sys.stderr is None:
+            sys.stderr = fh
+
+
+def cmd_diagnose() -> None:
+    """What the agent is doing right now. Read-only: safe while the agent runs."""
+    import sqlite3
+    import datetime as dt
+    from .config import data_dir
+    path = data_dir() / "job_agent.db"
+    c = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=5)
+    c.row_factory = sqlite3.Row
+    now = dt.datetime.now(dt.timezone.utc)
+
+    def ago(ts):
+        try:
+            return f"{int((now - dt.datetime.fromisoformat(ts)).total_seconds() // 60)} min ago"
+        except Exception:
+            return str(ts)
+    print("== Being filled in right now ==")
+    rows = c.execute("SELECT a.started_at, j.company, j.title FROM attempts a JOIN jobs j ON j.id=a.job_id "
+                     "WHERE a.finished_at IS NULL ORDER BY a.id DESC LIMIT 8").fetchall()
+    for r in rows:
+        print(f"  started {ago(r['started_at'])}: {r['company']} | {(r['title'] or '')[:60]}")
+    if not rows:
+        print("  nothing")
+    print("\n== Last 20 results ==")
+    for r in c.execute("SELECT a.finished_at, a.status, a.reason, j.company FROM attempts a JOIN jobs j ON j.id=a.job_id "
+                       "WHERE a.finished_at IS NOT NULL ORDER BY a.id DESC LIMIT 20"):
+        print(f"  {ago(r['finished_at'])}: {r['status']} | {r['company']} | {(r['reason'] or '')[:110]}")
+    print("\n== Jobs by status ==")
+    for r in c.execute("SELECT status, count(*) n FROM jobs WHERE duplicate_of IS NULL GROUP BY status ORDER BY n DESC"):
+        print(f"  {r['status']}: {r['n']}")
+    import json as _json
+    from collections import Counter
+    try:
+        floor = ConfigStore().settings().match.min_apply
+    except Exception:
+        floor = 50
+    q = c.execute("SELECT "
+                  "sum(json_extract(match_detail,'$.deep.score') >= ?), "
+                  "sum(json_extract(match_detail,'$.deep') IS NULL), "
+                  "sum(json_extract(match_detail,'$.deep.score') < ?) "
+                  "FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL", (floor, floor)).fetchone()
+    print(f"\n== Queue ==\n  ready to send (scored {floor:g}+): {q[0] or 0}\n  not scored yet (scored just before "
+          f"applying): {q[1] or 0}\n  scored below {floor:g} (not sent): {q[2] or 0}")
+    qs, why = Counter(), {}
+    for r in c.execute("SELECT a.questions FROM jobs j JOIN attempts a ON a.id=(SELECT max(id) FROM attempts WHERE "
+                       "job_id=j.id) WHERE j.status='NEEDS_REVIEW'"):
+        for x in _json.loads(r[0] or "[]"):
+            lab = (x.get("label") or "")[:90]
+            qs[lab] += 1
+            why[lab] = x.get("reason") or ""
+    if qs:
+        print("\n== Questions holding Needs you ==")
+        for lab, n in qs.most_common(25):
+            print(f"  {n} x {lab}   [{why[lab][:60]}]")
+    print("\n== Last 15 agent events ==")
+    for r in c.execute("SELECT ts, level, kind, message FROM events ORDER BY id DESC LIMIT 15"):
+        print(f"  {ago(r['ts'])} [{r['level']}/{r['kind']}] {(r['message'] or '')[:150]}")
+    print("\n== Last 24 hours ==")
+    since = (now - dt.timedelta(hours=24)).isoformat()
+    tot = {"tries": 0, "sent": 0, "bot": 0}
+    for r in c.execute("SELECT COALESCE(j.ats,'other') ats, count(*) n, sum(a.status='SUBMITTED_CONFIRMED') sent, "
+                       "sum(a.status='BLOCKED' AND (a.reason LIKE '%CAPTCHA%' OR a.reason LIKE '%bot check%')) bot, "
+                       "sum(a.status='NEEDS_REVIEW') rev FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE "
+                       "a.started_at>=? AND a.finished_at IS NOT NULL GROUP BY 1 ORDER BY n DESC", (since,)):
+        tot["tries"] += r["n"]; tot["sent"] += r["sent"] or 0; tot["bot"] += r["bot"] or 0
+        print(f"  {r['ats']}: {r['n']} tries, {r['sent'] or 0} sent, {r['bot'] or 0} bot checks "
+              f"({round(100 * (r['bot'] or 0) / r['n'])}%), {r['rev'] or 0} need you")
+    print(f"  total: {tot['tries']} tries, {tot['sent']} sent ({tot['sent'] / 24:.1f}/hour), {tot['bot']} bot checks")
+    try:
+        from .usage import today as _today
+        calls = _today()["day"].get("calls", 0)
+        sent_today = c.execute("SELECT count(*) FROM jobs WHERE status='SUBMITTED_CONFIRMED' AND applied_at>=?",
+                               (now.replace(hour=0, minute=0, second=0).isoformat(),)).fetchone()[0]
+        print(f"  AI calls today: {calls}" + (f" ({calls / sent_today:.1f} per sent application)" if sent_today else ""))
+    except Exception:
+        pass
+    print("\n== Sources (last run) ==")
+    print(f"  SerpApi key loaded: {'yes' if os.environ.get('SERPAPI_API_KEY') else 'NO (add SERPAPI_API_KEY to .env)'}")
+    for r in c.execute("SELECT s.source, s.started_at, s.found, s.new, s.error FROM source_runs s JOIN "
+                       "(SELECT source, max(id) id FROM source_runs GROUP BY source) m ON m.id=s.id ORDER BY s.source"):
+        print(f"  {r['source']}: {ago(r['started_at'])}, {r['found']} found, {r['new']} new"
+              + (f", error: {r['error'][:80]}" if r['error'] else ""))
+    try:
+        last = _json.loads((c.execute("SELECT value FROM state WHERE key='last_cycle'").fetchone() or ["{}"])[0])
+        for sid, v in ((last.get("summary") or {}).get("discover") or {}).items():
+            if isinstance(v, dict) and v.get("skipped"):
+                print(f"  {sid}: skipped ({v['skipped']})")
+    except Exception:
+        pass
+    print("\n== Why postings were rejected (top 12) ==")
+    rc = Counter()
+    for r in c.execute("SELECT blocker FROM jobs WHERE status='REJECTED' AND duplicate_of IS NULL"):
+        for part in (r[0] or "other").split("; "):
+            rc[re.sub(r"\d+", "N", part.split(":")[0])[:70]] += 1
+    for k, n in rc.most_common(12):
+        print(f"  {n} x {k}")
+    for f in ("update.drain", "logs/update.lock"):
+        if (data_dir() / f).exists():
+            print(f"\nnote: {f} exists (an update is in progress or was interrupted)")
+
+
+def main(argv: list[str] | None = None) -> int:
+    load_dotenv()
+    _ensure_streams()
+    ap = argparse.ArgumentParser(prog="job_agent", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("serve"); s.add_argument("--host", default="127.0.0.1"); s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--no-scheduler", action="store_true")
+    sub.add_parser("setup")
+    r = sub.add_parser("resume"); r.add_argument("action", choices=["add"]); r.add_argument("file"); r.add_argument("--label", default="default")
+    d = sub.add_parser("discover"); d.add_argument("--source", action="append")
+    sub.add_parser("qualify")
+    run = sub.add_parser("run"); g = run.add_mutually_exclusive_group(); g.add_argument("--dry-run", action="store_true")
+    g.add_argument("--live", action="store_true"); run.add_argument("--limit", type=int, default=5)
+    sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test"); sub.add_parser("gmail-test")
+    gl = sub.add_parser("google-login"); gl.add_argument("--no-gmail", action="store_true")
+    sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("gmail-filters"); sub.add_parser("diagnose")
+    rp = sub.add_parser("report"); rp.add_argument("--days", type=int, default=2)
+    for c in ("start", "pause", "stop"):
+        sub.add_parser(c)
+    lv = sub.add_parser("live"); lv.add_argument("onoff", choices=["on", "off"])
+    so = sub.add_parser("sources"); so.add_argument("--markdown", action="store_true")
+    a = ap.parse_args(argv)
+
+    _setup_logging()
+    store = ConfigStore()
+    if a.cmd == "setup":
+        cmd_setup(store); return 0
+    if a.cmd == "sources":
+        cmd_sources(a.markdown); return 0
+    if a.cmd == "diagnose":
+        cmd_diagnose(); return 0
+    if a.cmd == "resume":
+        from .profile.resume import add_resume
+        rv = add_resume(store, Path(a.file), a.label)
+        print("added resume", rv.id, rv.filename); return 0
+
+    from .pipeline import Pipeline
+    p = Pipeline(store)
+    if a.cmd == "serve":
+        from .web.app import run_server
+        run_server(p, a.host, a.port, scheduler=not a.no_scheduler); return 0
+    if a.cmd == "discover":
+        print(json.dumps(p.discover(a.source), indent=1)); return 0
+    if a.cmd == "qualify":
+        print(json.dumps(p.qualify(), indent=1)); return 0
+    if a.cmd == "run":
+        live = True if a.live else False
+        if live and not p.settings.live_mode:
+            print("Live mode is off. Enable it first with: python -m job_agent live on"); return 2
+        p.db.recover_interrupted()
+        print(json.dumps(p.run_applications(a.limit, live=live), indent=1)); return 0
+    if a.cmd == "sync":
+        print(json.dumps(p.sync(), indent=1)); return 0
+    if a.cmd == "review":
+        for r in p.db.q("SELECT j.id, j.company, j.title, a.questions FROM jobs j JOIN attempts a ON a.id ="
+                        " (SELECT max(id) FROM attempts WHERE job_id=j.id) WHERE j.status='NEEDS_REVIEW'"):
+            print(f"APP-{r['id']:06d} {r['company']} | {r['title']}")
+            for q in json.loads(r["questions"] or "[]"):
+                print("   -", q.get("label"), "->", q.get("reason"))
+        return 0
+    if a.cmd == "status":
+        for r in p.db.q("SELECT status, count(*) n FROM jobs GROUP BY status ORDER BY n DESC"):
+            print(f"{r['status']:22} {r['n']}")
+        print("state:", p.state(), "| live:", p.settings.live_mode, "| submitted today:", p.submitted_today())
+        from .profile.llm import limit_state
+        from .usage import today
+        from .profile.llm import LLM
+        lim = LLM().waiting() or {}
+        print("AI backend:", p.settings.llm.backend, "| calls today:", today()["day"].get("calls", 0),
+              "| API $ today:", today()["day"].get("usd", 0.0),
+              f"| waiting for limit reset until {lim['until']}" if lim else "")
+        return 0
+    if a.cmd == "google-login":
+        from .tracking.google_setup import login
+        info = login(p.settings.sheets_spreadsheet_name, gmail=not a.no_gmail)
+        print("Google connected. Building the tracker tabs...")
+        if "gmail" in info:
+            print("Gmail (read-only, for verification codes and job alerts):", info["gmail"])
+        print(p.sync())
+        print("Your tracker:", info["sheet_url"])
+        print("Restart the agent so it picks this up:  Stop-ScheduledTask JobAgent; Start-ScheduledTask JobAgent")
+        return 0
+    if a.cmd == "idle":  # exit 0 when no application is being filled in (used by the auto-updater)
+        from .db import iso as _iso
+        from .models import utcnow as _now
+        from datetime import timedelta as _td
+        busy = p.db.one("SELECT count(*) FROM attempts WHERE finished_at IS NULL AND started_at>=?",
+                        (_iso(_now() - _td(minutes=20)),))[0]
+        print("busy" if busy else "idle")
+        return 1 if busy else 0
+    if a.cmd == "report":
+        import json as _j
+        from pathlib import Path as _P
+        from .db import iso as _iso
+        from .models import utcnow as _now
+        from datetime import timedelta as _td
+        print(f"Live applications in the last {a.days} day(s):\n")
+        rows = p.db.q("SELECT j.*, (SELECT max(started_at) FROM attempts t WHERE t.job_id=j.id AND t.mode='live') AS live_at "
+                      "FROM jobs j WHERE j.id IN (SELECT job_id FROM attempts WHERE mode='live' AND started_at>=?) "
+                      "ORDER BY live_at", (_iso(_now() - _td(days=a.days)),))
+        for r in rows:
+            sd = _j.loads(r["score_detail"] or "{}")
+            sd = {**sd, **(sd.get("components") or {})}
+            pv = _j.loads(r["provenance"] or "{}")
+            tj = _P(r["resume_path"]).with_suffix(".json") if r["resume_path"] else None
+            tinfo = _j.loads(tj.read_text(encoding="utf-8")) if tj and tj.exists() else {}
+            print(f"- {r['company']} | {r['title']} | {r['location']}")
+            print(f"    status: {r['status']}  {('(' + (r['blocker'] or '')[:150] + ')') if r['blocker'] else ''}")
+            print(f"    level: {r['seniority']}, required years in posting: {sd.get('min_years')}, "
+                  f"salary: {r['salary'] or 'not listed'}, score {r['score']}, skills matched: {', '.join(sd.get('skills_matched') or [])}")
+            ch = tinfo.get("changes") or []
+            made = [c for c in ch if not c.startswith("kept original")]
+            print(f"    resume: {r['resume_version'] or '-'}; tailoring: {tinfo.get('method', 'none')}, "
+                  f"{len(made)} edit(s){': ' + '; '.join(made[:6]) if made else ''}"
+                  f"{f' ({len(ch) - len(made)} rewrite(s) rejected by the fact check)' if len(ch) > len(made) else ''}")
+            n_att = p.db.one("SELECT count(*) FROM attempts WHERE job_id=? AND mode='live' AND submit_clicked=1", (r["id"],))[0]
+            print(f"    submit clicked {n_att} time(s)")
+            if pv.get("fit"):
+                print(f"    fit check: {pv['fit']}")
+            print(f"    confirmation: {(r['confirmation'] or '-')[:150]}")
+        queued = p.db.one("SELECT count(*) FROM jobs WHERE status='QUALIFIED'")[0]
+        print(f"\n{len(rows)} application(s). Queue: {queued}")
+        return 0
+    if a.cmd == "gmail-test":
+        from .tracking.google_setup import check_gmail
+        res = check_gmail()
+        print("Gmail:", res)
+        return 0 if res == "ok" else 1
+    if a.cmd == "accounts":
+        from .accounts import Accounts, store_kind
+        print("Passwords are kept in:", store_kind())
+        for acc in Accounts(p.db).list():
+            print(f"{acc['host']:40} {acc['username']:30} {acc.get('companies') or ''}")
+        print("Show a password in the dashboard (Accounts tab).")
+        return 0
+    if a.cmd == "gmail-filters":
+        from .tracking.gmail_filters import setup
+        print("A Google sign-in page opens: allow it once (this access is used now and not saved).")
+        for r in setup():
+            print(f"{r['label']}: filter {r['filter']}, {r['moved_from_inbox']} existing emails moved out of the inbox")
+        return 0
+    if a.cmd == "ai-test":
+        from .profile.llm import LLM, clear_limit
+        clear_limit()
+        llm = LLM()
+        if not llm.configured:
+            print(f"AI backend '{p.settings.llm.backend}' is not usable (set llm.backend in settings; "
+                  "claude_code needs the `claude` CLI signed in, api needs ANTHROPIC_API_KEY)"); return 1
+        print("Claude:", llm.call("Reply with the single word OK.", max_tokens=20) or "no answer (see log / limit state)")
+        if llm.fallback is not None:
+            fb = llm.fallback
+            try:
+                print("ChatGPT fallback (Codex CLI):", fb.call("Reply with the single word OK.", 20, "low", None)
+                      or "no answer (run `codex login` and sign in with ChatGPT)")
+            except Exception as e:
+                print("ChatGPT fallback (Codex CLI):", str(e)[:200])
+        elif p.settings.llm.fallback == "codex":
+            print("ChatGPT fallback: Codex CLI not found (install: npm install -g @openai/codex, then `codex login`)")
+        return 0
+    if a.cmd in ("start", "pause", "stop"):
+        p.set_state({"start": "running", "pause": "paused", "stop": "stopped"}[a.cmd]); print("ok"); return 0
+    if a.cmd == "live":
+        (p.enable_live() if a.onoff == "on" else p.disable_live()); print("live mode", a.onoff); return 0
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

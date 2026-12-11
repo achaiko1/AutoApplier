@@ -1,0 +1,11 @@
+# Employer AI/automation guidelines that forms link to instead of quoting.
+# `text` is quoted from the employer's own page; the attestation checker derives restrictions
+# from this wording only. Keys are company names or ATS board slugs.
+anthropic:
+  url: https://www.anthropic.com/candidate-ai-guidance
+  checked: 2026-12-10
+  text: >
+    When applying (resume and application questions): Please create your first draft yourself, then use
+    Claude to refine it. We want to see your real experience, but Claude can polish how you communicate
+    about your work. Using Claude to create experiences is not allowed, for example having Claude write
+    your answers to the application questions. You may use Claude to refine and strengthen your application.
