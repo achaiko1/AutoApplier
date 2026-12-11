@@ -23,9 +23,14 @@ RULES = [
      'subject:("security code" OR "verification code" OR "verify your email" OR "confirm your email" OR passcode '
      'OR "one-time code" OR "one time code") ' + KEEP_HUMAN),
     ("Applications sent",
-     '("thank you for applying" OR "thanks for applying" OR "application received" OR "received your application" '
-     'OR "thank you for your application" OR "application was submitted" OR "application has been submitted") '
-     + KEEP_HUMAN),
+     # automatic receipts: from a no-reply address with an application subject. Judged on the subject, so
+     # "we'll reach out about next steps" in the body doesn't keep a receipt in the inbox, while an interview
+     # invite ("Interview availability ...") stays.
+     'from:(no-reply OR noreply OR "do-not-reply" OR donotreply OR "no_reply") '
+     'subject:("thank you for applying" OR "thanks for applying" OR "application received" OR "your application" '
+     'OR "application for" OR "application to" OR "we\'ve got it" OR "thank you for your application" '
+     'OR "thanks for your application" OR "application submitted") '
+     '-subject:(interview OR schedule OR scheduling OR availability OR "next steps" OR invitation OR assessment)'),
 ]
 
 
@@ -60,9 +65,15 @@ def _label_id(s, name: str) -> str:
 
 
 def _ensure_filter(s, query: str, label_id: str) -> str:
+    found = False
     for f in _json(s.get(f"{API}/settings/filters", timeout=30)).get("filter", []):
-        if (f.get("criteria") or {}).get("query") == query:
-            return "already there"
+        q = (f.get("criteria") or {}).get("query")
+        if q == query:
+            found = True
+        elif label_id in ((f.get("action") or {}).get("addLabelIds") or []):
+            _json(s.delete(f"{API}/settings/filters/{f['id']}", timeout=30))  # an older version of this filter
+    if found:
+        return "already there"
     body = {"criteria": {"query": query}, "action": {"addLabelIds": [label_id], "removeLabelIds": ["INBOX"]}}
     r = s.post(f"{API}/settings/filters", json=body, timeout=30)
     r.raise_for_status()
