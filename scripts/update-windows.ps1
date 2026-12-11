@@ -53,6 +53,8 @@ try {
   $old = (RunGit rev-parse HEAD).Trim()
   $new = (RunGit rev-parse origin/main).Trim()
   if ($old -eq $new -and -not $Force) { exit 0 }
+  $agentTask = Get-ScheduledTask -TaskName "JobAgent" -ErrorAction SilentlyContinue
+  $agentOff = (Test-Path (Join-Path $Root "data\KILL")) -or -not $agentTask -or $agentTask.State -eq "Disabled"
   if ((RunGit status --porcelain --untracked-files=no).Trim()) {
     Say "local code changes found; not updating automatically (run: git status)"; exit 1
   }
@@ -86,6 +88,7 @@ try {
   if ($LASTEXITCODE -ne 0) { Say ($tests.Trim().Split("`n") | Select-Object -Last 3 | Out-String); throw "tests failed" }
 
   Remove-Item -Path $Drain -ErrorAction SilentlyContinue
+  if ($agentOff) { Say "updated to $($new.Substring(0,7)); the agent is turned off, so it was left off"; exit 0 }
   Stop-ScheduledTask -TaskName "JobAgent" -ErrorAction SilentlyContinue
   Start-Sleep -Seconds 3
   Start-ScheduledTask -TaskName "JobAgent"
@@ -103,9 +106,11 @@ catch {
   if ($old) {
     RunGit reset --hard --quiet $old | Out-Null
     if ($depsChanged) { & $VPy -m pip install --quiet --disable-pip-version-check -e . 2>&1 | Out-Null }
-    Stop-ScheduledTask -TaskName "JobAgent" -ErrorAction SilentlyContinue
-    Start-Sleep -Seconds 3
-    Start-ScheduledTask -TaskName "JobAgent"
+    if (-not $agentOff) {
+      Stop-ScheduledTask -TaskName "JobAgent" -ErrorAction SilentlyContinue
+      Start-Sleep -Seconds 3
+      Start-ScheduledTask -TaskName "JobAgent"
+    }
     Say "rolled back to $($old.Substring(0,7))"
   }
   exit 1
