@@ -505,6 +505,7 @@ class Pipeline:
                                      "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at>=?",
                                      (r["company"], iso(utcnow() - timedelta(hours=24))))[0]
                 if per_co >= s.rate_limits.per_company_daily:
+                    bump("company_daily_cap")
                     return "next"
                 cap = yearly_cap(r["description"] or "")
                 if cap is not None:
