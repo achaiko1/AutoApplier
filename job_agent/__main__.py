@@ -165,6 +165,33 @@ def cmd_diagnose() -> None:
                   "FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL", (floor, floor)).fetchone()
     print(f"\n== Queue ==\n  ready to send (scored {floor:g}+): {q[0] or 0}\n  not scored yet (scored just before "
           f"applying): {q[1] or 0}\n  scored below {floor:g} (not sent): {q[2] or 0}")
+    try:  # why ready jobs aren't starting
+        st = ConfigStore().settings()
+        now_iso = now.isoformat(timespec="seconds")
+        why = Counter()
+        sample = []
+        for r in c.execute("SELECT id, company, title, ats, attempts, not_before, "
+                           "json_extract(match_detail,'$.deep.score') ds, json_extract(match_detail,'$.deep.level') lvl "
+                           "FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL AND "
+                           "(json_extract(match_detail,'$.deep') IS NULL OR json_extract(match_detail,'$.deep.score') >= ?)",
+                           (floor,)):
+            per_co = c.execute("SELECT count(*) FROM jobs WHERE lower(company)=lower(?) AND status IN "
+                               "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at>=?",
+                               (r["company"], (now - dt.timedelta(hours=24)).isoformat(timespec="seconds"))).fetchone()[0]
+            if r["not_before"] and r["not_before"] > now_iso:
+                why["retry later (after a bot check or form error)"] += 1
+            elif per_co >= st.rate_limits.per_company_daily:
+                why[f"company already got {st.rate_limits.per_company_daily} today"] += 1
+            elif r["lvl"] in ("mid", "senior"):
+                why["judged not entry level"] += 1
+            else:
+                why["should start"] += 1
+                if len(sample) < 8:
+                    sample.append(f"    {r['ats'] or '-'} | {r['company']} | {r['title'][:50]} | tries {r['attempts'] or 0}")
+        print("  why ready jobs wait: " + (", ".join(f"{k}: {v}" for k, v in why.most_common()) or "none"))
+        print("\n".join(sample))
+    except Exception as e:
+        print(f"  queue check failed: {e}")
     qs, why = Counter(), {}
     for r in c.execute("SELECT a.questions FROM jobs j JOIN attempts a ON a.id=(SELECT max(id) FROM attempts WHERE "
                        "job_id=j.id) WHERE j.status='NEEDS_REVIEW'"):
