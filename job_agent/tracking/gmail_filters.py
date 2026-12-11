@@ -39,22 +39,28 @@ def _session():
     return AuthorizedSession(creds)
 
 
-def _label_id(s, name: str) -> str:
-    r = s.get(f"{API}/labels", timeout=30)
+def _json(r) -> dict:
+    """Gmail answers some calls with an empty body (e.g. listing filters when there are none)."""
     r.raise_for_status()
-    for lab in r.json().get("labels", []):
+    if not (r.content or b"").strip():
+        return {}
+    try:
+        return r.json()
+    except ValueError:
+        return {}
+
+
+def _label_id(s, name: str) -> str:
+    for lab in _json(s.get(f"{API}/labels", timeout=30)).get("labels", []):
         if lab["name"].lower() == name.lower():
             return lab["id"]
     r = s.post(f"{API}/labels", json={"name": name, "labelListVisibility": "labelShow",
                                        "messageListVisibility": "show"}, timeout=30)
-    r.raise_for_status()
-    return r.json()["id"]
+    return _json(r)["id"]
 
 
 def _ensure_filter(s, query: str, label_id: str) -> str:
-    r = s.get(f"{API}/settings/filters", timeout=30)
-    r.raise_for_status()
-    for f in r.json().get("filter", []):
+    for f in _json(s.get(f"{API}/settings/filters", timeout=30)).get("filter", []):
         if (f.get("criteria") or {}).get("query") == query:
             return "already there"
     body = {"criteria": {"query": query}, "action": {"addLabelIds": [label_id], "removeLabelIds": ["INBOX"]}}
@@ -70,9 +76,7 @@ def _apply_existing(s, query: str, label_id: str, limit: int = 5000) -> int:
         params = {"q": f"in:inbox {query}", "maxResults": 500}
         if token:
             params["pageToken"] = token
-        r = s.get(f"{API}/messages", params=params, timeout=30)
-        r.raise_for_status()
-        data = r.json()
+        data = _json(s.get(f"{API}/messages", params=params, timeout=30))
         ids += [m["id"] for m in data.get("messages", [])]
         token = data.get("nextPageToken")
         if not token:
