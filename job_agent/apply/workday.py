@@ -183,10 +183,8 @@ class WorkdayFlow:
         if re.search(r"(job|posting) (is )?(no longer|not) (available|open)|page (you.re looking for )?(doesn.t|does not) exist", body, re.I):
             return self._result(JobStatus.CLOSED, "Workday posting no longer available")
         if "/apply" not in p.url:
-            if not self._visible("adventureButton"):
+            if not self._open_apply():
                 return self._result(JobStatus.FAILED_RETRYABLE, "Workday Apply button not found")
-            self._click(self._aid("adventureButton"))
-            self._settle()
             if self._visible("applyManually"):
                 self._click(self._aid("applyManually"))
                 self._settle(2500)
@@ -194,6 +192,35 @@ class WorkdayFlow:
         if res is not None:
             return res
         return self._wizard()
+
+    def _open_apply(self) -> bool:
+        """Workday pages render slowly (more so with many browsers open): wait for the Apply button, then fall
+        back to any visible Apply button or link, then to the posting's own /apply address."""
+        p = self.page
+        try:
+            p.locator("[data-automation-id=adventureButton]").first.wait_for(state="visible", timeout=20000)
+        except Exception:
+            pass
+        if self._visible("adventureButton"):
+            self._click(self._aid("adventureButton"))
+            self._settle()
+            return True
+        for role in ("button", "link"):
+            try:
+                loc = p.get_by_role(role, name=re.compile(r"^\s*apply(\s+now)?\s*$", re.I)).first
+                if loc.count() and loc.is_visible():
+                    self._click(loc)
+                    self._settle()
+                    return True
+            except Exception:
+                pass
+        m = re.match(r"(https?://[^?#]+?/job/[^?#]+?)/?(?:[?#].*)?$", p.url)
+        if m:
+            p.goto(m.group(1) + "/apply", wait_until="domcontentloaded", timeout=60000)
+            self._settle(2500)
+            return "/apply" in p.url and not re.search(r"page (you.re looking for )?(doesn.t|does not) exist",
+                                                        self._body(), re.I)
+        return False
 
     # ------------------------------------------------------------------ account
     def _sign_in(self) -> Optional["ApplyResult"]:
