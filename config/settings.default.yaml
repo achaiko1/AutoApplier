@@ -383,7 +383,7 @@ sources:
       days: 3
 rate_limits:
   per_host_min_seconds: 45
-  per_company_daily: 3
+  per_company_daily: 5
   discovery_requests_per_second: 4
 timezone: America/New_York
 sheets_spreadsheet_name: SWE Application Tracker
