@@ -189,7 +189,8 @@
       <div><label class="f">Browsers applying at once</label><input id="sWorkers" type="number" min="1" max="8"></div>
       <div><label class="f">Application mode</label><select id="sMode"><option value="assisted">Assisted (AI where employers allow it)</option><option value="deterministic">Deterministic (never use AI for content)</option></select></div>
       <div><label class="f">AI writing</label><select id="sAi"><option value="none">Off (free: rule-based)</option><option value="claude_code">My Claude subscription (Claude Code)</option><option value="api">Anthropic API key (billed)</option></select></div>
-      <div><label class="f">When the Claude limit is hit</label><select id="sOnLimit"><option value="wait">Wait for reset</option><option value="fallback">Keep going without AI</option></select></div>
+      <div><label class="f">When Claude's limit is hit</label><select id="sFallback"><option value="codex">Switch to ChatGPT (Codex)</option><option value="none">Don't use ChatGPT</option></select></div>
+      <div><label class="f">When all AI is out of usage</label><select id="sOnLimit"><option value="wait">Wait for reset</option><option value="fallback">Keep going without AI</option></select></div>
       <div><label class="f">API $ / day cap</label><input id="sUsd" type="number" step="0.25"></div>
       <div><label class="f">SerpApi searches / day</label><input id="sSerp" type="number"></div>
     </div>
@@ -512,7 +513,7 @@ async function loadSearch() {
   const s = SETTINGS = await api("/api/settings");
   $("sLimit").value = s.daily_limit; $("sInterval").value = s.scan_interval_minutes; $("sThresh").value = s.auto_submit_threshold;
   $("sYears").value = s.seniority.max_required_years; $("sAge").value = s.freshness.max_age_days; $("sPerCo").value = s.rate_limits.per_company_daily; $("sWorkers").value = s.rate_limits.parallel_workers;
-  $("sMode").value = s.application_mode; $("sAi").value = s.llm.backend; $("sOnLimit").value = s.llm.on_limit;
+  $("sMode").value = s.application_mode; $("sAi").value = s.llm.backend; $("sOnLimit").value = s.llm.on_limit; $("sFallback").value = s.llm.fallback || "codex";
   $("sUsd").value = s.api_budget.anthropic_daily_usd; $("sSerp").value = s.api_budget.serpapi_daily_searches;
   $("sTailor").checked = s.tailor_resume; $("sIntern").checked = s.seniority.include_internships; $("sContract").checked = s.seniority.include_contract;
   $("sUnknown").checked = s.freshness.process_unknown_date; $("sExclude").value = (s.titles.exclude_keywords || []).join(", ");
@@ -522,7 +523,7 @@ async function saveSearch() {
   const s = SETTINGS;
   s.daily_limit = +$("sLimit").value; s.scan_interval_minutes = +$("sInterval").value; s.auto_submit_threshold = +$("sThresh").value;
   s.seniority.max_required_years = +$("sYears").value; s.freshness.max_age_days = +$("sAge").value; s.rate_limits.per_company_daily = +$("sPerCo").value; s.rate_limits.parallel_workers = Math.max(1, Math.min(8, +$("sWorkers").value || 1));
-  s.application_mode = $("sMode").value; s.llm.backend = $("sAi").value; s.llm.on_limit = $("sOnLimit").value;
+  s.application_mode = $("sMode").value; s.llm.backend = $("sAi").value; s.llm.on_limit = $("sOnLimit").value; s.llm.fallback = $("sFallback").value;
   s.api_budget.anthropic_daily_usd = +$("sUsd").value; s.api_budget.serpapi_daily_searches = +$("sSerp").value;
   s.tailor_resume = $("sTailor").checked; s.seniority.include_internships = $("sIntern").checked; s.seniority.include_contract = $("sContract").checked;
   s.freshness.process_unknown_date = $("sUnknown").checked;
