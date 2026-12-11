@@ -136,6 +136,7 @@ class Pipeline:
         self.store = store or ConfigStore()
         self._sync_lock = threading.Lock()
         self._attention_lock = threading.RLock()
+        self._qualify_lock = threading.Lock()
         self.db = db or DB()
         self.http = Http(rps_per_host=self.settings.rate_limits.discovery_requests_per_second)
         self.resolver = Resolver(self.http, self.store)
@@ -263,6 +264,14 @@ class Pipeline:
 
     # ------------------------------------------------------------------ qualification
     def qualify(self, limit: int = 5000) -> dict:
+        if not self._qualify_lock.acquire(blocking=False):
+            return {"qualified": 0, "note": "another qualify pass is running"}
+        try:
+            return self._qualify(limit)
+        finally:
+            self._qualify_lock.release()
+
+    def _qualify(self, limit: int) -> dict:
         s = self.settings
         prof = self.store.profile()
         q = Qualifier(s, prof, Geocoder(self.db, online=s.location.geocode_online, http=self.http))
@@ -355,7 +364,10 @@ class Pipeline:
             gate, gargs = " AND (match_score IS NULL OR match_score >= ?)", (m.fallback_quick_min,)
         return self.db.q(
             """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL
-               AND (not_before IS NULL OR not_before <= ?)""" + gate + (
+               AND (not_before IS NULL OR not_before <= ?)
+               AND lower(company) NOT IN (SELECT lower(company) FROM jobs WHERE status IN
+                   ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at >= ?
+                   GROUP BY lower(company) HAVING count(*) >= ?)""" + gate + (
                 " AND COALESCE(ats,'') NOT IN (" + ",".join("?" * len(skip_ats)) + ")" if skip_ats else "") + """ ORDER BY
                CASE WHEN COALESCE(attempts, 0) > 0 THEN 1 ELSE 0 END,""" + tier_case(m.tiers) + """,
                CASE WHEN posted_at IS NULL THEN 2
@@ -365,7 +377,8 @@ class Pipeline:
                     WHEN json_extract(score_detail,'$.components.min_years') <= 2 THEN 1 ELSE 2 END,
                COALESCE(json_extract(score_detail,'$.area_rank'), geo_priority * 10, 99),
                COALESCE(match_score, 0) DESC, score DESC LIMIT ?""",
-            (iso(utcnow()), *gargs, *skip_ats, iso(utcnow() - timedelta(hours=tiers[0])),
+            (iso(utcnow()), iso(utcnow() - timedelta(hours=24)), int(s.rate_limits.per_company_daily or 10 ** 6),
+             *gargs, *skip_ats, iso(utcnow() - timedelta(hours=tiers[0])),
              iso(utcnow() - timedelta(hours=tiers[1])), iso(utcnow() - timedelta(hours=tiers[2])), limit))
 
     # ------------------------------------------------------------ the candidate's daily allowance
@@ -668,6 +681,8 @@ class Pipeline:
                     pending.append(r)
 
         progress_at = [0.0]
+        qualify_at = [0.0]
+        qualify_lock = threading.Lock()
         idle = [time.time(), 0, 0.0]  # last time something started, attempts then, last forced scan
 
         def take():
@@ -713,6 +728,9 @@ class Pipeline:
                         return pending.pop(i)
                 if keep_going():
                     refill()  # nothing here can start now: look further down the queue (at most every 20 s)
+                if not pending and keep_going() and not busy_companies and time.time() - qualify_at[0] > 120:
+                    qualify_at[0] = time.time()
+                    return "qualify"  # the queue is dry: score found postings now instead of waiting for a scan
                 if not pending and keep_going():
                     return "wait"
                 return "wait" if pending and busy_companies else None
@@ -727,6 +745,20 @@ class Pipeline:
                             return
                         if r == "wait":
                             time.sleep(5 if not pending else 2)
+                            continue
+                        if r == "qualify":
+                            if qualify_lock.acquire(blocking=False):
+                                try:
+                                    q = self.qualify(limit=1500)
+                                    if q.get("qualified"):
+                                        self.db.log("apply", f"queue was empty: qualified {q['qualified']} found postings")
+                                    with lock:
+                                        last_refill[0] = 0
+                                        refill()
+                                except Exception as e:
+                                    log.warning("on-demand qualify failed: %s", e)
+                                finally:
+                                    qualify_lock.release()
                             continue
                         claimed: list = []
                         try:

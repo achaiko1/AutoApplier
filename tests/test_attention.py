@@ -108,3 +108,16 @@ def test_legal_ai_only_for_eligibility(profile):
     eng.resolve(Field(key="b", label="Have you ever been convicted of a felony?", type="select", required=True,
                       options=["Yes", "No"]), ctx)
     assert all("felony" not in s for s in seen)
+
+
+def test_capped_companies_leave_the_queue(profile, monkeypatch):
+    from job_agent.db import iso
+    from job_agent.models import utcnow
+    p, db = _pipe(profile, monkeypatch, lambda **k: None)
+    for i in range(3):
+        j = _job(db, f"Busy{i}")
+        db.x("UPDATE jobs SET company='Busy', status='SUBMITTED_CONFIRMED', applied_at=? WHERE id=?", (iso(utcnow()), j))
+    k = _job(db, "Busy3")
+    db.x("UPDATE jobs SET company='Busy' WHERE id=?", (k,))
+    free = _job(db, "Free")
+    assert [r["id"] for r in p.queue(10)] == [free]
