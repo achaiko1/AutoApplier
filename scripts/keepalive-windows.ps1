@@ -20,6 +20,11 @@ function Say($m) { $line = "{0} {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
 # keep the log small
 if ((Test-Path $Log) -and (Get-Item $Log).Length -gt 1MB) { Get-Content $Log -Tail 500 | Set-Content $Log -Encoding UTF8 }
 
+# you turned the agent off (KILL file, or the JobAgent task disabled): leave it off
+if (Test-Path (Join-Path $Root "data\KILL")) { exit 0 }
+$task = Get-ScheduledTask -TaskName "JobAgent" -ErrorAction SilentlyContinue
+if (-not $task -or $task.State -eq "Disabled") { exit 0 }
+
 # an update is running right now: it restarts the agent itself
 $Lock = Join-Path $LogDir "update.lock"
 if (Test-Path $Lock) {
