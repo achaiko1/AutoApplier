@@ -1135,6 +1135,9 @@ class Pipeline:
                 st.verification.max_tries = 2
             self.store.save_settings(st)
             self.db.set_state("attention_1211", self.park_over_allowance())
+        if not self.db.get_state("legal_ai_1211", False):
+            # eligibility answers from confirmed facts, citizenship follow-ups, About me: retry what waited on you
+            self.db.set_state("legal_ai_1211", {"requeued": self.requeue_reviews()})
         if not self.db.get_state("attention_off_1211", False):
             st = self.store.settings()  # the user: 10 a day is a goal, not a cap; never hold anything back
             st.attention_daily_max = 0
