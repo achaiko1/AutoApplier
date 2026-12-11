@@ -660,12 +660,21 @@ class Pipeline:
                     pending.append(r)
 
         progress_at = [0.0]
+        idle = [time.time(), 0, 0.0]  # last time something started, attempts then, last forced scan
 
         def take():
             """Next job whose company no other worker is applying to right now."""
             with lock:
                 if time.time() - progress_at[0] > 60:  # what the run is doing, for diagnose
                     progress_at[0] = time.time()
+                    if out["attempted"] != idle[1]:
+                        idle[:] = [time.time(), out["attempted"]]
+                    elif keep_going() and time.time() - idle[0] > 600 and time.time() - idle[2] > 900:
+                        # nothing started for 10 minutes: the queue is dry or held back, so scan now instead
+                        # of waiting for the next 30-minute scan
+                        idle[2] = time.time()
+                        self.db.set_state("next_cycle_at", iso(utcnow()))
+                        self.db.log("apply", "nothing to start for 10 minutes: scanning the boards now")
                     self.db.set_state("apply_progress", {"at": iso(utcnow()), **{k: v for k, v in out.items()
                                       if isinstance(v, (int, str))}, "pending": len(pending),
                                       "busy": len(busy_companies)})
