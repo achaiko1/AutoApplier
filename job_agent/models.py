@@ -26,6 +26,7 @@ class JobStatus(str, Enum):
     SKIPPED = "SKIPPED"
     CLOSED = "CLOSED"
     UNSUPPORTED = "UNSUPPORTED"  # no automated submitter for this site (discovery only)
+    PARKED = "PARKED"  # needs the candidate, but today's allowance is used: shown on a later day, best first
 
 
 TERMINAL = {
