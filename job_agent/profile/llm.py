@@ -412,6 +412,14 @@ class LLM:
     # --- tasks
     def generate(self, fld: Field, ctx: JobContext, p: Profile) -> Optional[str]:
         limit = f" Keep it under {fld.max_length} characters." if fld.max_length else " Keep it under 150 words."
+        if fld.type != "textarea" and not re.search(r"why|describe|tell us|explain|share|cover letter", fld.label, re.I):
+            # a one-line field: just the value a person would type
+            limit = (" This is a short form field: reply with only the value a person would type "
+                     "(a date like 'May 2026', a number, a name or a few words), nothing else.")
+            if fld.type == "date":
+                limit += " Format: YYYY-MM-DD."
+            if fld.type == "number":
+                limit += " Digits only."
         prompt = (f"<candidate_facts>{_facts(p)}</candidate_facts>\n"
                   f"<job_posting>Company: {ctx.company}\nTitle: {ctx.title}\nLocation: {ctx.location}\n"
                   f"{ctx.description[:8000]}</job_posting>\n"

@@ -155,20 +155,73 @@ def _disclosure(key: str):
 
 
 def _previous_employee(p: Profile, fld: Field, ctx: JobContext):
-    d = p.disclosures.get("previous_employers_complete") or {}
-    names = {norm_text(n) for n in p.previous_employers}
-    if norm_text(ctx.company) in names:
+    """Worked for / affiliated with this company before: yes only for an employer on the resume or the
+    confirmed list; otherwise no (the candidate's standing answer, 2026-12-11)."""
+    names = {norm_text(n) for n in p.previous_employers} | {norm_text(e.company) for e in p.experience if e.company}
+    co = norm_text(ctx.company)
+    if co and any(co == n or (len(co) > 3 and (co in n or n in co)) for n in names if n):
         return Answer(True, "profile:previous_employers")
-    if d.get("confirmed"):
-        return Answer(False, "profile:previous_employers")
-    return Unresolved("previous employer list not confirmed")
+    return Answer(False, "profile:previous_employers")
 
 
 def _applied_before(p: Profile, fld: Field, ctx: JobContext):
-    d = p.disclosures.get("previously_applied_policy") or {}
-    if not d.get("confirmed") or not d.get("answer"):
-        return Unresolved("'applied before' policy not confirmed")
+    # the tracker's history (applications sent and interviews logged for this company)
     return Answer(bool(ctx.applied_before), "tracker:history")
+
+
+def _graduated(p: Profile) -> Optional[bool]:
+    g = p.education[0].graduation if p.education else ""
+    m = re.match(r"(\d{4})-(\d{2})", g or "")
+    if not m:
+        return None
+    from datetime import date
+    return (int(m.group(1)), int(m.group(2))) <= (date.today().year, date.today().month)
+
+
+def _still_student(p: Profile, fld: Field, ctx: JobContext):
+    done = _graduated(p)
+    if done is None:
+        return Unresolved("graduation date not in profile")
+    return Answer(not done, "profile:education.graduation")
+
+
+def _grad_date(p: Profile, fld: Field, ctx: JobContext):
+    """Graduation in whatever shape the field wants: 'May 2026', '2026', '2026-05-15', or a matching option."""
+    g = p.education[0].graduation if p.education else ""
+    m = re.match(r"(\d{4})-(\d{2})", g or "")
+    if not m:
+        return Unresolved("graduation date not in profile")
+    y, mo = m.group(1), int(m.group(2))
+    lab = norm_q(fld.label)
+    season = "Spring" if mo <= 6 else ("Summer" if mo <= 8 else "Fall")
+    opts = [o for o in fld.options if o and not re.match(r"^(select|choose|please select|--)", o.strip(), re.I)]
+    yes_no = (fld.type == "checkbox" or (opts and all(YES.search(o) or NO.search(o) for o in opts)))
+    if yes_no:
+        from datetime import date
+        by = re.search(r"(before|by|prior to|no later than) (\w+ )?(20\d\d)", lab)
+        if by:
+            mon = next((i + 1 for i, n in enumerate(MONTHS) if by.group(2) and n.lower().startswith(by.group(2).strip()[:3])), 12)
+            return Answer((int(y), mo) <= (int(by.group(3)), mon), "profile:education.graduation")
+        done = (int(y), mo) <= (date.today().year, date.today().month)
+        if re.search(r"have you graduated|did you graduate|completed (your|a) degree|already graduated", lab):
+            return Answer(done, "profile:education.graduation")
+        if re.search(r"recent (college )?grad|new grad", lab):
+            months = (date.today().year - int(y)) * 12 + date.today().month - mo
+            return Answer(-12 <= months <= 24, "profile:education.graduation")
+        return Unresolved("graduation yes/no question")
+    if fld.options:
+        for cand in (f"{MONTHS[mo - 1]} {y}", f"{MONTHS[mo - 1][:3]} {y}", f"{season} {y}", y, f"{mo:02d}/{y}"):
+            o = choose_option(fld.options, cand)
+            if o:
+                return Answer(o, "profile:education.graduation")
+        return Unresolved("no graduation option fits")
+    if re.search(r"\byear\b", lab) and "month" not in lab:
+        return Answer(y, "profile:education.graduation")
+    if fld.type == "date":
+        return Answer(f"{y}-{mo:02d}-15", "profile:education.graduation")
+    if re.search(r"mm ?/ ?yyyy|mm yyyy", fld.label.lower()):
+        return Answer(f"{mo:02d}/{y}", "profile:education.graduation")
+    return Answer(f"{MONTHS[mo - 1]} {y}", "profile:education.graduation")
 
 
 def _relocate(p: Profile, fld: Field, ctx: JobContext):
@@ -316,6 +369,8 @@ def _history_date(p: Profile, fld: Field, ctx: JobContext):
     elif fld.section == "education" and p.education:
         e = p.education[0]
         iso = e.start if re.match(r"^(start|from)", lab) or "started" in lab else e.graduation
+    elif "graduat" in lab:
+        return _grad_date(p, fld, ctx)
     else:
         return Unresolved("date field outside an employment/education section")
     m = re.match(r"(\d{4})-(\d{2})", iso or "")
@@ -475,6 +530,15 @@ RULES: list[Rule] = [
      lambda p, f, c: _bool_fact("us_citizen")(p, f, c) if re.search(r"u ?s|united states|american", norm_text(f.label))
      else Unresolved("citizenship question about another country")),
     ("over_18", re.compile(r"18 years|eighteen|of legal age|at least 18"), _bool_fact("over_18")),
+    ("still_student", re.compile(r"(currently|still) (pursuing|enrolled|attending|in school|a student)|"
+                                 r"are you (currently )?(a )?(full time |part time )?student|"
+                                 r"(currently )?enrolled in (a|an|any) .{0,40}(degree|program|university|college)|"
+                                 r"pursuing (a|an|any) (further |additional )?(degree|graduate)"), _still_student),
+    ("previous_affiliation", re.compile(r"(previous|prior|past|former|current) (affiliation|relationship) with|"
+                                        r"(previously|ever|currently|formerly) (been )?(affiliated|associated) with|"
+                                        r"(employed|worked|contracted|interned) (by|for|at|with) .{0,40}"
+                                        r"(subsidiar|affiliate|this company|us\b)|(former|previous) (intern|contractor)"),
+     _previous_employee),
     ("previous_employee", re.compile(r"(previously|ever|currently|formerly) (been )?(employed|worked) (by|for|at)|"
                                      r"(have|had) you (ever )?been employed (by|at|with)|"
                                      r"(former|current) employee|worked (here|for us) before"), _previous_employee),
@@ -583,7 +647,7 @@ RULES: list[Rule] = [
     ("school", re.compile(r"school|university|college|institution"), _edu("school")),
     ("degree", re.compile(r"^degree|highest (level of )?(education|degree)|degree (type|level)"), _edu("degree")),
     ("major", re.compile(r"major|discipline|field of study|area of study"), _edu("field")),
-    ("grad_date", re.compile(r"graduat"), _edu("graduation")),
+    ("grad_date", re.compile(r"graduat"), _grad_date),
     ("gpa", re.compile(r"\bgpa\b|grade point"), _edu("gpa")),
     ("skill_exp", re.compile(r"(do you have|have you).{0,20}experience (with|in|using)"), _skill_experience),
 ]
@@ -612,7 +676,8 @@ class AnswerEngine:
         for name, rx, fn in RULES:
             if rx.search(q) or (name == "eeo" and rx.search(fld.label)):
                 res = fn(self.p, fld, ctx)
-                if isinstance(res, Unresolved) and name in ("skill_exp", "history_company", "history_title", "history_date"):
+                if isinstance(res, Unresolved) and name in ("skill_exp", "history_company", "history_title", "history_date",
+                                                            "grad_date"):
                     break  # not a hard fact question: fall through to the fallbacks below
                 return self._fit(fld, res) if isinstance(res, Answer) else self._optional(fld, res)
         if self.classifier:
@@ -633,7 +698,8 @@ class AnswerEngine:
             pick = self.chooser(fld, ctx, self.p)
             if pick:
                 return self._fit(fld, Answer(pick, "ai_choice"))
-        if fld.type in ("textarea", "text") and self.generator:
+        if (fld.type in ("textarea", "text", "number", "date", "url", "email", "tel", "")
+                or (fld.type == "combobox" and not fld.options)) and self.generator:
             txt = self.generator(fld, ctx, self.p)
             if txt:
                 return Answer(txt[: fld.max_length or 4000], "generated")

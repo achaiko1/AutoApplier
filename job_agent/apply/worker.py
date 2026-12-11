@@ -90,6 +90,11 @@ CODE_INPUTS_JS = r"""() => {
   });
   return out;
 }"""
+GENERIC_ATS = AtsProfile(
+    "generic", [], submit=[], success_url=[r"/thank", r"confirmation"],
+    success_text=[r"thank(s| you) for (applying|your application|your interest)",
+                  r"application (was |has been )?(successfully )?(received|submitted)", r"we.ve received your application"],
+    pre_click=["button:has-text('Apply')", "a:has-text('Apply now')", "a:has-text('Apply for this job')"])
 HIGHLIGHT_JS = r"""(keys) => {
   let first = null;
   for (const k of keys) {
@@ -259,9 +264,11 @@ class BrowserWorker:
         from ..profile.attestation import (analyze, answer_attestation, employer_policy, is_attestation_field,
                                            provenance, summarize)
         ats = ats_for_url(url)
+        if not ats and self.handoff:
+            ats = "generic"  # Finish on any employer site: the field reader and filler are not ATS-specific
         if not ats:
             return ApplyResult(JobStatus.UNSUPPORTED, f"no submitter for {url[:80]}")
-        prof = ATS[ats]
+        prof = ATS.get(ats) or GENERIC_ATS
         resume = self.profile.default_resume()
         if not resume:
             return ApplyResult(JobStatus.NEEDS_REVIEW, "no resume uploaded",
@@ -293,6 +300,8 @@ class BrowserWorker:
             if (BLOCK_TEXT.search(body) or self._captcha_visible(page)) and not self.handoff:
                 page.screenshot(path=shot, full_page=True)
                 return ApplyResult(JobStatus.BLOCKED, "bot check or login wall before form", screenshot=shot)
+            if self.handoff:
+                self._wait_for_form(page, prof)
             for sel in prof.pre_click:
                 loc = page.locator(sel).first
                 if loc.count() and loc.is_visible() and not page.locator("input[type=file]").count():
@@ -504,6 +513,35 @@ class BrowserWorker:
             context.close()
 
     # ------------------------------------------------------------------ hand-off to the candidate
+    def _wait_for_form(self, page, prof: AtsProfile, max_minutes: float = 15) -> None:
+        """Finish window: if a bot check or a slow page stands before the form, wait while the candidate
+        clears it (the agent never solves it), then continue filling once the form's fields are there."""
+        page.bring_to_front()
+        deadline = time.time() + max_minutes * 60
+        stable = 0
+        while time.time() < deadline:
+            try:
+                body = page.inner_text("body")[:20000]
+                blocked = bool(BLOCK_TEXT.search(body)) or self._captcha_visible(page)
+                n = page.evaluate("() => document.querySelectorAll('input:not([type=hidden]), textarea, select').length")
+            except Exception:
+                return
+            if not blocked and (n >= 3 or page.locator("input[type=file]").count()):
+                stable += 1
+                if stable >= 2:  # same answer twice in a row: the page has settled
+                    return
+            else:
+                stable = 0
+                if not blocked and prof.pre_click:
+                    for sel in prof.pre_click:  # the posting page: open its application form
+                        loc = page.locator(sel).first
+                        try:
+                            if loc.count() and loc.is_visible():
+                                loc.click()
+                        except Exception:
+                            pass
+            page.wait_for_timeout(1500)
+
     def _handoff_wait(self, page, prof: AtsProfile, filled: list[dict], unresolved: list[dict],
                       max_hours: float = 3.0) -> ApplyResult:
         """The form is filled as far as the agent can go. Mark what is left, then wait while the candidate

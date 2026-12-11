@@ -429,7 +429,8 @@ class Pipeline:
                 if wait > 0:
                     time.sleep(min(wait, 120))
             ctx = JobContext(company=r["company"], title=r["title"], location=r["location"],
-                             description=r["description"] or "", geo_priority=r["geo_priority"])
+                             description=r["description"] or "", geo_priority=r["geo_priority"],
+                             applied_before=self.applied_to_company_before(r["company"], r["id"]))
             llm.begin_application()
             fit = None
             if s.match.enabled and llm.configured and not deterministic:
@@ -701,6 +702,14 @@ class Pipeline:
         return rows
 
     # ------------------------------------------------------------------ resume match
+    def applied_to_company_before(self, company: str, job_id: int) -> bool:
+        """Sent an application to this company before (any role), or interviewed there."""
+        co = (company or "").lower()
+        if self.db.one("SELECT 1 FROM jobs WHERE lower(company)=? AND id<>? AND status IN "
+                       "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') LIMIT 1", (co, job_id)):
+            return True
+        return any((i.get("company") or "").lower() == co for i in self.interviews())
+
     def interviews(self) -> list[dict]:
         return [dict(r) for r in self.db.q("SELECT * FROM interviews ORDER BY COALESCE(interview_date, created_at) DESC")]
 
@@ -834,6 +843,12 @@ class Pipeline:
             st.location.accept_onsite = st.location.accept_hybrid = st.location.remote.enabled = True
             self.store.save_settings(st)
             self.db.set_state("any_workplace", True)
+        if not self.db.get_state("requeue_reviews_1211b", False):
+            # graduation / still-a-student / affiliation rules and the AI fallback for typed answers: retry the pile
+            n = self.db.x("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'") or 0
+            self.db.log("apply", f"retrying {n} applications from Needs you with the new answer rules")
+            self.db.set_state("requeue_reviews_1211b", True)
+            self.db.set_state("requeue_reviews_1211", True)
         if not self.db.get_state("requeue_reviews_1211", False):
             # new rules answer current company/title, race, disability and open-ended questions: retry the review pile
             self.db.x("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'")

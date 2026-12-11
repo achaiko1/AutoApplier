@@ -83,3 +83,22 @@ def test_diagnose_runs(data_dir, capsys):
     DB().log("apply", "hello")
     cmd_diagnose()
     assert "hello" in capsys.readouterr().out
+
+
+def test_graduation_and_student_and_affiliation(profile):
+    p = profile.model_copy(deep=True)
+    p.education[0].graduation = "2026-05"
+    assert res(p, "Are you currently pursuing a degree?", type="select", options=["Yes", "No"]).value == "No"
+    assert res(p, "When do you graduate?").value == "May 2026"
+    assert res(p, "Expected graduation date", type="select", options=["Dec 2025", "May 2026", "Dec 2026"]).value == "May 2026"
+    assert res(p, "Graduation year").value == "2026"
+    assert res(p, "Will you graduate by December 2026?", type="select", options=["Yes", "No"]).value == "Yes"
+    assert res(p, "Have you previously been employed by ExampleCo or any of its subsidiaries?", type="select",
+               options=["Yes", "No"]).value == "No"
+    assert res(p, "Do you have a previous affiliation with ExampleCo?", type="select", options=["Yes", "No"]).value == "No"
+
+
+def test_ai_fallback_for_typed_fields(profile):
+    eng = AnswerEngine(profile, generator=lambda f, c, p: "2")
+    r = eng.resolve(Field(key="q", label="Number of hackathons attended", type="number", required=True), CTX)
+    assert r.value == "2"

@@ -65,7 +65,8 @@ def _finish(pipeline, job_id: int) -> None:
     eng = AnswerEngine(prof, generator=llm.generate if use_ai else None,
                        classifier=llm.classify if use_ai else None, chooser=llm.choose if use_ai else None)
     ctx = JobContext(company=r["company"], title=r["title"], location=r["location"],
-                     description=r["description"] or "", geo_priority=r["geo_priority"])
+                     description=r["description"] or "", geo_priority=r["geo_priority"],
+                     applied_before=pipeline.applied_to_company_before(r["company"], job_id))
     override = None
     if r["resume_path"] and Path(r["resume_path"]).exists():
         override = (Path(r["resume_path"]), "tailored-in-place:" + Path(r["resume_path"]).name)
