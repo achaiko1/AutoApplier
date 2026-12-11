@@ -1,0 +1,74 @@
+# Candidate profile: the ONLY source of answers the agent may give.
+# Copied to data/candidate_profile.yaml on first run (data/ is git-ignored).
+# null = not confirmed yet -> any required question that needs it goes to the review queue.
+# Eligibility facts below were confirmed by the candidate in the project brief.
+
+first_name: ""
+last_name: ""
+preferred_name: ""
+email: ""
+phone: ""
+city: ""
+state: ""
+country: United States
+street_address: ""   # only used when a form requires it
+postal_code: ""
+linkedin: ""
+github: ""
+website: ""
+pronouns: ""
+
+us_citizen: true
+authorized_us: true
+sponsorship_now: false
+sponsorship_future: false
+willing_to_relocate_nyc: true
+open_to_onsite: true
+open_to_hybrid: true
+open_to_remote: true
+over_18: null
+security_clearance: null      # never inferred from citizenship
+salary_expectation: null      # no minimum; null = leave optional salary fields blank
+earliest_start_date: null
+notice_period: null
+professional_experience_years: null   # confirmed full-time-equivalent years; used for 'at least N years?' questions
+
+# Each disclosure must be confirmed individually during onboarding.
+# answer: the truthful answer; confirmed: true once the candidate confirmed it.
+disclosures:
+  related_to_employee:        {answer: null, confirmed: false, question: "Are you related to anyone currently employed by this company?"}
+  non_compete:                {answer: null, confirmed: false, question: "Are you bound by a non-compete or non-solicitation agreement?"}
+  conflict_of_interest:       {answer: null, confirmed: false, question: "Do you have any conflicts of interest (outside business, board seats, financial interests)?"}
+  government_official:        {answer: null, confirmed: false, question: "Are you, or a close relative, a current or former government official?"}
+  finra_registered:           {answer: null, confirmed: false, question: "Do you hold any FINRA registrations or securities licenses?"}
+  criminal_record:            {answer: null, confirmed: false, question: "Have you ever been convicted of a felony? (Only asked where legally allowed.)"}
+  previously_terminated:      {answer: null, confirmed: false, question: "Have you ever been terminated or asked to resign from a job?"}
+  background_check_consent:   {answer: null, confirmed: false, question: "Do you consent to a background check if an offer is made?"}
+  drug_test_consent:          {answer: null, confirmed: false, question: "Are you willing to take a drug test if required?"}
+  export_control_eligible:    {answer: null, confirmed: false, question: "Are you a U.S. person under export-control regulations (ITAR/EAR)?"}
+  sms_consent:                {answer: null, confirmed: false, question: "Do you agree to receive text messages about your application?"}
+  previous_employers_complete: {answer: null, confirmed: false, question: "Is the previous_employers list complete (so we can answer 'No' for every other company)?"}
+  has_no_clearance:           {answer: null, confirmed: false, question: "Confirm you do NOT currently hold a security clearance."}
+  previously_applied_policy:  {answer: null, confirmed: false, question: "When asked 'Have you applied here before?', may we answer from the tracker history?"}
+  military_service:           {answer: null, confirmed: false, question: "Have you served in the U.S. military?"}
+  clearance_eligible:         {answer: null, confirmed: false, question: "Are you eligible to obtain a U.S. security clearance (roles that sponsor one)?"}
+  agree_to_arbitration:       {answer: null, confirmed: false, question: "Some employers (e.g. Anthropic, Coinbase) require agreeing to their arbitration agreement to apply. Agree when it is a condition of applying?"}
+
+previous_employers: []   # exact company names; used for "have you worked here before?"
+eeo_policy: decline      # decline -> "Decline to self-identify" where offered; or "answers" to use eeo_answers
+eeo_answers: {}
+how_did_you_hear_default: Company website
+
+education: []      # filled from the resume, then confirmed
+experience: []
+skills: []
+languages: []     # spoken languages you are fluent in
+preferred_work_locations: [New York, New York City, NYC, Manhattan, Brooklyn, Jersey City, Hoboken, Newark, Remote]
+projects: []
+summary: ""
+resume_text: ""
+resumes: []
+
+saved_answers: {}  # normalized question text -> answer (learned once from the review queue)
+cover_letter_policy: llm   # llm | template | never
+cover_letter_template: ""

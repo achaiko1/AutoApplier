@@ -1,0 +1,35 @@
+[project]
+name = "job-agent"
+version = "0.1.0"
+description = "Autonomous, resume-grounded job discovery and application platform"
+requires-python = ">=3.11"
+dependencies = [
+  "pydantic>=2.6",
+  "pyyaml>=6",
+  "httpx>=0.27",
+  "shapely>=2.0",
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+  "python-multipart>=0.0.9",
+  "playwright>=1.44",
+  "pypdf>=4",
+  "pdfplumber>=0.11",
+  "gspread>=6",
+  "google-auth>=2.29",
+  "google-auth-oauthlib>=1.2",
+  "tzdata>=2024.1",
+  "keyring>=25",  # portal passwords in Windows Credential Manager / macOS Keychain  # time zones on Windows (no system tz database)
+]
+
+[project.optional-dependencies]
+llm = ["anthropic>=0.40"]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+include = ["job_agent*"]
+
+[tool.setuptools.package-data]
+job_agent = ["web/static/*", "data/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

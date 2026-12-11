@@ -1,0 +1,115 @@
+"""Qualification: hard gates first, then a 100-point score with a persisted rationale."""
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from typing import Optional
+
+from ..config import Profile, Settings
+from ..models import utcnow
+from .eligibility import evaluate
+from .geo import Geocoder, evaluate_location
+from .titles import TitleMatcher
+
+SKILL_ALIASES = {"c++": r"c\+\+|cpp", "c#": r"c#|\.net", "javascript": r"javascript|\bjs\b", "typescript": r"typescript|\bts\b",
+                 "go": r"\bgo\b|golang", "postgresql": r"postgres", "kubernetes": r"kubernetes|\bk8s\b",
+                 "machine learning": r"machine learning|\bml\b", "react": r"react(\.js)?"}
+
+
+@dataclass
+class Qualification:
+    qualified: bool
+    score: float
+    components: dict
+    reasons: list[str] = field(default_factory=list)
+    geo_priority: Optional[int] = None
+    geo_label: str = ""
+    workplace: str = "unknown"
+    seniority: str = ""
+    recency_tier: int = 9
+    match_score: float = 0.0  # resume/skills overlap, 0..100
+    family: Optional[str] = None
+    area_rank: Optional[int] = None  # where this location sits in the candidate's area order
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def skill_overlap(description: str, skills: list[str]) -> tuple[float, list[str]]:
+    if not skills or not description:
+        return 0.0, []
+    d = description.lower()
+    hits = []
+    for s in skills:
+        rx = SKILL_ALIASES.get(s.lower(), r"\b" + re.escape(s.lower()) + r"\b")
+        if re.search(rx, d):
+            hits.append(s)
+    # normalise: matching ~6 of the candidate's skills is a strong match
+    return min(1.0, len(hits) / 6), hits
+
+
+def recency(posted_at: Optional[datetime], settings: Settings) -> tuple[float, int, Optional[float]]:
+    """Return (component 0..1, tier index, age_hours). Tier 0 = freshest."""
+    if posted_at is None:
+        return 0.35, len(settings.freshness.tiers_hours), None
+    age_h = (utcnow() - posted_at).total_seconds() / 3600
+    pts = [1.0, 0.8, 0.55]
+    for i, h in enumerate(settings.freshness.tiers_hours):
+        if age_h <= h:
+            return pts[min(i, 2)], i, age_h
+    if age_h <= settings.freshness.max_age_days * 24:
+        return 0.3, len(settings.freshness.tiers_hours), age_h
+    return 0.1, len(settings.freshness.tiers_hours) + 1, age_h
+
+
+class Qualifier:
+    def __init__(self, settings: Settings, profile: Profile, geocoder: Geocoder):
+        self.s = settings
+        self.p = profile
+        self.geo = geocoder
+        self.titles = TitleMatcher(settings.titles.families, settings.titles.exclude_keywords,
+                                   settings.titles.extra_include_patterns)
+
+    def qualify(self, *, title: str, description: str, location: str, workplace_type: Optional[str],
+                employment_type: Optional[str], posted_at: Optional[datetime],
+                live_on_employer_board: bool = False) -> Qualification:
+        """live_on_employer_board: the posting was just read from the employer's own job board, so it is
+        open now however long ago it was first published (trading firms keep roles open for years)."""
+        tm = self.titles.match(title)
+        el = evaluate(title, tm, description, employment_type, self.s.seniority, self.p)
+        geo = evaluate_location(location, workplace_type, description, self.s.location, self.geo)
+        rec, tier, age_h = recency(posted_at, self.s)
+        if live_on_employer_board and age_h is not None and age_h > self.s.freshness.max_age_days * 24:
+            rec = max(rec, 0.5)  # evergreen but open: neither rejected nor ranked as stale
+        overlap, hits = skill_overlap(description, self.p.skills)
+
+        reasons = list(el.reasons)
+        if geo.excluded:
+            reasons.append(geo.reason)
+        if age_h is not None and age_h > self.s.freshness.max_age_days * 24 and not self.s.freshness.process_older \
+                and not live_on_employer_board:
+            reasons.append(f"posted {int(age_h // 24)} days ago")
+        if posted_at is None and not self.s.freshness.process_unknown_date:
+            reasons.append("posting date unknown")
+
+        role = tm.fit if not self.p.skills else 0.7 * tm.fit + 0.3 * max(overlap, 0.4 if tm.fit else 0)
+        w = self.s.weights
+        comps = {
+            "geography": round(w.geography * geo.score, 2),
+            "role_fit": round(w.role_fit * role, 2),
+            "seniority": round(w.seniority * el.seniority_score, 2),
+            "recency": round(w.recency * rec, 2),
+        }
+        total = round(sum(comps.values()), 1)
+        comps.update({"title_family": tm.family, "skills_matched": hits, "min_years": el.min_years,
+                      "age_hours": round(age_h, 1) if age_h is not None else None,
+                      "places": [p.label for p in geo.places][:6]})
+        qualified = not reasons and total >= self.s.auto_submit_threshold
+        if not reasons and total < self.s.auto_submit_threshold:
+            reasons.append(f"score {total} below threshold {self.s.auto_submit_threshold}")
+        return Qualification(
+            qualified=qualified, score=total, components=comps, reasons=reasons, geo_priority=geo.priority,
+            geo_label=geo.label, workplace=geo.workplace, seniority=el.seniority_label, recency_tier=tier,
+            match_score=round(100 * (0.6 * tm.fit + 0.4 * overlap), 1) if self.p.skills else round(100 * tm.fit, 1),
+            family=tm.family, area_rank=geo.rank)

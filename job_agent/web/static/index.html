@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Agent</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css">
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --mute:#65707d; --line:#e3e6ea; --acc:#2456d6; --ok:#1d8a4e; --warn:#b26b00; --bad:#c23b3b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:1000; }
+  header h1 { font-size:16px; margin:0; }
+  nav button { background:none; border:none; padding:8px 10px; cursor:pointer; color:var(--mute); font-size:14px; border-radius:6px; }
+  nav button.on { color:var(--ink); background:#eef1f5; font-weight:600; }
+  .pill { padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; }
+  .running { background:#e2f4ea; color:var(--ok); } .paused { background:#fff3dd; color:var(--warn); } .stopped { background:#f6e1e1; color:var(--bad); }
+  .live { background:#fde2e2; color:var(--bad); } .dry { background:#e7edfb; color:var(--acc); }
+  main { padding:20px; max-width:1300px; margin:0 auto; }
+  section { display:none; } section.on { display:block; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:12px; }
+  .stat b { display:block; font-size:24px; } .stat span { color:var(--mute); font-size:12px; }
+  button.btn { border:1px solid var(--line); background:#fff; padding:7px 12px; border-radius:7px; cursor:pointer; font-size:13px; }
+  button.btn.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
+  button.btn.danger { color:var(--bad); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mute); font-weight:600; font-size:12px; }
+  tr.click:hover { background:#f2f5fa; cursor:pointer; }
+  input, select, textarea { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  textarea { width:100%; min-height:80px; }
+  label.f { display:block; margin:6px 0 2px; color:var(--mute); font-size:12px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  #map { height:560px; border-radius:10px; border:1px solid var(--line); }
+  .muted { color:var(--mute); } .small { font-size:12px; }
+  .tag { display:inline-block; background:#eef1f5; border-radius:5px; padding:1px 6px; margin:1px; font-size:12px; }
+  .s-SUBMITTED_CONFIRMED { color:var(--ok); font-weight:600; } .s-BLOCKED, .s-FAILED { color:var(--bad); } .s-NEEDS_REVIEW, .s-SUBMISSION_UNCERTAIN { color:var(--warn); font-weight:600; }
+  dialog { border:none; border-radius:12px; max-width:900px; width:90%; padding:20px; box-shadow:0 20px 60px rgba(0,0,0,.25); }
+  pre { white-space:pre-wrap; background:#f6f7f9; padding:8px; border-radius:6px; max-height:300px; overflow:auto; font-size:12px; }
+  .two { display:grid; grid-template-columns:1fr 340px; gap:16px; }
+  @media (max-width:900px) { .two { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Job Agent</h1>
+  <span id="statePill" class="pill">…</span>
+  <span id="livePill" class="pill">…</span>
+  <nav id="nav"></nav>
+  <span style="flex:1"></span>
+  <button class="btn" onclick="control('start')">Start</button>
+  <button class="btn" onclick="control('pause')">Pause</button>
+  <button class="btn danger" onclick="control('stop')">Stop</button>
+</header>
+<main>
+<section id="overview">
+  <div class="card"><div class="grid" id="stats"></div></div>
+  <div class="card">
+    <div class="row"><b>Controls</b><span class="muted small" id="nextCycle"></span></div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn" onclick="control('run_now')">Scan now</button>
+      <button class="btn" onclick="control('requalify')">Re-qualify after rule changes</button>
+      <button class="btn" onclick="api('/api/sync',{method:'POST'}).then(r=>toast('Synced to '+r.target))">Sync tracker</button>
+      <span style="flex:1"></span>
+      <button class="btn" id="liveBtn" onclick="toggleLive()"></button>
+    </div>
+    <p class="small muted">Paused = keep discovering, send nothing. Stopped = everything off (kill switch; also the file data/KILL). Live mode sends real applications.</p>
+  </div>
+  <div class="card"><b>Daily statistics</b><div id="daily"></div></div>
+  <div class="card"><b>Activity</b><div id="events" class="small"></div></div>
+</section>
+
+<section id="apps">
+  <div class="card">
+    <div class="row">
+      <select id="fStatus" onchange="loadJobs()">
+        <option value="">All</option><option>QUALIFIED</option><option>SUBMITTED_CONFIRMED</option><option>DRY_RUN_OK</option>
+        <option value="NEEDS_REVIEW,SUBMISSION_UNCERTAIN">Needs attention</option><option>BLOCKED</option><option>FAILED</option>
+        <option>SKIPPED</option><option>REJECTED</option><option>UNSUPPORTED</option>
+      </select>
+      <input id="fQ" placeholder="Search company / title / location" oninput="debounce(loadJobs)">
+      <span class="muted small" id="jobsTotal"></span>
+    </div>
+    <div id="jobs"></div>
+  </div>
+</section>
+
+<section id="review">
+  <div class="card">
+    <b>Applications that need you</b>
+    <p class="small muted">Everything else keeps applying in the background. Each item shows the exact reason and a direct link.</p>
+    <div class="row"><button class="btn primary" onclick="finishAll()">Finish all blocked (one window at a time, filled in)</button><span id="finishAllStatus" class="small muted"></span></div>
+    <div id="attnCounts" class="row small"></div>
+    <div id="attn"></div>
+  </div>
+  <div class="card">
+    <b>Questions waiting for an answer</b>
+    <p class="small muted">Answer once; it is saved and reused on every future form, and the affected applications retry automatically. Only answer with true information.</p>
+    <div id="questions"></div>
+  </div>
+</section>
+
+<section id="targeting">
+  <div class="card">
+    <div class="row"><b>Best matches to your resume</b><span style="flex:1"></span>
+      <span class="small">Never apply below</span>
+      <input id="minApply" type="number" min="0" max="100" style="width:64px">
+      <button class="btn" onclick="saveMinApply()">Save</button></div>
+    <p class="small muted">Claude reads each promising posting against your resume and interview history and scores it 0–100 (90+ = the job's core work is the kind of work you've actually done, at your level). The agent works in phases: every 90+ match first, then 80+, then 75+, 70+ and down to the floor you set. When a new scan finds 90+ roles, they go back to the front.</p>
+    <div id="matchDist" class="row small"></div>
+    <div class="row small" style="margin:6px 0">Show scores from <input id="matchMin" type="number" value="90" style="width:60px" onchange="loadTargeting()"></div>
+    <div id="matchList"></div>
+  </div>
+  <div class="card">
+    <div class="row"><b>What your best matches have in common</b><span style="flex:1"></span>
+      <button class="btn" onclick="api('/api/insights/refresh',{method:'POST'}).then(loadTargeting)">Refresh</button></div>
+    <div id="insights" class="small"></div>
+  </div>
+  <div class="card">
+    <b>Your interviews</b>
+    <p class="small muted">Add interviews you've had (from this app or anywhere else). Roles and companies where you advanced make similar roles score higher; ones that went nowhere count less.</p>
+    <div class="row">
+      <input id="ivCompany" placeholder="Company"><input id="ivRole" placeholder="Role / title" style="flex:1">
+      <select id="ivStage"><option value="">Stage reached…</option><option>Recruiter screen</option><option>Online assessment</option><option>Technical interview</option><option>Final round / onsite</option><option>Offer</option></select>
+      <select id="ivOutcome"><option value="">Outcome…</option><option>In progress</option><option>Advanced</option><option>Offer</option><option>Rejected</option><option>Ghosted</option><option>Withdrew</option></select>
+      <input id="ivDate" type="date"><input id="ivNotes" placeholder="Notes (optional)" style="flex:1">
+      <button class="btn primary" onclick="addInterview()">Add</button>
+    </div>
+    <div id="ivList"></div>
+  </div>
+</section>
+
+<section id="accounts">
+  <div class="card">
+    <b>Portal logins</b>
+    <p class="small muted">When an employer's career site needs an account (Workday, iCIMS, Taleo and similar), the app creates it with your email and a strong password and saves it here, so you can sign in later to check your application. Passwords are kept in <span id="accStore"></span>, never in the Sheet, the logs or GitHub. The Sheet shows only the portal and username.</p>
+    <div id="accList"></div>
+  </div>
+  <div class="card">
+    <b>Add a login you already have</b>
+    <p class="small muted">If you already have an account on a portal, save it so applications there sign in with it instead of creating a new one.</p>
+    <div class="row"><input id="accUrl" placeholder="Portal link, e.g. https://acme.wd5.myworkdayjobs.com/careers" style="flex:2">
+      <input id="accUser" placeholder="Username / email"><input id="accPw" type="password" placeholder="Password">
+      <button class="btn primary" onclick="addAccount()">Save login</button></div>
+  </div>
+  <div class="card">
+    <b>Email verification codes</b>
+    <div id="gmailState" class="small"></div>
+  </div>
+</section>
+
+<section id="locations">
+  <div class="two">
+    <div>
+      <div id="map"></div>
+      <p class="small muted">Draw polygons, rectangles or circles with the tools on the left of the map. Click a shape to select it. Jobs are matched by point-in-polygon / radius; the best (lowest) priority wins, and exclude areas override.</p>
+    </div>
+    <div>
+      <div class="card">
+        <b>Add an area by name</b>
+        <div class="row" style="margin-top:6px"><input id="geoQ" placeholder="City, county, state or ZIP" style="flex:1"><button class="btn" onclick="geoSearch()">Find</button></div>
+        <div id="geoRes" class="small"></div>
+      </div>
+      <div class="card"><b>Regions</b><div id="regionList"></div></div>
+      <div class="card">
+        <b>Remote</b>
+        <div class="row"><label><input type="checkbox" id="remEnabled"> Accept remote jobs</label></div>
+        <div class="row"><label><input type="checkbox" id="remUS"> Accept US-wide remote</label></div>
+        <label class="f">Remote priority</label><input id="remPrio" type="number" min="1" max="9" style="width:70px">
+        <label class="f">States accepted for state-restricted remote</label><input id="remStates" placeholder="NY, NJ">
+        <div class="row" style="margin-top:6px"><label><input type="checkbox" id="accOnsite"> Onsite</label><label><input type="checkbox" id="accHybrid"> Hybrid</label></div>
+      </div>
+      <button class="btn primary" onclick="saveRegions()">Save locations</button>
+    </div>
+  </div>
+</section>
+
+<section id="search">
+  <div class="card">
+    <b>Volume, schedule and scoring</b>
+    <div class="grid">
+      <div><label class="f">Daily application limit (0 = no limit)</label><input id="sLimit" type="number"></div>
+      <div><label class="f">Scan every (minutes)</label><input id="sInterval" type="number"></div>
+      <div><label class="f">Auto-submit score threshold</label><input id="sThresh" type="number"></div>
+      <div><label class="f">Max years required (hard limit)</label><input id="sYears" type="number"></div>
+      <div><label class="f">Max posting age (days)</label><input id="sAge" type="number"></div>
+      <div><label class="f">Applications / company / day</label><input id="sPerCo" type="number"></div>
+      <div><label class="f">Browsers applying at once</label><input id="sWorkers" type="number" min="1" max="8"></div>
+      <div><label class="f">Application mode</label><select id="sMode"><option value="assisted">Assisted (AI where employers allow it)</option><option value="deterministic">Deterministic (never use AI for content)</option></select></div>
+      <div><label class="f">AI writing</label><select id="sAi"><option value="none">Off (free: rule-based)</option><option value="claude_code">My Claude subscription (Claude Code)</option><option value="api">Anthropic API key (billed)</option></select></div>
+      <div><label class="f">When Claude's limit is hit</label><select id="sFallback"><option value="codex">Switch to ChatGPT (Codex)</option><option value="none">Don't use ChatGPT</option></select></div>
+      <div><label class="f">When all AI is out of usage</label><select id="sOnLimit"><option value="wait">Wait for reset</option><option value="fallback">Keep going without AI</option></select></div>
+      <div><label class="f">API $ / day cap</label><input id="sUsd" type="number" step="0.25"></div>
+      <div><label class="f">SerpApi searches / day</label><input id="sSerp" type="number"></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label><input type="checkbox" id="sTailor"> Tailor resume per role</label>
+      <label><input type="checkbox" id="sIntern"> Include internships open to graduates</label>
+      <label><input type="checkbox" id="sContract"> Include contract roles</label>
+      <label><input type="checkbox" id="sUnknown"> Process jobs with unknown posting date</label>
+    </div>
+  </div>
+  <div class="card">
+    <b>Target titles</b> <span class="small muted">(one per line per family; matching also covers equivalent titles automatically)</span>
+    <div id="families" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))"></div>
+    <label class="f">Extra excluded words (comma separated, added to the built-in senior/staff/manager list)</label>
+    <input id="sExclude" style="width:100%">
+  </div>
+  <button class="btn primary" onclick="saveSearch()">Save</button>
+</section>
+
+<section id="sources">
+  <div class="card"><b>Discovery adapters</b><div id="adapters"></div></div>
+  <div class="card">
+    <b>Employer boards</b> <span class="small muted" id="regCounts"></span>
+    <div class="row" style="margin-top:6px">
+      <select id="cAts"><option>greenhouse</option><option>lever</option><option>ashby</option><option>smartrecruiters</option><option>workable</option></select>
+      <input id="cSlug" placeholder="board slug, e.g. janestreet"><input id="cName" placeholder="Company name">
+      <button class="btn" onclick="addCompany()">Add board</button>
+    </div>
+  </div>
+  <div class="card"><b>All requested sources and their status</b><div id="catalog"></div></div>
+</section>
+
+<section id="profile">
+  <div class="card"><b>Candidate profile</b> <span class="small muted">The only source of answers. Leave blank anything you have not confirmed.</span><div id="profileForm" class="grid"></div></div>
+  <div class="card"><b>Voluntary self-identification</b> <span class="small muted">Used only on the optional EEO questions. "Decline" picks "I don't wish to answer".</span><div id="eeoForm" class="grid"></div></div>
+  <div class="card"><b>Confirmed disclosures</b><div id="disclosures"></div></div>
+  <div class="card"><b>Saved answers</b> <span class="small muted">learned from the exception queue</span><div id="saved"></div></div>
+  <div class="card">
+    <b>Resumes</b>
+    <div class="row" style="margin:6px 0"><input type="file" id="resFile" accept=".pdf,.docx,.txt"><input id="resLabel" placeholder="Label, e.g. 2027 v1"><button class="btn" onclick="uploadResume()">Upload</button></div>
+    <div id="resumes"></div>
+  </div>
+  <button class="btn primary" onclick="saveProfile()">Save profile</button>
+</section>
+</main>
+
+<dialog id="dlg"><div id="dlgBody"></div><div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" onclick="dlg.close()">Close</button></div></dialog>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+<script>
+const TABS = [["overview","Overview"],["apps","Applications"],["review","Needs you"],["targeting","Targeting"],["accounts","Logins"],["locations","Locations"],["search","Search rules"],["sources","Sources"],["profile","Profile"]];
+const qs = new URLSearchParams(location.search); const TOKEN = qs.get("token") || localStorage.getItem("ja_token") || "";
+if (qs.get("token")) localStorage.setItem("ja_token", qs.get("token"));
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let SETTINGS = null, PROFILE = null, STATUS = null, map = null, drawn = null, regionLayers = {};
+let _t; const debounce = (fn) => { clearTimeout(_t); _t = setTimeout(fn, 300); };
+function toast(m) { const d = document.createElement("div"); d.textContent = m; d.style.cssText = "position:fixed;bottom:20px;right:20px;background:#1b1f24;color:#fff;padding:10px 14px;border-radius:8px;z-index:3000"; document.body.appendChild(d); setTimeout(() => d.remove(), 3000); }
+async function api(path, opts = {}) {
+  opts.headers = Object.assign({}, opts.headers || {}, TOKEN ? {Authorization: "Bearer " + TOKEN} : {});
+  if (opts.json !== undefined) { opts.body = JSON.stringify(opts.json); opts.headers["Content-Type"] = "application/json"; }
+  const r = await fetch(path, opts);
+  if (!r.ok) { const t = await r.text(); toast("Error: " + t.slice(0, 200)); throw new Error(t); }
+  return r.json();
+}
+function show(id) {
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === id));
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.id === id));
+  location.hash = id;
+  ({overview: loadStatus, apps: loadJobs, review: loadReview, targeting: loadTargeting, accounts: loadAccounts, locations: loadLocations, search: loadSearch, sources: loadSources, profile: loadProfile}[id] || (()=>{}))();
+}
+$("nav").innerHTML = TABS.map(([id, n]) => `<button data-id="${id}" onclick="show('${id}')">${n}</button>`).join("");
+
+// ------------------------------------------------------------- overview
+async function loadStatus() {
+  const s = STATUS = await api("/api/status");
+  $("statePill").className = "pill " + s.state; $("statePill").textContent = s.state + (s.busy ? " · working" : "");
+  $("livePill").className = "pill " + (s.live_mode ? "live" : "dry"); $("livePill").textContent = s.live_mode ? "LIVE" : "dry run";
+  $("liveBtn").textContent = s.live_mode ? "Switch to dry run" : "Enable live submissions";
+  const c = s.counts;
+  const items = [["Sent today / limit", `${s.submitted_today} / ${s.daily_limit > 0 ? s.daily_limit : "no limit"}`],
+    ["Confirmed today", s.confirmed_today], ["Sent, no confirmation page", c.SUBMISSION_UNCERTAIN || 0],
+    ["Confirmed total", c.SUBMITTED_CONFIRMED || 0],
+    ["Queue (not applied yet)", c.QUALIFIED || 0], ["Needs attention", (c.NEEDS_REVIEW || 0) + (c.SUBMISSION_UNCERTAIN || 0) + (c.CANDIDATE_ACTION || 0)],
+    ["Blocked", c.BLOCKED || 0], ["Failed", c.FAILED || 0], ["Dry-run completed", c.DRY_RUN_OK || 0],
+    ["Success rate", s.success_rate == null ? "–" : s.success_rate + "%"], ["Jobs seen", Object.values(c).reduce((a,b)=>a+b,0)],
+    ["AI", s.ai.backend === "none" ? "off" : (s.ai.limited_until ? "waiting until " + new Date(s.ai.limited_until).toLocaleTimeString() : (s.ai.claude_limited_until && s.ai.fallback ? "ChatGPT (Claude resets " + new Date(s.ai.claude_limited_until).toLocaleTimeString() + ")" : (s.ai.ready ? s.ai.backend.replace("_", " ") + (s.ai.fallback ? " + ChatGPT backup" : "") : s.ai.backend + " (not set up)")))],
+    ["AI calls · $ today", `${s.ai.calls_today} · $${(+s.ai.usd_today).toFixed(2)}`]];
+  $("stats").innerHTML = items.map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join("");
+  $("nextCycle").textContent = s.next_cycle_at ? " · next scan " + new Date(s.next_cycle_at).toLocaleTimeString() : "";
+  $("events").innerHTML = "<table>" + s.events.map(e => `<tr><td class="muted" style="white-space:nowrap">${new Date(e.ts).toLocaleString()}</td><td>${esc(e.kind)}</td><td>${esc(e.message)}</td></tr>`).join("") + "</table>";
+  const st = await api("/api/stats");
+  $("daily").innerHTML = "<table><tr>" + st.columns.map(c => `<th>${esc(c)}</th>`).join("") + "</tr>" + st.rows.map(r => "<tr>" + r.map(v => `<td>${esc(v)}</td>`).join("") + "</tr>").join("") + "</table>";
+}
+async function control(action) { await api("/api/control", {method: "POST", json: {action}}); toast(action + " ok"); loadStatus(); }
+async function toggleLive() {
+  if (STATUS.live_mode) { await api("/api/live", {method: "POST", json: {enabled: false}}); return loadStatus(); }
+  const phrase = prompt("Live mode submits real applications automatically, up to the daily limit.\nType SUBMIT REAL APPLICATIONS to confirm:");
+  if (!phrase) return;
+  await api("/api/live", {method: "POST", json: {enabled: true, confirm: phrase}}); loadStatus();
+}
+
+// ------------------------------------------------------------- applications
+async function loadJobs() {
+  const r = await api(`/api/jobs?status=${encodeURIComponent($("fStatus").value)}&q=${encodeURIComponent($("fQ").value)}&limit=200`);
+  $("jobsTotal").textContent = r.total + " jobs";
+  $("jobs").innerHTML = `<table><tr><th>Score</th><th>Company</th><th>Title</th><th>Location</th><th>Area</th><th>Posted</th><th>Status</th><th>Note</th></tr>` +
+    r.jobs.map(j => `<tr class="click" onclick="openJob(${j.id})"><td>${j.score ?? ""}</td><td>${esc(j.company)}</td><td>${esc(j.title)}</td><td class="small">${esc((j.location||"").slice(0,50))}</td><td class="small">${esc(j.geo_label||"")}</td><td class="small">${j.posted_at ? new Date(j.posted_at).toLocaleDateString() : "unknown"}</td><td class="s-${j.status} small">${j.status}</td><td class="small muted">${esc((j.blocker||"").slice(0,80))}</td></tr>`).join("") + "</table>";
+}
+async function openJob(id) {
+  const j = await api("/api/jobs/" + id);
+  const a = j.attempts_log.map(a => `<div class="card"><b>${a.mode}</b> ${esc(a.status)} <span class="muted small">${a.started_at}</span><div class="small">${esc(a.reason||"")}</div>
+     ${a.questions.length ? "<b class='small'>Unresolved</b><ul class='small'>" + a.questions.map(q => `<li>${esc(q.label)} <span class="muted">(${esc(q.reason)})</span></li>`).join("") + "</ul>" : ""}
+     ${a.fields.length ? "<details><summary class='small'>Filled fields</summary><pre>" + esc(a.fields.map(f => f.label + " = " + f.value + "  [" + (f.provenance || "") + " · " + f.source + "]").join("\n")) + "</pre></details>" : ""}
+     ${a.screenshot ? `<a class="small" target="_blank" href="/files/screenshot/${encodeURIComponent(a.screenshot.split(/[\\/]/).pop())}${TOKEN ? '?token='+TOKEN : ''}">screenshot</a>` : ""}</div>`).join("");
+  $("dlgBody").innerHTML = `<h3 style="margin-top:0">${esc(j.title)} · ${esc(j.company)}</h3>
+    <div class="small">${esc(j.location)} · <span class="s-${j.status}">${j.status}</span> · score ${j.score ?? "–"} · ${esc(j.geo_label||"")}</div>
+    <div class="row small" style="margin:8px 0"><a target="_blank" href="${esc(j.url)}">posting</a>${j.apply_url ? ` · <a target="_blank" href="${esc(j.apply_url)}">application form</a>` : ""}${j.resume_path ? ` · <a target="_blank" href="/files/resume/${j.id}${TOKEN ? '?token='+TOKEN : ''}">resume sent</a>` : ""}</div>
+    <div class="row"><button class="btn" onclick="jobAction(${j.id},'requeue')">Retry</button><button class="btn" onclick="jobAction(${j.id},'skip')">Skip</button>
+      ${j.status === "SUBMISSION_UNCERTAIN" ? `<button class="btn" onclick="jobAction(${j.id},'mark_submitted')">I verified it was submitted</button>` : ""}
+      <select onchange="jobAction(${j.id},'interview',this.value)"><option value="">Interview status…</option><option>Recruiter screen</option><option>Technical interview</option><option>Onsite</option><option>Offer</option><option>Rejected</option></select></div>
+    ${j.match_detail ? matchLine(j.match_score, j.match_detail) : ""}
+    ${accountLine(j.account)}
+    ${j.blocker ? `<p class="small"><b>Blocker:</b> ${esc(j.blocker)}</p>` : ""}
+    ${j.provenance ? `<p class="small"><b>How it was filled</b> (${esc(j.application_mode || "assisted")} mode): ${esc(provText(j.provenance))}</p>` : ""}
+    <details><summary class="small">Score breakdown</summary><pre>${esc(JSON.stringify(j.score_detail, null, 1))}</pre></details>
+    ${a}<details><summary class="small">Description</summary><pre>${esc((j.description||"").slice(0,6000))}</pre></details>`;
+  dlg.showModal();
+}
+function matchLine(score, md) {
+  try { md = typeof md === "string" ? JSON.parse(md) : md; } catch (e) { return ""; }
+  const d = md.deep, q = md.quick || {};
+  if (d) return `<p class="small"><b>Resume match ${d.score}</b> (${esc(d.archetype || "")}, ${esc(d.level || "")}): ${esc(d.why || "")}</p>
+    <details><summary class="small">Needs ↔ your resume</summary><ul class="small">${(d.matches || []).map(x => `<li><b>${esc(x.need)}</b> ← ${esc(x.evidence)}</li>`).join("")}</ul>
+    ${(d.gaps || []).length ? `<div class="small"><b>Gaps:</b> ${esc(d.gaps.join("; "))}</div>` : ""}</details>`;
+  return `<p class="small"><b>Resume match ${Math.round(score)}</b> (quick): matches ${esc((q.matched || []).map(m => m.need).join(", "))}${(q.missing || []).length ? "; missing " + esc(q.missing.join(", ")) : ""}</p>`;
+}
+function provText(pv) {
+  try { pv = typeof pv === "string" ? JSON.parse(pv) : pv; } catch (e) { return ""; }
+  return `${pv.candidate||0} from your profile/answers, ${pv.deterministic||0} by rules, ${pv.ai_assisted||0} AI-assisted, ${pv.ai_generated||0} AI-written; resume ${String(pv.resume||"").replace("resume:","")}${pv.cover_letter ? "; cover letter " + pv.cover_letter.replace("cover:","") : ""}`;
+}
+async function jobAction(id, action, value = "") { await api(`/api/jobs/${id}/action`, {method: "POST", json: {action, value}}); toast("saved"); }
+
+// ------------------------------------------------------------- targeting
+async function loadTargeting() {
+  const m = await api("/api/matches?min_score=" + (+$("matchMin").value || 0));
+  $("minApply").value = m.min_apply;
+  $("matchDist").innerHTML = (m.phase ? `<span class="pill">Current phase: ${m.phase}+</span> ` : "") + "Queue by match: " + Object.entries(m.queued).map(([k, n]) => `<span class="pill">${esc(k)}: ${n}</span>`).join(" ");
+  $("matchList").innerHTML = m.items.length ? m.items.map(j => {
+    const d = j.deep || {};
+    return `<div class="card"><div><b>${Math.round(j.match_score)}</b> · <b>${esc(j.company)}</b> · ${esc(j.title)} <span class="pill">${esc(d.archetype || "")}</span>
+      <span class="muted small">${esc(j.location || "")} · ${esc(j.status)} · ${esc(d.level || "")}</span></div>
+      <div class="small" style="margin:4px 0">${esc(d.why || "")}</div>
+      <details><summary class="small">Why it matches (${(d.matches || []).length}) · gaps (${(d.gaps || []).length})</summary>
+        <ul class="small">${(d.matches || []).map(x => `<li><b>${esc(x.need)}</b> ← ${esc(x.evidence)}</li>`).join("")}</ul>
+        ${(d.gaps || []).length ? `<div class="small"><b>Gaps:</b> ${esc(d.gaps.join("; "))}</div>` : ""}</details>
+      <div class="row small"><a target="_blank" href="${esc(j.url)}">posting</a><button class="btn" onclick="openJob(${j.id})">Details</button></div></div>`;
+  }).join("") : "<p class='muted small'>No jobs scored this high yet. Scores appear as Claude reads the queue (about 25 per scan).</p>";
+  const ins = (await api("/api/insights")).insights || {};
+  $("insights").innerHTML = ins.updated_at ? `
+    <p>${esc(ins.why_they_fit || "")}</p>
+    ${(ins.archetypes || []).map(a => `<div style="margin:6px 0"><b>${esc(a.name)}</b>: ${esc(a.why)}<br><span class="muted">e.g. ${esc((a.example_titles || []).join(", "))}</span></div>`).join("")}
+    <div><b>Title keywords:</b> ${esc((ins.title_keywords || []).join(", "))}</div>
+    <div><b>Searches:</b> ${esc((ins.search_queries || []).join(" · "))}</div>
+    <div><b>Employers:</b> ${esc((ins.company_types || []).join(", "))}</div>
+    <div><b>Looks similar but matches poorly:</b> ${esc((ins.avoid || []).join("; "))}</div>
+    <div class="muted">Needs most over-represented in your best matches: ${esc((ins.lift || []).slice(0, 8).map(x => x.need + " (" + Math.round(x.share_of_top * 100) + "% vs " + Math.round(x.share_of_rest * 100) + "%)").join(", "))}</div>
+    <div class="muted">Based on ${ins.based_on} roles scoring 90+, updated ${esc((ins.updated_at || "").slice(0, 16).replace("T", " "))} UTC</div>`
+    : "<span class='muted'>Appears once at least 3 roles score 90+.</span>";
+  const iv = (await api("/api/interviews")).interviews;
+  $("ivList").innerHTML = iv.length ? `<table class="small"><tr><th>Company</th><th>Role</th><th>Stage</th><th>Outcome</th><th>Date</th><th>Notes</th><th></th></tr>` +
+    iv.map(i => `<tr><td>${esc(i.company)}</td><td>${esc(i.role)}</td><td>${esc(i.stage)}</td><td>${esc(i.outcome)}</td><td>${esc(i.interview_date)}</td><td>${esc(i.notes)}</td>
+      <td><button class="btn" onclick="api('/api/interviews/${i.id}',{method:'DELETE'}).then(loadTargeting)">Remove</button></td></tr>`).join("") + "</table>"
+    : "<p class='muted small'>No interviews added yet.</p>";
+}
+async function saveMinApply() {
+  const r = await api("/api/match/settings", {method: "POST", json: {min_apply: +$("minApply").value}});
+  toast("Won't apply below " + r.min_apply); loadTargeting();
+}
+async function addInterview() {
+  const body = {company: $("ivCompany").value, role: $("ivRole").value, stage: $("ivStage").value, outcome: $("ivOutcome").value,
+                interview_date: $("ivDate").value, notes: $("ivNotes").value};
+  if (!body.company.trim()) return toast("Company is required");
+  await api("/api/interviews", {method: "POST", json: body});
+  ["ivCompany", "ivRole", "ivNotes", "ivDate"].forEach(id => $(id).value = ""); $("ivStage").value = ""; $("ivOutcome").value = "";
+  toast("Saved. Matches will be re-scored with it."); loadTargeting();
+}
+
+// ------------------------------------------------------------- portal logins
+function accountLine(acc) {
+  if (!acc) return "";
+  return `<div class="small" style="margin:4px 0"><b>Login:</b> <a target="_blank" href="${esc(acc.portal_url || "https://" + acc.host)}">${esc(acc.host)}</a>
+    · user <code>${esc(acc.username)}</code> · <span id="pw${acc.id}_${Math.random().toString(36).slice(2,7)}" class="pwslot"><button class="btn" onclick="revealPw(${acc.id}, this.parentNode)">Show password</button></span></div>`;
+}
+async function revealPw(id, slot) {
+  const r = await api(`/api/accounts/${id}/reveal`, {method: "POST"});
+  slot.innerHTML = `<code>${esc(r.password)}</code> <button class="btn" onclick="navigator.clipboard.writeText(${esc(JSON.stringify(r.password))}).then(()=>toast('copied'))">Copy</button>`;
+  setTimeout(() => { slot.innerHTML = `<button class="btn" onclick="revealPw(${id}, this.parentNode)">Show password</button>`; }, 30000);
+}
+async function loadAccounts() {
+  const r = await api("/api/accounts");
+  $("accStore").textContent = /Windows|WinVault/i.test(r.store) ? "Windows Credential Manager" : r.store;
+  $("accList").innerHTML = r.accounts.length ? `<table class="small"><tr><th>Portal</th><th>Username</th><th>Used for</th><th>Last used</th><th>Password</th><th></th></tr>` +
+    r.accounts.map(a => `<tr><td><a target="_blank" href="${esc(a.portal_url || "https://" + a.host)}">${esc(a.host)}</a></td><td><code>${esc(a.username)}</code></td>
+      <td>${esc(a.companies || "")} (${a.applications})</td><td>${esc((a.last_used_at || "").slice(0,10))}</td>
+      <td><span><button class="btn" onclick="revealPw(${a.id}, this.parentNode)">Show password</button></span></td>
+      <td><button class="btn" onclick="if(confirmDel(this)) api('/api/accounts/${a.id}',{method:'DELETE'}).then(loadAccounts)">Remove</button></td></tr>`).join("") + "</table>"
+    : "<p class='muted small'>No portal logins yet. The sites applied to so far (Greenhouse, Lever, Ashby) don't use accounts; logins appear here as soon as one is created.</p>";
+  $("gmailState").innerHTML = r.gmail
+    ? "✅ Gmail is connected (read-only). When a site emails you a code or a confirmation link while applying, the app reads only that site's email, sent after the application started, and uses it on that same site."
+    : "Gmail is not connected, so applications that email you a code stop and appear under Needs you. To connect: in PowerShell in the app folder run <code>.venv\\Scripts\\python -m job_agent google-login</code> and allow \"Read your email\" (read-only).";
+}
+function confirmDel(btn) { if (btn.dataset.armed) return true; btn.dataset.armed = 1; btn.textContent = "Click again to remove"; return false; }
+async function addAccount() {
+  const portal_url = $("accUrl").value.trim(), username = $("accUser").value.trim(), password = $("accPw").value;
+  if (!portal_url || !username || !password) return toast("Fill in the portal link, username and password");
+  await api("/api/accounts", {method: "POST", json: {portal_url, username, password}});
+  $("accPw").value = ""; toast("Login saved"); loadAccounts();
+}
+
+// ------------------------------------------------------------- review
+async function loadReview() {
+  const r = await api("/api/review");
+  $("questions").innerHTML = r.questions.length ? r.questions.map((q, i) => `<div class="card"><div><b>${esc(q.label)}</b> <span class="muted small">· ${q.count} application(s) · ${esc(q.reason)}</span></div>
+     <div class="row" style="margin-top:6px">${q.options && q.options.length ? `<select id="qa${i}">${q.options.map(o => `<option>${esc(o)}</option>`).join("")}</select>` : `<input id="qa${i}" style="flex:1" placeholder="Your answer">`}
+     <button class="btn primary" onclick="answerQ(${i})">Save answer</button></div></div>`).join("") : "<p class='muted'>Nothing waiting. 🎉</p>";
+  window._QS = r.questions;
+  const a = await api("/api/attention");
+  $("attnCounts").innerHTML = Object.entries(a.counts).map(([k, n]) => `<span class="pill">${esc(a.labels[k] || k)}: ${n}</span>`).join(" ") || "<span class='muted'>Nothing needs you right now.</span>";
+  const tok = TOKEN ? "?token=" + TOKEN : "";
+  $("attn").innerHTML = a.items.map(i => `<div class="card">
+    <div><b>${esc(i.company)}</b> · ${esc(i.title)} <span class="pill">${esc(i.kind_label)}</span> <span class="muted small">${i.mode ? esc(i.mode) + " mode" : ""}</span></div>
+    <div class="small" style="margin:4px 0"><b>Why:</b> ${esc(i.reason)}</div>
+    ${accountLine(i.account)}
+    ${i.clause ? `<div class="small muted" style="margin:4px 0">Employer wording: ${esc(i.clause)}</div>` : ""}
+    ${i.questions.length ? "<ul class='small'>" + i.questions.map(q => `<li>${esc(q.label)} <span class="muted">(${esc(q.reason)})</span></li>`).join("") + "</ul>" : ""}
+    ${i.prepared.length ? `<details><summary class="small">Prepared answers (${i.prepared.length})</summary><pre>${esc(i.prepared.map(f => f.label + ": " + f.value + "   [" + f.provenance + "]").join("\n"))}</pre></details>` : ""}
+    <div class="row small">${i.kind !== "verify_submission" ? `<button class="btn primary" onclick="finishApp(${i.id})">Finish (opens it filled in)</button>` : ""}
+      <a class="btn" target="_blank" href="${esc(i.link)}">Open blank form</a>
+      <a target="_blank" href="${esc(i.posting)}">posting</a>
+      ${i.has_resume ? `<a target="_blank" href="/files/resume/${i.id}${tok}">resume to upload</a>` : ""}
+      ${i.screenshot ? `<a target="_blank" href="/files/screenshot/${encodeURIComponent(i.screenshot)}${tok}">screenshot</a>` : ""}
+      ${["submit_personally","verify_submission"].includes(i.kind) ? `<button class="btn" onclick="jobAction(${i.id},'mark_submitted').then(loadReview)">I submitted it</button>` : ""}
+      ${i.kind === "verify_submission" ? `<button class="btn" onclick="jobAction(${i.id},'reapply').then(loadReview)">Not sent, apply again</button>`
+        : `<button class="btn" onclick="jobAction(${i.id},'requeue').then(loadReview)">Retry</button>`}
+      <button class="btn" onclick="jobAction(${i.id},'skip').then(loadReview)">Skip</button>
+      <button class="btn" onclick="openJob(${i.id})">Details</button></div></div>`).join("");
+}
+async function finishAll() {
+  const r = await api("/api/attention/finish_all", {method: "POST"});
+  toast(r.started ? `Opening ${r.total} applications one at a time, each filled in. Solve the check and press Submit; the next opens when you submit or close the window.` : "Finish all is already running.");
+  const tick = async () => { const s = await api("/api/attention/finish_all"); $("finishAllStatus").textContent = s.running ? ` ${s.done}/${s.total} done, ${s.submitted} submitted` : (s.total ? ` finished: ${s.submitted} of ${s.total} submitted` : ""); if (s.running) setTimeout(tick, 5000); };
+  tick();
+}
+async function finishApp(id) {
+  const r = await api(`/api/attention/${id}/finish`, {method: "POST"});
+  toast(r.started ? "Opening a browser window with the form filled in. Solve any CAPTCHA, fill the orange-outlined fields and press Submit. It's recorded automatically."
+                  : "That one is already open in a Finish window.");
+}
+async function answerQ(i) {
+  const q = window._QS[i]; const v = $("qa" + i).value.trim(); if (!v) return;
+  const r = await api("/api/review/answer", {method: "POST", json: {label: q.label, answer: v, requeue: true}});
+  toast(`Saved. ${r.requeued} application(s) will retry.`); loadReview();
+}
+
+// ------------------------------------------------------------- locations
+const PCOL = {1:"#1d8a4e",2:"#2456d6",3:"#7a4bd6",4:"#b26b00",5:"#888"};
+async function loadLocations() {
+  SETTINGS = await api("/api/settings");
+  const L = SETTINGS.location;
+  if (!map) {
+    map = L_map = window.L.map("map").setView([40.75, -74.0], 10);
+    window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom: 18, attribution: "© OpenStreetMap"}).addTo(map);
+    drawn = new window.L.FeatureGroup().addTo(map);
+    map.addControl(new window.L.Control.Draw({edit: {featureGroup: drawn}, draw: {polyline: false, marker: false, circlemarker: false}}));
+    map.on(window.L.Draw.Event.CREATED, (e) => {
+      const id = "r" + Date.now(); const name = prompt("Name this area", "New area") || "New area";
+      const r = {id, name, kind: "polygon", coordinates: [], center: null, radius_km: 0, priority: 1, mode: "include", enabled: true, bonus: 0};
+      layerToRegion(e.layer, r); SETTINGS.location.regions.push(r); drawRegions();
+    });
+    map.on(window.L.Draw.Event.EDITED, (e) => { e.layers.eachLayer(l => { const r = SETTINGS.location.regions.find(x => x.id === l._rid); if (r) layerToRegion(l, r); }); drawRegions(); });
+    map.on(window.L.Draw.Event.DELETED, (e) => { e.layers.eachLayer(l => { SETTINGS.location.regions = SETTINGS.location.regions.filter(x => x.id !== l._rid); }); drawRegions(); });
+  }
+  $("remEnabled").checked = L.remote.enabled; $("remUS").checked = L.remote.accept_us_wide; $("remPrio").value = L.remote.priority;
+  $("remStates").value = L.remote.accepted_states.join(", "); $("accOnsite").checked = L.accept_onsite; $("accHybrid").checked = L.accept_hybrid;
+  drawRegions(); setTimeout(() => map.invalidateSize(), 100);
+}
+function layerToRegion(l, r) {
+  if (l instanceof window.L.Circle) { r.kind = "circle"; const c = l.getLatLng(); r.center = [c.lat, c.lng]; r.radius_km = +(l.getRadius() / 1000).toFixed(2); r.coordinates = []; }
+  else { r.kind = "polygon"; r.coordinates = l.getLatLngs()[0].map(p => [+p.lat.toFixed(5), +p.lng.toFixed(5)]); r.center = null; }
+}
+function drawRegions() {
+  drawn.clearLayers();
+  for (const r of SETTINGS.location.regions) {
+    const style = {color: r.mode === "exclude" ? "#c23b3b" : (PCOL[r.priority] || "#888"), weight: 2, fillOpacity: r.enabled ? 0.15 : 0.03, dashArray: r.enabled ? null : "4"};
+    const l = r.kind === "circle" ? window.L.circle(r.center, {radius: r.radius_km * 1000, ...style}) : window.L.polygon(r.coordinates, style);
+    l._rid = r.id; l.bindTooltip(`${r.name} · P${r.priority}${r.mode === "exclude" ? " · EXCLUDE" : ""}`); drawn.addLayer(l);
+  }
+  $("regionList").innerHTML = SETTINGS.location.regions.map((r, i) => `<div style="border-bottom:1px solid var(--line);padding:6px 0">
+    <div class="row"><input value="${esc(r.name)}" onchange="SETTINGS.location.regions[${i}].name=this.value" style="flex:1">
+    <button class="btn" onclick="zoomTo(${i})">↗</button><button class="btn danger" onclick="SETTINGS.location.regions.splice(${i},1);drawRegions()">✕</button></div>
+    <div class="row small" style="margin-top:4px">P <input type="number" min="1" max="9" value="${r.priority}" style="width:50px" onchange="SETTINGS.location.regions[${i}].priority=+this.value;drawRegions()">
+    <select onchange="SETTINGS.location.regions[${i}].mode=this.value;drawRegions()"><option ${r.mode==="include"?"selected":""}>include</option><option ${r.mode==="exclude"?"selected":""}>exclude</option></select>
+    <label><input type="checkbox" ${r.enabled?"checked":""} onchange="SETTINGS.location.regions[${i}].enabled=this.checked;drawRegions()"> on</label>
+    ${r.kind === "circle" ? `<input type="number" step="0.5" value="${r.radius_km}" style="width:60px" onchange="SETTINGS.location.regions[${i}].radius_km=+this.value;drawRegions()"> km` : ""}</div></div>`).join("");
+}
+function zoomTo(i) { const r = SETTINGS.location.regions[i]; drawn.eachLayer(l => { if (l._rid === r.id) map.fitBounds(l.getBounds()); }); }
+async function geoSearch() {
+  const res = await api("/api/geocode", {method: "POST", json: {q: $("geoQ").value}});
+  window._GEO = res;
+  $("geoRes").innerHTML = res.map((g, i) => `<div style="margin:6px 0">${esc(g.name)}<div class="row">
+    ${g.polygon ? `<button class="btn" onclick="addGeo(${i},'polygon')">Add boundary</button>` : ""}
+    <input id="gr${i}" type="number" value="15" style="width:60px"> km <button class="btn" onclick="addGeo(${i},'circle')">Add radius</button></div></div>`).join("") || "No match";
+}
+function addGeo(i, kind) {
+  const g = window._GEO[i]; const id = "r" + Date.now();
+  const r = {id, name: g.name.split(",").slice(0, 2).join(","), kind, priority: 1, mode: "include", enabled: true, bonus: 0,
+    coordinates: kind === "polygon" ? g.polygon : [], center: kind === "circle" ? [g.lat, g.lon] : null, radius_km: kind === "circle" ? +$("gr" + i).value : 0};
+  SETTINGS.location.regions.push(r); drawRegions(); zoomTo(SETTINGS.location.regions.length - 1);
+}
+async function saveRegions() {
+  const L = SETTINGS.location;
+  L.remote.enabled = $("remEnabled").checked; L.remote.accept_us_wide = $("remUS").checked; L.remote.priority = +$("remPrio").value;
+  L.remote.accepted_states = $("remStates").value.split(",").map(s => s.trim().toUpperCase()).filter(Boolean);
+  L.accept_onsite = $("accOnsite").checked; L.accept_hybrid = $("accHybrid").checked;
+  await api("/api/settings", {method: "PUT", json: SETTINGS});
+  if (confirm("Saved. Re-score existing jobs with the new areas now?")) await control("requalify");
+}
+
+// ------------------------------------------------------------- search rules
+async function loadSearch() {
+  const s = SETTINGS = await api("/api/settings");
+  $("sLimit").value = s.daily_limit; $("sInterval").value = s.scan_interval_minutes; $("sThresh").value = s.auto_submit_threshold;
+  $("sYears").value = s.seniority.max_required_years; $("sAge").value = s.freshness.max_age_days; $("sPerCo").value = s.rate_limits.per_company_daily; $("sWorkers").value = s.rate_limits.parallel_workers;
+  $("sMode").value = s.application_mode; $("sAi").value = s.llm.backend; $("sOnLimit").value = s.llm.on_limit; $("sFallback").value = s.llm.fallback || "codex";
+  $("sUsd").value = s.api_budget.anthropic_daily_usd; $("sSerp").value = s.api_budget.serpapi_daily_searches;
+  $("sTailor").checked = s.tailor_resume; $("sIntern").checked = s.seniority.include_internships; $("sContract").checked = s.seniority.include_contract;
+  $("sUnknown").checked = s.freshness.process_unknown_date; $("sExclude").value = (s.titles.exclude_keywords || []).join(", ");
+  $("families").innerHTML = Object.entries(s.titles.families).map(([f, list]) => `<div><label class="f">${esc(f)}</label><textarea data-fam="${esc(f)}" rows="8">${esc(list.join("\n"))}</textarea></div>`).join("");
+}
+async function saveSearch() {
+  const s = SETTINGS;
+  s.daily_limit = +$("sLimit").value; s.scan_interval_minutes = +$("sInterval").value; s.auto_submit_threshold = +$("sThresh").value;
+  s.seniority.max_required_years = +$("sYears").value; s.freshness.max_age_days = +$("sAge").value; s.rate_limits.per_company_daily = +$("sPerCo").value; s.rate_limits.parallel_workers = Math.max(1, Math.min(8, +$("sWorkers").value || 1));
+  s.application_mode = $("sMode").value; s.llm.backend = $("sAi").value; s.llm.on_limit = $("sOnLimit").value; s.llm.fallback = $("sFallback").value;
+  s.api_budget.anthropic_daily_usd = +$("sUsd").value; s.api_budget.serpapi_daily_searches = +$("sSerp").value;
+  s.tailor_resume = $("sTailor").checked; s.seniority.include_internships = $("sIntern").checked; s.seniority.include_contract = $("sContract").checked;
+  s.freshness.process_unknown_date = $("sUnknown").checked;
+  const ex = $("sExclude").value.split(",").map(x => x.trim()).filter(Boolean); s.titles.exclude_keywords = ex.length ? ex : [];
+  document.querySelectorAll("[data-fam]").forEach(t => s.titles.families[t.dataset.fam] = t.value.split("\n").map(x => x.trim()).filter(Boolean));
+  await api("/api/settings", {method: "PUT", json: s}); toast("Saved");
+  if (confirm("Re-score existing jobs with the new rules now?")) control("requalify");
+}
+
+// ------------------------------------------------------------- sources
+async function loadSources() {
+  const r = await api("/api/sources");
+  $("adapters").innerHTML = "<table><tr><th>Adapter</th><th>Status</th><th>Last run</th><th>Notes</th></tr>" + r.adapters.map(a => `<tr><td><b>${esc(a.name)}</b><div class="small muted">${a.id}</div></td>
+    <td class="small">${a.missing.length ? `<span class="s-NEEDS_REVIEW">needs ${esc(a.missing.join(", "))}</span>` : (a.enabled ? "enabled" : "disabled")}</td>
+    <td class="small">${a.last_run ? `${new Date(a.last_run.started_at).toLocaleString()}<br>${a.last_run.found} found, ${a.last_run.new} new ${a.last_run.error ? "<span class='s-FAILED'>" + esc(a.last_run.error) + "</span>" : ""}` : "never"}</td>
+    <td class="small muted">${esc(a.notes)}</td></tr>`).join("") + "</table>";
+  $("regCounts").textContent = Object.entries(r.registry).map(([k, v]) => `${k}: ${v}`).join(" · ");
+  $("catalog").innerHTML = "<table><tr><th>Source</th><th>Category</th><th>Status</th><th>How applications are sent</th><th>Notes</th></tr>" + r.catalog.map(c => `<tr><td>${esc(c.name)}</td><td class="small">${esc(c.cat)}</td><td class="small"><span class="tag">${esc(c.status)}</span></td><td class="small">${esc(c.submit)}</td><td class="small muted">${esc(c.limit)}</td></tr>`).join("") + "</table>";
+}
+async function addCompany() {
+  const r = await api("/api/companies", {method: "POST", json: {ats: $("cAts").value, slug: $("cSlug").value.trim(), name: $("cName").value.trim()}});
+  toast(r.added ? `Added (${r.jobs} open jobs)` : "Already in the registry"); loadSources();
+}
+
+// ------------------------------------------------------------- profile
+const PFIELDS = [["first_name","First name"],["last_name","Last name"],["preferred_name","Preferred name"],["email","Email"],["phone","Phone"],["city","City"],["state","State"],["postal_code","ZIP"],["linkedin","LinkedIn"],["github","GitHub"],["website","Website"],["earliest_start_date","Earliest start date"],["salary_expectation","Salary expectation (blank = leave blank)"],["professional_experience_years","Full-time years of experience"]];
+const PBOOLS = [["us_citizen","US citizen"],["authorized_us","Authorized to work in US"],["sponsorship_now","Needs sponsorship now"],["sponsorship_future","Needs sponsorship later"],["willing_to_relocate_nyc","Willing to relocate to NYC"],["open_to_onsite","Open to onsite"],["open_to_hybrid","Open to hybrid"],["open_to_remote","Open to remote"],["over_18","18 or older"]];
+async function loadProfile() {
+  const p = PROFILE = await api("/api/profile");
+  $("profileForm").innerHTML = PFIELDS.map(([k, n]) => `<div><label class="f">${n}</label><input data-p="${k}" value="${esc(p[k] ?? "")}"></div>`).join("") +
+    PBOOLS.map(([k, n]) => `<div><label class="f">${n}</label><select data-b="${k}"><option value="">not confirmed</option><option value="true" ${p[k]===true?"selected":""}>Yes</option><option value="false" ${p[k]===false?"selected":""}>No</option></select></div>`).join("") +
+    `<div><label class="f">Languages (comma separated)</label><input data-l="languages" value="${esc(p.languages.join(", "))}"></div>
+     <div><label class="f">Skills (comma separated, from your resume)</label><input data-l="skills" value="${esc(p.skills.join(", "))}"></div>
+     <div><label class="f">Preferred work locations</label><input data-l="preferred_work_locations" value="${esc(p.preferred_work_locations.join(", "))}"></div>
+     <div><label class="f">Cover letters</label><select data-p="cover_letter_policy">${["llm","template","never"].map(o => `<option ${p.cover_letter_policy===o?"selected":""}>${o}</option>`).join("")}</select></div>`;
+  const ea = p.eeo_answers || {}, on = p.eeo_policy === "answers";
+  const eeoSel = (k, n, opts) => `<div><label class="f">${n}</label><select data-e="${k}"><option value="">Decline</option>${opts.map(o => `<option ${on && ea[k]===o?"selected":""}>${o}</option>`).join("")}</select></div>`;
+  $("eeoForm").innerHTML = eeoSel("race", "Race", ["Two or more races","White","Black or African American","Asian","Hispanic or Latino","American Indian or Alaska Native","Native Hawaiian or Other Pacific Islander"]) +
+    eeoSel("race_fallback", "Race if that option isn't offered", ["White","Two or more races","Black or African American","Asian","Hispanic or Latino"]) +
+    eeoSel("disability", "Disability (CC-305)", ["Yes","No"]);
+  $("disclosures").innerHTML = "<table>" + Object.entries(p.disclosures).map(([k, d]) => `<tr><td>${esc(d.question || k)}</td><td><select data-d="${k}"><option value="">not confirmed</option><option value="true" ${d.confirmed&&d.answer===true?"selected":""}>Yes</option><option value="false" ${d.confirmed&&d.answer===false?"selected":""}>No</option></select></td></tr>`).join("") + "</table>";
+  $("saved").innerHTML = "<table>" + Object.entries(p.saved_answers).map(([q, a]) => `<tr><td>${esc(q)}</td><td><input data-s="${esc(q)}" value="${esc(a)}"></td><td><button class="btn danger" onclick="delete PROFILE.saved_answers['${esc(q).replace(/'/g, "\\'")}'];this.closest('tr').remove()">✕</button></td></tr>`).join("") + "</table>";
+  $("resumes").innerHTML = "<table>" + p.resumes.map(r => `<tr><td>${esc(r.label)}</td><td class="small muted">${esc(r.uploaded_at)}</td><td>${r.default ? "<b>default</b>" : `<button class="btn" onclick="api('/api/resume/default',{method:'POST',json:{id:'${r.id}'}}).then(loadProfile)">Make default</button>`}</td></tr>`).join("") + "</table>";
+}
+async function saveProfile() {
+  const p = PROFILE;
+  document.querySelectorAll("[data-p]").forEach(e => { const k = e.dataset.p; let v = e.value.trim(); if (k === "professional_experience_years") v = v === "" ? null : +v; else if (["salary_expectation","earliest_start_date"].includes(k) && v === "") v = null; p[k] = v; });
+  document.querySelectorAll("[data-b]").forEach(e => p[e.dataset.b] = e.value === "" ? null : e.value === "true");
+  document.querySelectorAll("[data-l]").forEach(e => p[e.dataset.l] = e.value.split(",").map(x => x.trim()).filter(Boolean));
+  document.querySelectorAll("[data-d]").forEach(e => { const d = p.disclosures[e.dataset.d]; d.confirmed = e.value !== ""; d.answer = e.value === "" ? null : e.value === "true"; });
+  document.querySelectorAll("[data-s]").forEach(e => p.saved_answers[e.dataset.s] = e.value);
+  const ea = {}; document.querySelectorAll("[data-e]").forEach(e => { if (e.value) ea[e.dataset.e] = e.value; });
+  if (ea.race_fallback === "White" || ea.race === "White") ea.race_multi = ["^white\\b"];
+  p.eeo_answers = ea; p.eeo_policy = Object.keys(ea).length ? "answers" : "decline";
+  await api("/api/profile", {method: "PUT", json: p}); toast("Profile saved");
+}
+async function uploadResume() {
+  const f = $("resFile").files[0]; if (!f) return;
+  const fd = new FormData(); fd.append("file", f); fd.append("label", $("resLabel").value || f.name);
+  await fetch("/api/resume", {method: "POST", body: fd, headers: TOKEN ? {Authorization: "Bearer " + TOKEN} : {}}); toast("Uploaded"); loadProfile();
+}
+
+show(location.hash.slice(1) || "overview");
+setInterval(() => { if ($("overview").classList.contains("on")) loadStatus(); }, 15000);
+</script>
+</body>
+</html>

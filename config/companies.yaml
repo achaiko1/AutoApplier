@@ -1,0 +1,480 @@
+# Employer registry: the ATS job boards polled directly (employer postings are preferred
+# over aggregator listings). Every slug here was verified against the public ATS API.
+# Boards found later (HN links, resolver) are appended automatically.
+# Add a board:   - {slug: <board-slug>, name: <Company>}    Disable: enabled: false
+greenhouse:
+- slug: nextdoor
+  name: "Nextdoor"
+- slug: thenewyorktimes
+  name: "The New York Times"
+- slug: airbnb
+  name: "Airbnb"
+- slug: twitch
+  name: "Twitch"
+- slug: roblox
+  name: "Roblox"
+- slug: netlify
+  name: "Netlify"
+- slug: samsara
+  name: "Samsara"
+- slug: rubrik
+  name: "Rubrik"
+- slug: adyen
+  name: "Adyen"
+- slug: axios
+  name: "Axios"
+- slug: voxmedia
+  name: "Vox Media"
+- slug: alphasense
+  name: "AlphaSense"
+- slug: coursera
+  name: "Coursera"
+- slug: mixpanel
+  name: "Mixpanel"
+- slug: singlestore
+  name: "SingleStore"
+- slug: coreweave
+  name: "CoreWeave"
+- slug: cresta
+  name: "Cresta"
+- slug: lithic
+  name: "Lithic"
+- slug: highnote
+  name: "Highnote"
+- slug: pathrobotics
+  name: "Path Robotics"
+- slug: talkspace
+  name: "Talkspace"
+- slug: komodohealth
+  name: "Komodo Health"
+- slug: tailscale
+  name: "Tailscale"
+- slug: starburst
+  name: "Starburst"
+- slug: planetscale
+  name: "PlanetScale"
+- slug: worldquant
+  name: "WorldQuant"
+- slug: chicagotrading
+  name: "Chicago Trading Company"
+- slug: databento
+  name: "Databento"
+- slug: alpaca
+  name: "Alpaca"
+- slug: falconx
+  name: "FalconX"
+- slug: vaticlabs
+  name: "Vatic Labs"
+- slug: symphony
+  name: "Symphony"
+- slug: public
+  name: "Public.com"
+- slug: tastytrade
+  name: "tastytrade"
+- slug: fiveringsllc
+  name: "Five Rings"
+- slug: flowtraders
+  name: "Flow Traders"
+- slug: xtxmarketstechnologies
+  name: "XTX Markets"
+- slug: memx
+  name: "MEMX"
+- slug: transmarketgroup
+  name: "TransMarket Group"
+- slug: genevatrading
+  name: "Geneva Trading"
+- slug: jumpcrypto
+  name: "Jump Crypto"
+- slug: b2c2
+  name: "B2C2"
+- slug: dvtrading
+  name: "DV Trading"
+- slug: aquaticcapitalmanagement
+  name: "Aquatic Capital Management"
+- slug: thetradedesk
+  name: "The Trade Desk"
+- slug: appian
+  name: "Appian"
+- slug: reddit
+  name: "Reddit"
+- slug: pinterest
+  name: "Pinterest"
+- slug: elastic
+  name: "Elastic"
+- slug: harrys
+  name: "Harry's"
+- slug: movableink
+  name: "Movable Ink"
+- slug: kalshi
+  name: "Kalshi"
+- slug: stripe
+  name: Stripe
+- slug: datadog
+  name: Datadog
+- slug: mongodb
+  name: MongoDB
+- slug: squarespace
+  name: Squarespace
+- slug: peloton
+  name: Peloton
+- slug: figma
+  name: Figma
+- slug: betterment
+  name: Betterment
+- slug: oscar
+  name: Oscar Health
+- slug: flatironhealth
+  name: Flatiron Health
+- slug: anthropic
+  name: Anthropic
+- slug: mercury
+  name: Mercury
+- slug: brex
+  name: Brex
+- slug: robinhood
+  name: Robinhood
+- slug: coinbase
+  name: Coinbase
+- slug: discord
+  name: Discord
+- slug: duolingo
+  name: Duolingo
+- slug: seatgeek
+  name: SeatGeek
+- slug: justworks
+  name: Justworks
+- slug: taboola
+  name: Taboola
+- slug: yext
+  name: Yext
+- slug: cockroachlabs
+  name: Cockroach Labs
+- slug: launchdarkly
+  name: LaunchDarkly
+- slug: janestreet
+  name: Jane Street
+- slug: wehrtyou
+  name: Hudson River Trading
+- slug: jumptrading
+  name: Jump Trading
+- slug: virtu
+  name: Virtu Financial
+- slug: towerresearchcapital
+  name: Tower Research Capital
+- slug: akunacapital
+  name: Akuna Capital
+- slug: drweng
+  name: DRW
+- slug: optiverus
+  name: Optiver
+- slug: imc
+  name: IMC
+- slug: point72
+  name: Point72
+- slug: squarepointcapital
+  name: Squarepoint Capital
+- slug: schonfeld
+  name: Schonfeld
+- slug: clearstreet
+  name: Clear Street
+- slug: nasdaq
+  name: Nasdaq
+- slug: iex
+  name: IEX Group
+- slug: vercel
+  name: Vercel
+- slug: airtable
+  name: Airtable
+- slug: asana
+  name: Asana
+- slug: dropbox
+  name: Dropbox
+- slug: lyft
+  name: Lyft
+- slug: instacart
+  name: Instacart
+- slug: affirm
+  name: Affirm
+- slug: chime
+  name: Chime
+- slug: sofi
+  name: SoFi
+- slug: toast
+  name: Toast
+- slug: block
+  name: Block
+- slug: gemini
+  name: Gemini
+- slug: zocdoc
+  name: Zocdoc
+- slug: dataiku
+  name: Dataiku
+- slug: collibra
+  name: Collibra
+- slug: braze
+  name: Braze
+- slug: buzzfeed
+  name: BuzzFeed
+- slug: ziprecruiter
+  name: ZipRecruiter
+- slug: yipitdata
+  name: YipitData
+- slug: scaleai
+  name: Scale AI
+- slug: lattice
+  name: Lattice
+- slug: gusto
+  name: Gusto
+- slug: carta
+  name: Carta
+- slug: pagerduty
+  name: PagerDuty
+- slug: twilio
+  name: Twilio
+- slug: okta
+  name: Okta
+- slug: cloudflare
+  name: Cloudflare
+- slug: fastly
+  name: Fastly
+- slug: databricks
+  name: Databricks
+- slug: grafanalabs
+  name: Grafana Labs
+- slug: gitlab
+  name: GitLab
+- slug: alloy
+  name: Alloy
+- slug: fireblocks
+  name: Fireblocks
+- slug: galaxy
+  name: Galaxy Integrated Technologies
+- slug: ripple
+  name: Ripple
+- slug: consensys
+  name: MetaMask
+- slug: attentive
+  name: Attentive
+- slug: klaviyo
+  name: Klaviyo
+- slug: payoneer
+  name: Payoneer
+- slug: n26
+  name: N26
+- slug: monzo
+  name: Monzo
+- slug: bitgo
+  name: BitGo
+- slug: blockchain
+  name: Blockchain.com
+- slug: nuro
+  name: Nuro
+- slug: waymo
+  name: Waymo
+- slug: motional
+  name: Motional
+- slug: sigmacomputing
+  name: Sigma Computing
+- slug: fivetran
+  name: Fivetran
+- slug: chainguard
+  name: Chainguard
+- slug: newsela
+  name: Newsela
+- slug: kickstarter
+  name: Kickstarter PBC
+- slug: glossier
+  name: Glossier
+lever:
+- slug: belvederetrading
+  name: "Belvedere Trading"
+- slug: jumpcloud
+  name: "JumpCloud"
+- slug: hive
+  name: "Hive"
+- slug: palantir
+  name: Palantir
+- slug: ro
+  name: Ro
+- slug: wealthfront
+  name: Wealthfront
+- slug: alloy
+  name: Alloy
+- slug: anchorage
+  name: Anchorage Digital
+- slug: nium
+  name: Nium
+- slug: zoox
+  name: Zoox
+- slug: olo
+  name: Olo
+ashby:
+- slug: rogo
+  name: "Rogo"
+- slug: dave
+  name: "Dave"
+- slug: nuna
+  name: "Nuna"
+- slug: iterable
+  name: "Iterable"
+- slug: runpod
+  name: "RunPod"
+- slug: lambda
+  name: "Lambda"
+- slug: crusoe
+  name: "Crusoe"
+- slug: baseten
+  name: "Baseten"
+- slug: anyscale
+  name: "Anyscale"
+- slug: writer
+  name: "Writer"
+- slug: cognition
+  name: "Cognition"
+- slug: secureframe
+  name: "Secureframe"
+- slug: astronomer
+  name: "Astronomer"
+- slug: motherduck
+  name: "MotherDuck"
+- slug: clickhouse
+  name: "ClickHouse"
+- slug: supabase
+  name: "Supabase"
+- slug: prefect
+  name: "Prefect"
+- slug: talos-trading
+  name: "Talos"
+- slug: exegy
+  name: "Exegy"
+- slug: onechronos
+  name: "OneChronos"
+- slug: polymarket
+  name: "Polymarket"
+- slug: drivewealth
+  name: "DriveWealth"
+- slug: voleon
+  name: "Voleon"
+- slug: keyrock
+  name: "Keyrock"
+- slug: maven
+  name: "Maven Securities"
+- slug: linear
+  name: "Linear"
+- slug: watershed
+  name: "Watershed"
+- slug: ramp
+  name: Ramp
+- slug: plaid
+  name: Plaid
+- slug: harvey
+  name: Harvey
+- slug: openai
+  name: OpenAI
+- slug: cohere
+  name: Cohere
+- slug: notion
+  name: Notion
+- slug: uipath
+  name: UiPath
+- slug: paxos
+  name: Paxos
+- slug: sentry
+  name: Sentry
+- slug: pinecone
+  name: Pinecone
+- slug: headway
+  name: Headway
+- slug: capsule
+  name: Capsule
+- slug: lemonade
+  name: Lemonade
+- slug: amplitude
+  name: Amplitude
+- slug: runway
+  name: Runway
+- slug: elevenlabs
+  name: ElevenLabs
+- slug: perplexity
+  name: Perplexity
+- slug: modal
+  name: Modal
+- slug: replit
+  name: Replit
+- slug: sierra
+  name: Sierra
+- slug: decagon
+  name: Decagon
+- slug: snowflake
+  name: Snowflake
+- slug: acorns
+  name: Acorns
+- slug: moderntreasury
+  name: Modern Treasury
+- slug: unit
+  name: Unit
+- slug: column
+  name: Column
+- slug: socure
+  name: Socure
+- slug: persona
+  name: Persona
+- slug: sardine
+  name: Sardine
+- slug: circle
+  name: Circle
+- slug: consensys
+  name: Consensys
+- slug: uniswap
+  name: Uniswap Labs
+- slug: temporal
+  name: Temporal
+- slug: hex
+  name: Hex
+- slug: airbyte
+  name: Airbyte
+- slug: hightouch
+  name: Hightouch
+- slug: snyk
+  name: Snyk
+- slug: vanta
+  name: Vanta
+- slug: drata
+  name: Drata
+- slug: away
+  name: Away
+smartrecruiters:
+- slug: NBCUniversal3
+  name: NBCUniversal
+- slug: Experian
+  name: Experian
+- slug: WesternDigital
+  name: Western Digital
+- slug: Canva
+  name: Canva
+workable: []
+workday:
+# Workday career sites: slug = tenant/wdN/Site (from the career site's address). Boards that
+# answer 404 are switched off automatically; postings seen in job alerts add their site here.
+- slug: salesforce/wd12/External_Career_Site
+  name: Salesforce
+- slug: nvidia/wd5/NVIDIAExternalCareerSite
+  name: NVIDIA
+- slug: mastercard/wd1/CorporateCareers
+  name: Mastercard
+- slug: capitalone/wd12/Capital_One
+  name: Capital One
+- slug: adobe/wd5/external_experienced
+  name: Adobe
+- slug: paypal/wd1/jobs
+  name: PayPal
+- slug: blackrock/wd1/BlackRock_Professional
+  name: BlackRock
+- slug: nasdaq/wd1/Global_External_Site
+  name: Nasdaq
+- slug: disney/wd5/disneycareer
+  name: Disney
+- slug: workday/wd5/Workday
+  name: Workday
+- slug: intel/wd1/External
+  name: Intel

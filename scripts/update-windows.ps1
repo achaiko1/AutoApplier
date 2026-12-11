@@ -1,0 +1,90 @@
+# Job Agent self-update (run by the "JobAgentUpdate" scheduled task, or by hand).
+#
+#   1. fetch main; stop here if nothing changed
+#   2. wait until no application is being filled in right now
+#   3. pull, reinstall dependencies if pyproject.toml changed, run the test suite
+#   4. restart the agent and check the dashboard answers
+#   5. any failure: go back to the previous version and restart that
+#
+# Never touches data\, .env or secrets\ (they are not in git). Log: data\logs\update.log
+param([int]$Port = 8000, [switch]$Force)
+
+$ErrorActionPreference = "Continue"  # native git/pip write progress to stderr
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+Set-Location $Root
+$VPy = Join-Path $Root ".venv\Scripts\python.exe"
+$LogDir = Join-Path $Root "data\logs"
+New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+$Log = Join-Path $LogDir "update.log"
+function Say($m) { $line = "{0} {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $m; Add-Content -Path $Log -Value $line -Encoding UTF8; Write-Host $line }
+function RunGit { & git.exe @args 2>&1 | Out-String }
+
+# one update at a time
+$Lock = Join-Path $LogDir "update.lock"
+if ((Test-Path $Lock) -and ((Get-Item $Lock).LastWriteTime -gt (Get-Date).AddMinutes(-60))) { Say "another update is running"; exit 0 }
+Set-Content -Path $Lock -Value $PID
+
+try {
+  RunGit fetch --quiet origin main | Out-Null
+  if ($LASTEXITCODE -ne 0) { Say "git fetch failed (offline or sign-in needed)"; exit 1 }
+  $old = (RunGit rev-parse HEAD).Trim()
+  $new = (RunGit rev-parse origin/main).Trim()
+  if ($old -eq $new -and -not $Force) { exit 0 }
+  if ((RunGit status --porcelain --untracked-files=no).Trim()) {
+    Say "local code changes found; not updating automatically (run: git status)"; exit 1
+  }
+
+  # ask the agent to start no new applications, then wait (up to 30 min) for the ones in progress to finish
+  $Drain = Join-Path $Root "data\update.drain"
+  Set-Content -Path $Drain -Value (Get-Date -Format o)
+  for ($i = 0; $i -lt 60; $i++) {
+    & $VPy -m job_agent idle | Out-Null
+    if ($LASTEXITCODE -eq 0) { break }
+    Start-Sleep -Seconds 30
+  }
+
+  $depsChanged = [bool]((RunGit diff --name-only $old $new -- pyproject.toml).Trim())
+  Say "updating $($old.Substring(0,7)) -> $($new.Substring(0,7))"
+  RunGit merge --ff-only --quiet $new | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "fast-forward failed" }
+
+  if ($depsChanged) {
+    Say "dependencies changed: installing"
+    & $VPy -m pip install --quiet --disable-pip-version-check -e ".[dev]" 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+  }
+  & $VPy -m pip show pytest 2>&1 | Out-Null
+  if ($LASTEXITCODE -ne 0) { & $VPy -m pip install --quiet --disable-pip-version-check pytest 2>&1 | Out-Null }
+
+  $tests = & $VPy -m pytest -q -x --no-header -p no:cacheprovider 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { Say ($tests.Trim().Split("`n") | Select-Object -Last 3 | Out-String); throw "tests failed" }
+
+  Remove-Item -Path $Drain -ErrorAction SilentlyContinue
+  Stop-ScheduledTask -TaskName "JobAgent" -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 3
+  Start-ScheduledTask -TaskName "JobAgent"
+  $ok = $false
+  for ($i = 0; $i -lt 20; $i++) {
+    Start-Sleep -Seconds 3
+    try { Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/status" -TimeoutSec 5 | Out-Null; $ok = $true; break } catch {}
+  }
+  if (-not $ok) { throw "the agent did not start" }
+  Say "updated to $($new.Substring(0,7)); agent restarted"
+}
+catch {
+  Say "update failed: $($_.Exception.Message). Going back to $($old.Substring(0,7))"
+  if ($Drain) { Remove-Item -Path $Drain -ErrorAction SilentlyContinue }
+  if ($old) {
+    RunGit reset --hard --quiet $old | Out-Null
+    if ($depsChanged) { & $VPy -m pip install --quiet --disable-pip-version-check -e . 2>&1 | Out-Null }
+    Stop-ScheduledTask -TaskName "JobAgent" -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 3
+    Start-ScheduledTask -TaskName "JobAgent"
+    Say "rolled back to $($old.Substring(0,7))"
+  }
+  exit 1
+}
+finally {
+  if ($Drain) { Remove-Item -Path $Drain -ErrorAction SilentlyContinue }
+  Remove-Item -Path $Lock -ErrorAction SilentlyContinue
+}
