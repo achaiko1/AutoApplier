@@ -227,6 +227,18 @@ def _ack_option(p: Profile, fld: Field, ctx: JobContext):
     return Answer(o, "rule:acknowledgement") if o else Unresolved("acknowledgement without a matching option")
 
 
+def _today_date(p: Profile, fld: Field, ctx: JobContext):
+    """A bare date box next to a signature / acknowledgement: today's date in the format shown."""
+    from datetime import date
+    d = date.today()
+    lab = norm_q(fld.label)
+    if fld.type == "date" or lab.startswith("yyyy"):
+        return Answer(d.isoformat(), "default:today")
+    if lab.startswith("dd mm"):
+        return Answer(d.strftime("%d/%m/%Y"), "default:today")
+    return Answer(d.strftime("%m/%d/%y" if lab == "mm dd yy" else "%m/%d/%Y"), "default:today")
+
+
 def _graduated(p: Profile) -> Optional[bool]:
     g = p.education[0].graduation if p.education else ""
     m = re.match(r"(\d{4})-(\d{2})", g or "")
@@ -465,6 +477,16 @@ def _skill_experience(p: Profile, fld: Field, ctx: JobContext):
 
 
 def _languages(p: Profile, fld: Field, ctx: JobContext):
+    if re.search(r"other than english|besides english|in addition to english", fld.label, re.I):
+        others = [l for l in p.languages if not re.match(r"english", l, re.I)]
+        if not p.languages:
+            return Unresolved("spoken languages not in profile")
+        if not others:
+            if fld.options:
+                o = next((o for o in fld.options if re.search(r"^(none|no|n/?a)\b", o.strip(), re.I)), None)
+                return Answer(o, "profile:languages") if o else Unresolved("no 'none' option")
+            return Answer("None", "profile:languages")
+        p = p.model_copy(update={"languages": others})
     if not p.languages:
         return Unresolved("spoken languages not in profile")
     if fld.options:
@@ -529,6 +551,12 @@ def _state_resident(p: Profile, fld: Field, ctx: JobContext):
             return Answer(o, "profile:state") if o else Unresolved("state option not found")
         return Answer(full, "profile:state")
     st = next((v for k, v in from_states.items() if k in lab), None)
+    if not st and re.search(r"location of the role|role s location|where the (role|job|position) is", norm_q(fld.label)):
+        # "Do you live where the role is? If not, would you relocate?": yes for the candidate's own area
+        if ctx.geo_priority in (1, 2, 3):
+            return Answer(True, "profile:lives_in_role_area")
+        return Answer(bool(p.willing_to_relocate_nyc), "profile:willing_to_relocate") if p.willing_to_relocate_nyc \
+            is not None else Unresolved("relocation not confirmed")
     if not st or not p.state:
         return Unresolved("residency question")
     return Answer(p.state.upper() == st, "profile:state")
@@ -663,7 +691,10 @@ RULES: list[Rule] = [
      lambda p, f, c: _text_fact("notice_period")(p, f, c) if "notice" in f.label.lower() else _text_fact("earliest_start_date")(p, f, c)),
     ("how_heard", re.compile(r"how (did )?you (initially |first |originally )?(hear|heard|find|found|learn|learned|come across)|where did you (hear|find|see)|referral source"),
      _how_heard),
-    ("languages", re.compile(r"languages? (do )?you (speak|are fluent)|fluent in|spoken languages?|language skill|languages? (spoken|proficien)"), _languages),
+    ("languages", re.compile(r"languages? (do )?you (speak|are fluent)|fluent in|spoken languages?|language skill|"
+                             r"languages? (spoken|proficien)|language s? .{0,25}fluent|other than english"), _languages),
+    ("date_only", re.compile(r"^(mm dd yyyy|mm dd yy|dd mm yyyy|yyyy mm dd|today s date|todays date|date signed|"
+                             r"signature date|date of signature)$"), _today_date),
     ("arbitration", re.compile(r"arbitrat"), _disclosure("agree_to_arbitration")),
     ("available_before", re.compile(r"available to (begin|start).{0,40}(before|by|prior to)"),
      lambda p, f, c: Answer(True, "profile:earliest_start_date") if (p.earliest_start_date or "").lower()
@@ -680,7 +711,8 @@ RULES: list[Rule] = [
     ("first_name", re.compile(r"^(legal )?first name|^given name"), _name("first")),
     ("last_name", re.compile(r"^(legal )?last name|^(family|sur) ?name"), _name("last")),
     ("preferred_name", re.compile(r"preferred (first )?name|nickname"), _name("preferred")),
-    ("full_name", re.compile(r"^(full |legal )?name$|^your name|full legal name"), _name("full")),
+    ("full_name", re.compile(r"^(full |legal )?name$|^your name|full legal name|^(please )?(enter|type|provide) (your )?"
+                             r"(full |legal )*name|^(full name|name) \(?(first|as it)"), _name("full")),
     ("email", re.compile(r"e ?mail"), _text_fact("email", True)),
     ("phone_type", re.compile(r"phone (device )?type|type of phone|phone device"),
      lambda p, f, c: Answer("Mobile", "default:phone_type")),
@@ -789,6 +821,14 @@ class AnswerEngine:
             txt = self.generator(fld, ctx, self.p)
             if txt:
                 return Answer(txt[: fld.max_length or 4000], "generated")
+        if fld.type in ("textarea", "text") and re.search(r"\bwhy\b.{0,40}(interest|want|join|apply|work|us\b|company|"
+                                                          + re.escape(norm_text(ctx.company or "zz")) + r")|what (excites|draws|attracts)",
+                                                          q):
+            # "Why <company>?" with no AI available: a short grounded paragraph from the resume (no AI)
+            from .coverletter import template_cover_letter
+            paras = [x for x in template_cover_letter(ctx, self.p).split("\n\n")[1:-1] if x.strip()]
+            if paras:
+                return Answer(" ".join(paras[:2])[: fld.max_length or 1200], "template:why_company")
         m = re.search(r"(do you have|have you)( any)?( (hands on|professional|production|prior))? experience", q)
         if m and fld.options and all(YES.search(o) or NO.search(o) for o in fld.options if not re.match(r"^(select|choose)", o, re.I)):
             # the resume doesn't show this experience: "No" is the truthful default
