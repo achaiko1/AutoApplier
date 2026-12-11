@@ -1,0 +1,60 @@
+"""At most N items a day are handed to the candidate; the rest wait, best first (2026-12-11)."""
+from tests.test_parallel import _job, _setup
+
+
+def _pipe(profile, monkeypatch, apply, mx=3):
+    p, db = _setup(profile, monkeypatch, apply, workers=2)
+    s = p.store.settings()
+    s.attention_daily_max = mx
+    p.store.save_settings(s)
+    for k in ("attention_1211", "browsers_16"):
+        db.set_state(k, True)
+    return p, db
+
+
+def test_questions_over_allowance_are_parked_then_released(profile, monkeypatch):
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.models import JobStatus
+    p, db = _pipe(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.NEEDS_REVIEW, "1 unresolved required question(s)"))
+    for i in range(5):
+        _job(db, f"Co{i}")
+    p.run_applications(20, live=True)
+    st = dict(db.q("SELECT status, count(*) FROM jobs GROUP BY status"))
+    assert st == {"NEEDS_REVIEW": 3, "PARKED": 2}
+    assert p.release_parked() == 0  # today's allowance is used
+    db.set_state("attention_day", {"day": "2000-01-01", "n": 9})  # a new day
+    assert p.release_parked() == 2
+    assert db.one("SELECT count(*) FROM jobs WHERE status='NEEDS_REVIEW'")[0] == 5
+
+
+def test_bot_check_retried_later_not_shown(profile, monkeypatch):
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.models import JobStatus
+    p, db = _pipe(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.BLOCKED, "CAPTCHA shown before submit"))
+    j = _job(db, "Co", ats="ashby")
+    p.run_applications(5, live=True)
+    r = db.job(j)
+    assert r["status"] == "QUALIFIED" and r["not_before"] and p.attention_used() == 0
+    assert all(x["id"] != j for x in p.queue(50))  # waits until its retry time
+    db.x("UPDATE jobs SET not_before='2000-01-01' WHERE id=?", (j,))
+    p.run_applications(5, live=True)
+    assert db.job(j)["status"] == "BLOCKED" and p.attention_used() == 1  # second check: now it's yours
+
+
+def test_transient_fill_error_retried_once(profile, monkeypatch):
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.models import JobStatus
+    p, db = _pipe(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.NEEDS_REVIEW, "could not fill 'Location'"))
+    j = _job(db, "Co")
+    p.run_applications(5, live=True)
+    assert db.job(j)["status"] == "QUALIFIED" and db.job(j)["not_before"]
+
+
+def test_existing_pile_trimmed_to_allowance(profile, monkeypatch):
+    p, db = _pipe(profile, monkeypatch, lambda **k: None, mx=2)
+    ids = [_job(db, f"Co{i}") for i in range(5)]
+    for i in ids:
+        db.x("UPDATE jobs SET status='NEEDS_REVIEW', attempts=1 WHERE id=?", (i,))
+    out = p.park_over_allowance()
+    assert out["kept"] == 2 and out["parked"] == 3
+    assert p.requeue_reviews() == 5  # answering questions retries parked ones too
