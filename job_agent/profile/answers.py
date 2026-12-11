@@ -620,11 +620,17 @@ def _work_cities(p: Profile, fld: Field, ctx: JobContext):
     prefs = p.preferred_work_locations
     if not prefs:
         return Unresolved("preferred work locations not in profile")
+    opts = [o for o in fld.options if not re.match(r"^(select|choose|--)", o.strip(), re.I)]
+    if opts and all(YES.search(o) or NO.search(o) for o in opts):
+        # "Are you able and willing to report to the office listed?": yes for postings in the candidate's areas
+        if ctx.geo_priority in (1, 2, 3, 4) or p.willing_to_relocate_nyc:
+            return Answer(True, "rule:office_in_target_area")
+        return Unresolved("office outside the target areas")
     if fld.options:
         picks = [o for o in fld.options if any(norm_text(x) == norm_text(o) or norm_text(x) in norm_text(o).split(",")[0]
                                                for x in prefs)]
         if not picks:
-            return Unresolved("none of the offered locations are in the preferred list")
+            return _which_office(p, fld, ctx)
         multi = fld.type in ("checkbox_group", "combobox")
         return Answer(picks if multi else picks[0], "profile:preferred_work_locations")
     return Answer(", ".join(prefs[:3]), "profile:preferred_work_locations")
@@ -661,6 +667,11 @@ def _state_resident(p: Profile, fld: Field, ctx: JobContext):
     from_states = {"california": "CA", "new york": "NY", "new jersey": "NJ", "washington": "WA", "colorado": "CO",
                    "illinois": "IL", "massachusetts": "MA", "texas": "TX", "connecticut": "CT", "pennsylvania": "PA"}
     lab = fld.label.lower()
+    from ..apply.worker import US_STATES as _ST
+    listed = [n for n in _ST.values() if re.search(rf"\b{re.escape(n.lower())}\b", lab)]
+    if len(listed) >= 3 and p.state:
+        # "Do you live in one of the following states? Alabama, Alaska, ...": compare with the candidate's state
+        return Answer(_ST.get(p.state.upper(), p.state).lower() in [n.lower() for n in listed], "profile:state")
     if re.search(r"which (u\.?s\.? )?state|what state", lab) and p.state:
         # "Which state do you reside in?" asks for the state itself
         from ..apply.worker import US_STATES
@@ -713,6 +724,17 @@ RULES: list[Rule] = [
                              r".{0,12}\d*.{0,6}(years|yrs)"), _min_years),
     ("years_experience", re.compile(r"how many years|years of (relevant |professional |post college |industry |full time )*"
                                     r"(work )?experience do you have|total years of experience"), lambda p, f, c: _years(p, f, c)),
+    ("know_anyone", re.compile(r"do you know (anyone|someone|any (current )?employees?)|know any(one)? (who )?"
+                               r"(currently )?works? (at|for|here)"), lambda p, f, c: Answer(False, "rule:no_referral")),
+    ("in_person", re.compile(r"(meet|be|work|come|attend|travel).{0,25}in ?person|in ?person.{0,60}(times|days) (a|per) "
+                             r"(year|month|week|quarter)|(company|team) (events|offsites|gatherings).{0,40}(require|attend)"),
+     lambda p, f, c: Answer(True, "profile:open_to_onsite") if p.open_to_onsite is not False
+     else Unresolved("onsite not confirmed")),
+    ("other_offers", re.compile(r"other (processes|offers|interviews)|offers?/timelines?|competing offers?|"
+                                r"other (companies|opportunities).{0,30}(timeline|deadline)"),
+     lambda p, f, c: Answer("No other offers or deadlines at this time.", "rule:no_deadlines") if not f.options else
+     Answer(next((o for o in f.options if NO.search(o) or re.search(r"\bnone\b|no other", o, re.I)), None),
+            "rule:no_deadlines")),
     ("other_country_only", re.compile(r"\b(applicants?|candidates?|residents?) only\b"), _other_country_only),
     ("country_reside", re.compile(r"(what|which) country (do|are) you (currently )?(reside|live|located)|"
                                   r"country (of|you) (current )?(residence|reside|live)"), _text_fact("country")),
@@ -811,9 +833,13 @@ RULES: list[Rule] = [
      else Unresolved("title field outside an employment section")),
     ("start_date", re.compile(r"start date|when can you start|available to start|earliest.{0,20}start|notice period"),
      lambda p, f, c: _text_fact("notice_period")(p, f, c) if "notice" in f.label.lower() else _text_fact("earliest_start_date")(p, f, c)),
-    ("how_heard", re.compile(r"how (did )?you (initially |first |originally )?(hear|heard|find|found|learn|learned|come across)|where did you (hear|find|see)|referral source"),
+    ("how_heard", re.compile(r"how (did )?you (initially |first |originally )?(hear|heard|find|found|learn|learned|come across)|where (did|have) you (hear|heard|find|found|see|learn|learned)|referral source"),
      _how_heard),
-    ("language_level", re.compile(r"proficien|fluency|level of"), _language_level),
+    ("language_level", re.compile(r"(proficien|fluen|level).{0,40}\b(english|spanish|russian|french|german|chinese|"
+                                  r"mandarin|cantonese|portuguese|italian|japanese|korean|arabic|hindi|hebrew|"
+                                  r"ukrainian|polish|language)\b|\b(english|spanish|russian|french|german|chinese|"
+                                  r"mandarin|portuguese|italian|japanese|korean|arabic|hindi|ukrainian|polish)\b"
+                                  r".{0,30}(proficien|fluen|level)"), _language_level),
     ("languages", re.compile(r"languages? (do )?you (speak|are fluent)|fluent in|spoken languages?|language skill|"
                              r"languages? (spoken|proficien)|language s? .{0,25}fluent|other than english"), _languages),
     ("date_only", re.compile(r"^(mm dd yyyy|mm dd yy|dd mm yyyy|yyyy mm dd|today s date|todays date|date signed|"
@@ -829,10 +855,11 @@ RULES: list[Rule] = [
     ("privacy_ack", re.compile(r"consent to .{0,80}(collect|stor|process)|privacy (policy|notice)|data (processing|protection)|gdpr|retain (my|your) (data|information)|"
                                r"candidate privacy|personal (data|information).{0,40}(process|store|retain)|terms (and|&) conditions|"
                                r"(have )?read (and|&) (consent|agree|accept|acknowledge)|read (our|the) job description"), _consent),
-    ("accuracy_cert", re.compile(r"(certify|confirm|attest).{0,60}(true|accurate|complete|correct)"), _accuracy_cert),
+    ("accuracy_cert", re.compile(r"(certify|confirm|attest)(?!.{0,40}(education|degree|school)).{0,60}"
+                                 r"(true|accurate|complete|correct)"), _accuracy_cert),
     ("signature", re.compile(r"\bsignature\b|\bsign (here|below)\b|\be ?sign(ature)?\b|\btype your (full )?name to sign"), lambda p, f, c: Unresolved("signature requested")),
     ("first_name", re.compile(r"^(legal )?first name|^given name"), _name("first")),
-    ("last_name", re.compile(r"^(legal )?last name|^(family|sur) ?name"), _name("last")),
+    ("last_name", re.compile(r"^(legal |preferred )?last name|^(family|sur) ?name"), _name("last")),
     ("preferred_name", re.compile(r"preferred (first )?name|nickname"), _name("preferred")),
     ("full_name", re.compile(r"^(full |legal )?name$|^your name|full legal name|^(please )?(enter|type|provide) (your )?"
                              r"(full |legal )*name|^(full name|name) \(?(first|as it)"), _name("full")),
@@ -911,11 +938,13 @@ class AnswerEngine:
             if rx.search(q) or (name == "eeo" and rx.search(fld.label)):
                 res = fn(self.p, fld, ctx)
                 if isinstance(res, Unresolved) and name in ("skill_exp", "history_company", "history_title", "history_date",
-                                                            "grad_date"):
+                                                            "grad_date", "high_school", "language_level", "years_experience",
+                                                            "how_heard", "work_cities", "which_office", "advised_ack",
+                                                            "bare_ack"):
                     break  # not a hard fact question: fall through to the fallbacks below
                 fit = self._fit(fld, res) if isinstance(res, Answer) else None
-                if isinstance(fit, Unresolved) and fit.reason.startswith("no option matches") and fld.options \
-                        and self.chooser and not LEGALISH.search(q):
+                if (isinstance(fit, Unresolved) or isinstance(res, Unresolved)) and fld.options and fld.required \
+                        and self.chooser and not LEGALISH.search(q) and name != "eeo":
                     # the fact is known but the options are worded differently (or it is not a yes/no question)
                     pick = self.chooser(fld, ctx, self.p)
                     if pick:
@@ -967,6 +996,10 @@ class AnswerEngine:
             paras = [x for x in template_cover_letter(ctx, self.p).split("\n\n")[1:-1] if x.strip()]
             if paras:
                 return Answer(" ".join(paras[:2])[: fld.max_length or 1200], "template:why_company")
+        if fld.type == "checkbox" and fld.required and not re.search(
+                r"\bai\b|artificial intelligence|automated|chatgpt|generative|under penalty|signature", q):
+            # a required single box is a consent / acknowledgement (data processing, policies, PDF-only notes)
+            return Answer(True, "rule:required_acknowledgement")
         m = re.search(r"(do you have|have you)( any)?( (hands on|professional|production|prior))? experience", q)
         if m and fld.options and all(YES.search(o) or NO.search(o) for o in fld.options if not re.match(r"^(select|choose)", o, re.I)):
             # the resume doesn't show this experience: "No" is the truthful default

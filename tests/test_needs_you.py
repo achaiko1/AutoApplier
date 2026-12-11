@@ -206,3 +206,37 @@ def test_salary_open_when_not_set(profile):
     p = profile.model_copy(update={"salary_expectation": None})
     assert res(p, "What are your salary expectations?").value.startswith("Flexible")
     assert isinstance(res(p, "What is your current salary?"), Unresolved)
+
+
+def test_overnight_rules(profile):
+    p = profile.model_copy(update={"state": "NJ", "open_to_onsite": True})
+    assert res(p, "Do you know anyone who works at Smartsheet?", type="select", options=["Yes", "No"]).value == "No"
+    assert res(p, "We require all colleagues to meet in person 2-4 times a year, at internal company events",
+               type="select", options=["Yes", "No"]).value == "Yes"
+    assert res(p, "Do you live in one of the following states? Alabama, Alaska, Delaware, Kansas, Maine",
+               type="select", options=["Yes", "No"]).value == "No"
+    assert res(p, "Preferred Last Name").value == p.last_name
+    assert res(p, "Other Processes/Offers/Timelines").value.startswith("No other offers")
+    assert res(p, "Processing of Personal Data", type="checkbox").value is True
+    assert not isinstance(res(p, "Please confirm your highest level of education completed.", type="select",
+                              options=["High school", "Bachelor's Degree", "Master's Degree"]), Unresolved)
+
+
+def test_rule_gap_goes_to_ai_chooser(profile):
+    from job_agent.profile.answers import AnswerEngine, Field
+    eng = AnswerEngine(profile, chooser=lambda f, c, p: "Very well")
+    r = eng.resolve(Field(key="q", label="How did you perform in mathematics at high school?", type="select",
+                          required=True, options=["Very well", "Average", "Poorly"]), CTX)
+    assert r.value == "Very well"
+
+
+from tests.test_qualify import geo  # noqa: E402,F401  (fixture)
+
+
+def test_foreign_country_title_rejected(geo, profile):
+    from job_agent.config import Settings
+    from job_agent.qualify.scoring import Qualifier
+    q = Qualifier(Settings(), profile, geo)
+    kw = dict(description="Entry level role. Python.", location="Remote", workplace_type="remote",
+              employment_type="Full-time", posted_at=None)
+    assert not q.qualify(title="Junior Software Engineer (Chile)", **kw).qualified
