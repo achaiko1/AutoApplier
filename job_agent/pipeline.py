@@ -255,7 +255,7 @@ class Pipeline:
                 msg += f"; qualified {q.get('qualified', 0)}"
             self.db.log("discover", msg)
         self.db.set_state("source_last_run", last_runs)
-        added = sum(self.store.add_company(a, slug, name, note="found in HN Who Is Hiring") for a, slug, name in found_boards)
+        added = sum(self.store.add_company(a, slug, name, note="found on a job board or list") for a, slug, name in found_boards)
         if added:
             summary["registry"] = {"boards_added": added}
         self.db.log("discover", json.dumps(summary)[:1900])
