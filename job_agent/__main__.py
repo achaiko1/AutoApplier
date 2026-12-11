@@ -95,6 +95,31 @@ def _ensure_streams() -> None:
             sys.stderr = fh
 
 
+def health(p, stale_minutes: int = 45) -> tuple[int, str]:
+    """0 = fine (or stopped/paused on purpose), 3 = running but the apply loop has not reported for a long time.
+
+    The in-process watchdog restarts a stalled apply loop after 15-30 minutes, so a heartbeat older than
+    45 minutes means the whole process is stuck and needs restarting from outside."""
+    import datetime as dt
+    from .db import parse_iso
+    state = p.state()
+    if state != "running" or p.killed():
+        return 0, f"agent is {state}; nothing to check"
+    now = dt.datetime.now(dt.timezone.utc)
+    beats = []
+    for key in ("apply_progress", "watchdog"):
+        v = p.db.get_state(key) or {}
+        t = parse_iso(v.get("at")) if isinstance(v, dict) else None
+        if t:
+            beats.append(t)
+    if not beats:
+        return 0, "no heartbeat recorded yet"
+    age = (now - max(beats)).total_seconds() / 60
+    if age > stale_minutes:
+        return 3, f"stuck: no heartbeat for {int(age)} minutes"
+    return 0, f"ok: last heartbeat {int(age)} minutes ago"
+
+
 def cmd_diagnose() -> None:
     """What the agent is doing right now. Read-only: safe while the agent runs."""
     import sqlite3
@@ -286,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--live", action="store_true"); run.add_argument("--limit", type=int, default=5)
     sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test"); sub.add_parser("gmail-test")
     gl = sub.add_parser("google-login"); gl.add_argument("--no-gmail", action="store_true")
-    sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("gmail-filters"); sub.add_parser("diagnose"); sub.add_parser("audit-blocked")
+    sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("health"); sub.add_parser("gmail-filters"); sub.add_parser("diagnose"); sub.add_parser("audit-blocked")
     rp = sub.add_parser("report"); rp.add_argument("--days", type=int, default=2)
     for c in ("start", "pause", "stop"):
         sub.add_parser(c)
@@ -353,6 +378,10 @@ def main(argv: list[str] | None = None) -> int:
         print("Your tracker:", info["sheet_url"])
         print("Restart the agent so it picks this up:  Stop-ScheduledTask JobAgent; Start-ScheduledTask JobAgent")
         return 0
+    if a.cmd == "health":  # used by the keep-alive task: exit 3 when the agent should be applying but is wedged
+        code, why = health(p)
+        print(why)
+        return code
     if a.cmd == "idle":  # exit 0 when no application is being filled in (used by the auto-updater)
         from .db import iso as _iso
         from .models import utcnow as _now
