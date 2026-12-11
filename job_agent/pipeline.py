@@ -478,11 +478,16 @@ class Pipeline:
             with lock:
                 out[k] = out.get(k, 0) + 1
 
-        def apply_one(r, worker, llm) -> str:
+        def apply_one(r, worker, llm, claimed=None) -> str:
+            claimed = claimed if claimed is not None else []
             cur = self.db.job(r["id"])
             if cur is None or cur["status"] != JobStatus.QUALIFIED.value:
                 return "next"  # changed since it was queued (skipped, applied, re-checked)
             r = cur
+            if not self.db.claim(r, threading.current_thread().name):
+                bump("claimed_elsewhere")  # the same posting is open in another browser right now
+                return "next"
+            claimed.append(r["id"])
             if llm.waiting():  # subscription/budget limit hit mid-run: pause until reset
                 out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
                 return "stop"
@@ -623,7 +628,8 @@ class Pipeline:
         def make_worker(llm):
             eng = AnswerEngine(prof, generator=llm.generate if use_ai else None,
                                classifier=llm.classify if use_ai else None,
-                               chooser=llm.choose if use_ai else None)
+                               chooser=llm.choose if use_ai else None,
+                               legal=llm.legal_answer if use_ai else None)
             w = BrowserWorker(prof, eng, cover_letter_fn=None if deterministic else (llm.cover_letter if llm.configured else None),
                               experience_years=prof.professional_experience_years,
                               default_mode="deterministic" if deterministic else "assisted",
@@ -705,10 +711,11 @@ class Pipeline:
                         if r == "wait":
                             time.sleep(5 if not pending else 2)
                             continue
+                        claimed: list = []
                         try:
                             from .mailbox import set_active
                             set_active(r["company"])
-                            res = apply_one(r, worker, llm_w)
+                            res = apply_one(r, worker, llm_w, claimed)
                         except Exception as e:
                             log.exception("application failed: %s", r["id"])
                             self.db.log("apply", f"{app_id(r['id'])} {r['company']}: error {e}", "warning", job_id=r["id"])
@@ -716,6 +723,11 @@ class Pipeline:
                         finally:
                             from .mailbox import set_active
                             set_active(None)
+                            for jid in claimed:
+                                try:
+                                    self.db.release(jid)
+                                except Exception:
+                                    log.warning("could not release claim on %s", jid)
                             with lock:
                                 busy_companies.discard((r["company"] or "").lower())
                                 if r["ats"]:

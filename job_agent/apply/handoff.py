@@ -114,6 +114,26 @@ def _finish(pipeline, job_id: int) -> None:
     r = pipeline.db.job(job_id)
     if r is None:
         return
+    if not pipeline.db.claim(r, "finish"):
+        log.info("finish %s: already open in another browser", job_id)
+        return
+    try:
+        _finish_claimed(pipeline, r)
+    finally:
+        pipeline.db.release(job_id)
+
+
+def _finish_claimed(pipeline, r) -> None:
+    from ..accounts import Accounts
+    from ..pipeline import form_url
+    from ..profile.answers import AnswerEngine, JobContext, norm_q
+    from ..profile.llm import LLM
+    from ..tracking.sheets import app_id
+    from ..db import iso
+    from ..models import utcnow
+    from .worker import BrowserWorker
+
+    job_id = r["id"]
     s = pipeline.settings
     prof = pipeline.store.profile()
     # replay what the agent already filled on the last try: no AI calls, so the window fills in seconds
@@ -122,7 +142,8 @@ def _finish(pipeline, job_id: int) -> None:
     llm = LLM()
     use_ai = llm.configured and s.application_mode != "deterministic" and not llm.waiting()
     eng = AnswerEngine(prof, generator=llm.generate if use_ai else None,
-                       classifier=llm.classify if use_ai else None, chooser=llm.choose if use_ai else None)
+                       classifier=llm.classify if use_ai else None, chooser=llm.choose if use_ai else None,
+                       legal=llm.legal_answer if use_ai else None)
     ctx = JobContext(company=r["company"], title=r["title"], location=r["location"],
                      description=r["description"] or "", geo_priority=r["geo_priority"],
                      applied_before=pipeline.applied_to_company_before(r["company"], job_id))

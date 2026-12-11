@@ -291,6 +291,9 @@ class Profile(BaseModel):
     skills: list[str] = Field(default_factory=list)
     languages: list[str] = Field(default_factory=list)  # spoken languages, e.g. [English (Native)]
     high_school: Optional[str] = None
+    # anything else true about the candidate that applications ask (test scores, interests, strengths):
+    # given to the AI as facts, kept only on this computer
+    about_me: str = ""
     preferred_work_locations: list[str] = Field(default_factory=list)  # for 'which offices?' questions
     projects: list[dict[str, Any]] = Field(default_factory=list)
     summary: str = ""

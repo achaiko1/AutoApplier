@@ -393,6 +393,14 @@ class BrowserWorker:
                         elif f.required and not self.handoff:
                             return ApplyResult(JobStatus.NEEDS_REVIEW, "cover letter required but could not be generated",
                                                questions=[{"label": f.label, "reason": "cover letter"}], screenshot=shot)
+                    elif re.search(r"transcript|academic record|grade report|unofficial record", lab):
+                        tp = transcript_path()
+                        if tp:
+                            self._set_file(page, f, tp)
+                            filled.append({"label": f.label, "value": tp.name, "source": "profile:transcript"})
+                        elif f.required and not self.handoff:
+                            return ApplyResult(JobStatus.NEEDS_REVIEW, "transcript required: upload it in Profile",
+                                               questions=[{"label": f.label, "reason": "transcript"}], screenshot=shot)
                     elif re.search(r"resume|\bcv\b|curriculum", lab) or not any(str(x["source"]).startswith("resume") for x in filled):
                         self._set_file(page, f, resume_path)
                         filled.append({"label": f.label, "value": resume_path.name, "source": self._job["resume_src"]})
@@ -626,7 +634,7 @@ class BrowserWorker:
         except Exception:
             return []
 
-    def _set_file(self, page, f: Field, path: Path) -> None:
+    def _set_file(self, page, f: Field, path: Path) -> None:  # noqa: D401
         from .pdf import upload_copy
         clean = upload_copy(path, self.profile.first_name, self.profile.last_name)
         page.locator(f'[data-ja="{f.key}"]').first.set_input_files(str(clean))
@@ -867,3 +875,13 @@ class BrowserWorker:
                                    screenshot=shot, cover_letter_generated=cover, resume_version=resume_id)
         return ApplyResult(JobStatus.SUBMISSION_UNCERTAIN, "no confirmation detected after submit", fields=filled,
                            screenshot=shot, cover_letter_generated=cover, resume_version=resume_id)
+
+
+def transcript_path() -> Optional[Path]:
+    """The candidate's transcript, kept only on their computer: data/documents/transcript.pdf (or .docx)."""
+    from ..config import data_dir
+    for ext in (".pdf", ".docx", ".png", ".jpg"):
+        p = data_dir() / "documents" / f"transcript{ext}"
+        if p.exists():
+            return p
+    return None
