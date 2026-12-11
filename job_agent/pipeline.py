@@ -981,6 +981,13 @@ class Pipeline:
             last.pop("workday", None)  # fetch older Workday postings on the next scan
             self.db.set_state("source_last_run", last)
             self.db.set_state("age_is_order_only", True)
+        if not self.db.get_state("ai_calls_60", False):
+            st = self.store.settings()  # long forms ran out of AI calls (15) and sent the rest to Needs you
+            if st.api_budget.max_llm_calls_per_application < 60:
+                st.api_budget.max_llm_calls_per_application = 60
+                self.store.save_settings(st)
+            self.db.set_state("ai_calls_60", True)
+            self.db.xn("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'")
         if not self.db.get_state("blocked_audit_1211", False):
             # stricter CAPTCHA detection shipped: re-run every application a bot check stopped
             a = self.audit_blocked(requeue=True)
