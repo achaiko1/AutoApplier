@@ -248,6 +248,36 @@ def _other_country_only(p: Profile, fld: Field, ctx: JobContext):
     return Answer("Not applicable", "rule:not_applicable")
 
 
+def _salary(p: Profile, fld: Field, ctx: JobContext):
+    """Pay is never a filter for this candidate: use their figure if set, else stay open (or the posting's own
+    range when a number is required)."""
+    lab = fld.label.lower()
+    if re.search(r"current|previous|history|last", lab):
+        return Unresolved("salary history question")  # legally restricted in NY/NJ; never invented
+    if p.salary_expectation:
+        v = p.salary_expectation
+        return Answer(choose_option(fld.options, v), "profile:salary") if fld.options and choose_option(fld.options, v) \
+            else (Answer(v, "profile:salary") if not fld.options else Unresolved("salary option not found"))
+    if fld.options:
+        o = next((x for x in fld.options if re.search(r"negotiable|flexible|open|discuss|prefer not", x, re.I)), None)
+        if o:
+            return Answer(o, "rule:salary_open")
+        rng = re.findall(r"\$\s?(\d{2,3}(?:,\d{3})+|\d{2,3}\s?[kK])", ctx.description or "")
+        if rng:
+            low = int(re.sub(r"\D", "", rng[0])) * (1000 if rng[0].strip().lower().endswith("k") else 1)
+            o = choose_option(fld.options, f"${low:,}")
+            if o:
+                return Answer(o, "rule:salary_posting_range")
+        return Unresolved("no open or matching salary option")
+    if fld.type == "number":
+        rng = re.findall(r"\$\s?(\d{2,3}(?:,\d{3})+|\d{2,3}\s?[kK])", ctx.description or "")
+        if rng:
+            low = int(re.sub(r"\D", "", rng[0])) * (1000 if rng[0].strip().lower().endswith("k") else 1)
+            return Answer(str(low), "rule:salary_posting_range")
+        return Unresolved("numeric salary and no range in the posting")
+    return Answer("Flexible - open to the range budgeted for this role", "rule:salary_open")
+
+
 def _high_school(p: Profile, fld: Field, ctx: JobContext):
     """High-school graduation year: the year college started (college right after high school)."""
     if not re.search(r"year|graduat|date", fld.label, re.I):
@@ -770,7 +800,7 @@ RULES: list[Rule] = [
                           r"(work|report) (from|to|in) (the|our|one of our) offices?|days (a|per) week in|"
                           r"(willing|able|comfortable).{0,40}(on ?site|in (the )?office|in person|hybrid|commut)"), _onsite),
     ("salary", re.compile(r"salary|compensation|pay (expectation|requirement)|desired (pay|rate)|expected (pay|rate)"),
-     _text_fact("salary_expectation")),
+     lambda p, f, c: _salary(p, f, c)),
     ("history_date", re.compile(r"^(start|end|from|to|graduation)( date)?( month| year)$|^(start|end) (month|year)$|"
                                 r"^(month|year) (started|ended|of graduation)$"), _history_date),
     ("history_company", re.compile(r"^(company|employer)( name)?$"),
