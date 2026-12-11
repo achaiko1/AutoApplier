@@ -74,5 +74,39 @@ def llm_allowed(budget) -> bool:
     return t["day"].get("usd", 0) < budget.anthropic_daily_usd and t["month"].get("usd", 0) < budget.anthropic_monthly_usd
 
 
+def set_serp_cap(n: int) -> None:
+    """Today's search allowance worked out from the SerpApi account's remaining searches."""
+    day, _ = _keys()
+    with _lock:
+        u = _load()
+        u[f"serp_cap:{day}"] = int(n)
+        for k in [k for k in u if k.startswith("serp_cap:") and k != f"serp_cap:{day}"]:
+            u.pop(k)
+        _path().write_text(json.dumps(u, indent=1), encoding="utf-8")
+
+
+def serp_cap(budget) -> int:
+    day, _ = _keys()
+    auto = _load().get(f"serp_cap:{day}")
+    if getattr(budget, "serpapi_auto", False) and auto is not None:
+        return int(auto)
+    return int(budget.serpapi_daily_searches)
+
+
+def serp_left(budget) -> int:
+    return max(0, serp_cap(budget) - int(today()["day"].get("serp", 0)))
+
+
 def serp_allowed(budget) -> bool:
-    return today()["day"].get("serp", 0) < budget.serpapi_daily_searches
+    return serp_left(budget) > 0
+
+
+def get_value(key: str, default=None):
+    return _load().get(key, default)
+
+
+def set_value(key: str, value) -> None:
+    with _lock:
+        u = _load()
+        u[key] = value
+        _path().write_text(json.dumps(u, indent=1), encoding="utf-8")
