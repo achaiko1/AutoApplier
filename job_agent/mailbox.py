@@ -19,6 +19,7 @@ import html as htmllib
 import logging
 import os
 import re
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -153,13 +154,33 @@ def extract_link(links: Iterable[str], domains: list[str]) -> Optional[str]:
     return None
 
 
+_ACTIVE: dict[int, str] = {}  # thread id -> company being applied to (parallel workers)
+_ACTIVE_LOCK = threading.Lock()
+
+
+def set_active(company: Optional[str]) -> None:
+    with _ACTIVE_LOCK:
+        if company:
+            _ACTIVE[threading.get_ident()] = company.strip().lower()
+        else:
+            _ACTIVE.pop(threading.get_ident(), None)
+
+
+def _others_active(company: str) -> bool:
+    with _ACTIVE_LOCK:
+        return any(c != company for t, c in _ACTIVE.items() if t != threading.get_ident())
+
+
 def relevant(sender: str, subject: str, text: str, site_domains: list[str], company: str) -> bool:
-    """Only mail from the portal being applied to, or naming the employer, counts."""
+    """Only mail from the portal being applied to, or naming the employer, counts. While other workers
+    are applying elsewhere at the same time, portal mail must also name this employer."""
     m = re.search(r"@([\w.-]+)", sender or "")
     sdom = (m.group(1) if m else "").lower()
-    if any(sdom == d or sdom.endswith("." + d) for d in site_domains):
-        return True
     comp = (company or "").strip().lower()
+    if any(sdom == d or sdom.endswith("." + d) for d in site_domains):
+        if not _others_active(comp):
+            return True
+        return bool(comp) and (comp in (subject or "").lower() or comp in (text or "")[:3000].lower())
     return bool(comp) and len(comp) >= 3 and (comp in (subject or "").lower() or comp in (sender or "").lower())
 
 

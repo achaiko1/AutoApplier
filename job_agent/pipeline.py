@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -97,6 +98,7 @@ def yearly_cap(description: str) -> int | None:
 class Pipeline:
     def __init__(self, store: Optional[ConfigStore] = None, db: Optional[DB] = None):
         self.store = store or ConfigStore()
+        self._sync_lock = threading.Lock()
         self.db = db or DB()
         self.http = Http(rps_per_host=self.settings.rate_limits.discovery_requests_per_second)
         self.resolver = Resolver(self.http, self.store)
@@ -333,9 +335,6 @@ class Pipeline:
         if llm.waiting():
             return {"attempted": 0, "note": f"waiting for Claude usage limit to reset ({llm.waiting()['until']})"}
         use_ai = llm.configured and s.application_mode != "deterministic"
-        engine = AnswerEngine(prof, generator=llm.generate if use_ai else None,
-                              classifier=llm.classify if use_ai else None,
-                              chooser=llm.choose if use_ai else None)
         from .apply.worker import BrowserWorker  # playwright imported lazily
         out = {"attempted": 0}
         remaining = (s.daily_limit - self.submitted_today() if s.daily_limit > 0 else limit) if live else limit
@@ -346,137 +345,206 @@ class Pipeline:
             return out
         last_host: dict[str, float] = self.db.get_state("last_submit_by_host", {})
         deterministic = s.application_mode == "deterministic"
-        with BrowserWorker(prof, engine, cover_letter_fn=None if deterministic else (llm.cover_letter if llm.configured else None),
-                           experience_years=prof.professional_experience_years,
-                           default_mode="deterministic" if deterministic else "assisted",
-                           mailbox=self._mailbox(), accounts=Accounts(self.db),
-                           workday_review_first=max(0, s.workday_review_first - int(self.db.get_state("workday_prepared", 0)))
-                           ) as worker:
-            for r in todo:
-                if out["attempted"] >= min(limit, remaining) or stop_check():
-                    break
-                if llm.waiting():  # subscription/budget limit hit mid-run: pause until reset
-                    out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
-                    break
-                if live and self.db.possibly_submitted(r["id"]) and r["id"] not in self.db.get_state("reapply_ok", []):
-                    # an earlier live attempt may have reached the employer: never send it twice
-                    self.db.update_job(r["id"], status=JobStatus.SUBMISSION_UNCERTAIN.value,
-                                       blocker="sent earlier without a confirmation page; not re-sent")
-                    continue
-                seen = interviewed_for(r["company"], r["title"], self.interviews())
-                if seen:
-                    self.db.update_job(r["id"], status=JobStatus.SKIPPED.value,
-                                       blocker=f"you already interviewed for this role ({seen}); use Apply again to send anyway")
-                    continue
-                if self.db.already_applied(r["company"], r["title"],
-                                           f"ats:{r['ats']}:{(r['ats_company'] or '').lower()}:{r['ats_job_id']}"):
-                    self.db.update_job(r["id"], status=JobStatus.SKIPPED.value, blocker="already applied")
-                    continue
-                if live:
-                    per_co = self.db.one("SELECT count(*) FROM jobs WHERE lower(company)=lower(?) AND status IN "
-                                         "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at>=?",
-                                         (r["company"], iso(utcnow() - timedelta(hours=24))))[0]
-                    if per_co >= s.rate_limits.per_company_daily:
-                        continue
-                    cap = yearly_cap(r["description"] or "")
-                    if cap is not None:
-                        this_year = self.db.one("SELECT count(*) FROM jobs WHERE lower(company)=lower(?) AND status IN "
-                                                "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at>=?",
-                                                (r["company"], iso(utcnow() - timedelta(days=365))))[0]
-                        if this_year >= cap:
-                            self.db.update_job(r["id"], status=JobStatus.SKIPPED.value,
-                                               blocker=f"{r['company']} allows {cap} applications a year; already used")
-                            continue
-                    host = r["ats"] or ""
+        lock = threading.Lock()
+
+        def bump(k: str) -> None:
+            with lock:
+                out[k] = out.get(k, 0) + 1
+
+        def apply_one(r, worker, llm) -> str:
+            if llm.waiting():  # subscription/budget limit hit mid-run: pause until reset
+                out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
+                return "stop"
+            if live and self.db.possibly_submitted(r["id"]) and r["id"] not in self.db.get_state("reapply_ok", []):
+                # an earlier live attempt may have reached the employer: never send it twice
+                self.db.update_job(r["id"], status=JobStatus.SUBMISSION_UNCERTAIN.value,
+                                   blocker="sent earlier without a confirmation page; not re-sent")
+                return "next"
+            seen = interviewed_for(r["company"], r["title"], self.interviews())
+            if seen:
+                self.db.update_job(r["id"], status=JobStatus.SKIPPED.value,
+                                   blocker=f"you already interviewed for this role ({seen}); use Apply again to send anyway")
+                return "next"
+            if self.db.already_applied(r["company"], r["title"],
+                                       f"ats:{r['ats']}:{(r['ats_company'] or '').lower()}:{r['ats_job_id']}"):
+                self.db.update_job(r["id"], status=JobStatus.SKIPPED.value, blocker="already applied")
+                return "next"
+            if live:
+                per_co = self.db.one("SELECT count(*) FROM jobs WHERE lower(company)=lower(?) AND status IN "
+                                     "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at>=?",
+                                     (r["company"], iso(utcnow() - timedelta(hours=24))))[0]
+                if per_co >= s.rate_limits.per_company_daily:
+                    return "next"
+                cap = yearly_cap(r["description"] or "")
+                if cap is not None:
+                    this_year = self.db.one("SELECT count(*) FROM jobs WHERE lower(company)=lower(?) AND status IN "
+                                            "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at>=?",
+                                            (r["company"], iso(utcnow() - timedelta(days=365))))[0]
+                    if this_year >= cap:
+                        self.db.update_job(r["id"], status=JobStatus.SKIPPED.value,
+                                           blocker=f"{r['company']} allows {cap} applications a year; already used")
+                        return "next"
+                host = r["ats"] or ""
+                with lock:
                     wait = last_host.get(host, 0) + s.rate_limits.per_host_min_seconds - time.time()
-                    if wait > 0:
-                        time.sleep(min(wait, 120))
-                ctx = JobContext(company=r["company"], title=r["title"], location=r["location"],
-                                 description=r["description"] or "", geo_priority=r["geo_priority"])
-                llm.begin_application()
-                fit = None
-                if s.match.enabled and llm.configured and not deterministic:
-                    detail = json.loads(r["match_detail"] or "{}")
-                    deep = detail.get("deep") or self._deep_match(r, prof, llm, detail)
-                    if llm.waiting():
-                        out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
-                        break
-                    if deep:
-                        fit = {"apply": deep["score"] >= s.match.min_apply and deep.get("level") not in ("mid", "senior"),
-                               "level": deep.get("level"), "fit": f"match {deep['score']}", "reason": deep.get("why", "")}
-                        if not fit["apply"]:
-                            if deep.get("level") in ("mid", "senior"):
-                                self.db.update_job(r["id"], status=JobStatus.SKIPPED.value,
-                                                   blocker=f"not entry level ({deep.get('level')}): {deep.get('why', '')}"[:500])
-                            out["below_match"] = out.get("below_match", 0) + 1
-                            continue
-                elif s.fit_check and llm.configured and not deterministic:
-                    fit = llm.fit_check(ctx, prof)
-                    if llm.waiting():
-                        out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
-                        break
-                    if fit is not None and not fit["apply"]:
-                        why = f"not a fit ({fit['level']} level, {fit['fit']} match): {fit['reason']}"
-                        self.db.update_job(r["id"], status=JobStatus.SKIPPED.value, blocker=why[:500])
-                        self.db.enqueue("job", app_id(r["id"]), {"status": "SKIPPED"})
-                        self.db.log("fit", f"{app_id(r['id'])} {r['company']} | {r['title']}: skipped, {why}", job_id=r["id"])
-                        out["skipped_fit"] = out.get("skipped_fit", 0) + 1
-                        continue
-                override = None
-                from .profile.attestation import employer_policy
-                known_restricted = employer_policy(r["company"], r["ats_company"] or "").mode != "assisted"
-                if s.tailor_resume and prof.experience and prof.default_resume() and not known_restricted:
-                    try:
-                        from .profile.tailor import tailored_resume
-                        path, t = tailored_resume(prof, app_id(r["id"]), r["company"], r["title"],
-                                                  r["description"] or "", None if deterministic else llm)
-                        if path:
-                            override = (path, f"tailored-{t.method}:{path.name}")
-                    except Exception as e:
-                        log.warning("tailoring failed, using base resume: %s", e)
-                if llm.waiting():  # limit hit while tailoring: leave this job queued, try after reset
+                if wait > 0:
+                    time.sleep(min(wait, 120))
+            ctx = JobContext(company=r["company"], title=r["title"], location=r["location"],
+                             description=r["description"] or "", geo_priority=r["geo_priority"])
+            llm.begin_application()
+            fit = None
+            if s.match.enabled and llm.configured and not deterministic:
+                detail = json.loads(r["match_detail"] or "{}")
+                deep = detail.get("deep") or self._deep_match(r, prof, llm, detail)
+                if llm.waiting():
                     out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
-                    break
-                aid = self.db.start_attempt(r["id"], "live" if live else "dry")
-                res = worker.apply(url=form_url(r), ctx=ctx, live=live,
-                                   on_submit_click=lambda: self.db.mark_submit_clicked(aid),
-                                   shot_name=f"{app_id(r['id'])}_{aid}", resume_override=override, job_id=r["id"])
-                if r["ats"] == "workday" and res.status == JobStatus.CANDIDATE_ACTION and worker.workday_review_first:
-                    n_prep = int(self.db.get_state("workday_prepared", 0)) + 1
-                    self.db.set_state("workday_prepared", n_prep)
-                    worker.workday_review_first = max(0, s.workday_review_first - n_prep)
-                self.db.finish_attempt(aid, res.status, res.reason, res.questions, res.fields, res.confirmation,
-                                       res.screenshot)
-                status = res.status
-                if status == JobStatus.NEEDS_REVIEW and llm.waiting():
-                    # the open question may only have failed because Claude hit its limit: retry after reset
-                    self.db.update_job(r["id"], status=JobStatus.QUALIFIED.value, blocker="waiting for Claude limit reset")
-                    out["requeued_for_limit"] = out.get("requeued_for_limit", 0) + 1
-                    break
-                if status == JobStatus.FAILED_RETRYABLE and (r["attempts"] or 0) + 1 >= s.max_attempts:
-                    status = JobStatus.FAILED
-                upd = dict(status=(JobStatus.QUALIFIED.value if status == JobStatus.FAILED_RETRYABLE else status.value),
-                           blocker=(res.reason if status not in (JobStatus.SUBMITTED_CONFIRMED, JobStatus.DRY_RUN_OK) else None),
-                           resume_version=res.resume_version, cover_letter_generated=int(res.cover_letter_generated),
-                           resume_path=str(override[0]) if override and res.provenance.get("resume", "").startswith("resume:tailored") else None,
-                           application_mode=res.mode, provenance=res.provenance, intervention=res.intervention)
-                if status in (JobStatus.SUBMITTED_CONFIRMED, JobStatus.SUBMISSION_UNCERTAIN):
-                    upd.update(applied_at=iso(utcnow()), confirmation=res.confirmation)
+                    return "stop"
+                if deep:
+                    fit = {"apply": deep["score"] >= s.match.min_apply and deep.get("level") not in ("mid", "senior"),
+                           "level": deep.get("level"), "fit": f"match {deep['score']}", "reason": deep.get("why", "")}
+                    if not fit["apply"]:
+                        if deep.get("level") in ("mid", "senior"):
+                            self.db.update_job(r["id"], status=JobStatus.SKIPPED.value,
+                                               blocker=f"not entry level ({deep.get('level')}): {deep.get('why', '')}"[:500])
+                        bump("below_match")
+                        return "next"
+            elif s.fit_check and llm.configured and not deterministic:
+                fit = llm.fit_check(ctx, prof)
+                if llm.waiting():
+                    out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
+                    return "stop"
+                if fit is not None and not fit["apply"]:
+                    why = f"not a fit ({fit['level']} level, {fit['fit']} match): {fit['reason']}"
+                    self.db.update_job(r["id"], status=JobStatus.SKIPPED.value, blocker=why[:500])
+                    self.db.enqueue("job", app_id(r["id"]), {"status": "SKIPPED"})
+                    self.db.log("fit", f"{app_id(r['id'])} {r['company']} | {r['title']}: skipped, {why}", job_id=r["id"])
+                    bump("skipped_fit")
+                    return "next"
+            override = None
+            from .profile.attestation import employer_policy
+            known_restricted = employer_policy(r["company"], r["ats_company"] or "").mode != "assisted"
+            if s.tailor_resume and prof.experience and prof.default_resume() and not known_restricted:
+                try:
+                    from .profile.tailor import tailored_resume
+                    path, t = tailored_resume(prof, app_id(r["id"]), r["company"], r["title"],
+                                              r["description"] or "", None if deterministic else llm)
+                    if path:
+                        override = (path, f"tailored-{t.method}:{path.name}")
+                except Exception as e:
+                    log.warning("tailoring failed, using base resume: %s", e)
+            if llm.waiting():  # limit hit while tailoring: leave this job queued, try after reset
+                out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
+                return "stop"
+            aid = self.db.start_attempt(r["id"], "live" if live else "dry")
+            res = worker.apply(url=form_url(r), ctx=ctx, live=live,
+                               on_submit_click=lambda: self.db.mark_submit_clicked(aid),
+                               shot_name=f"{app_id(r['id'])}_{aid}", resume_override=override, job_id=r["id"])
+            if r["ats"] == "workday" and res.status == JobStatus.CANDIDATE_ACTION and worker.workday_review_first:
+                n_prep = int(self.db.get_state("workday_prepared", 0)) + 1
+                self.db.set_state("workday_prepared", n_prep)
+                worker.workday_review_first = max(0, s.workday_review_first - n_prep)
+            self.db.finish_attempt(aid, res.status, res.reason, res.questions, res.fields, res.confirmation,
+                                   res.screenshot)
+            status = res.status
+            if status == JobStatus.NEEDS_REVIEW and llm.waiting():
+                # the open question may only have failed because Claude hit its limit: retry after reset
+                self.db.update_job(r["id"], status=JobStatus.QUALIFIED.value, blocker="waiting for Claude limit reset")
+                bump("requeued_for_limit")
+                return "stop"
+            if status == JobStatus.FAILED_RETRYABLE and (r["attempts"] or 0) + 1 >= s.max_attempts:
+                status = JobStatus.FAILED
+            upd = dict(status=(JobStatus.QUALIFIED.value if status == JobStatus.FAILED_RETRYABLE else status.value),
+                       blocker=(res.reason if status not in (JobStatus.SUBMITTED_CONFIRMED, JobStatus.DRY_RUN_OK) else None),
+                       resume_version=res.resume_version, cover_letter_generated=int(res.cover_letter_generated),
+                       resume_path=str(override[0]) if override and res.provenance.get("resume", "").startswith("resume:tailored") else None,
+                       application_mode=res.mode, provenance=res.provenance, intervention=res.intervention)
+            if status in (JobStatus.SUBMITTED_CONFIRMED, JobStatus.SUBMISSION_UNCERTAIN):
+                upd.update(applied_at=iso(utcnow()), confirmation=res.confirmation)
+                with lock:
                     last_host[r["ats"] or ""] = time.time()
-                    self.db.set_state("last_submit_by_host", last_host)
-                if fit is not None:
-                    upd["provenance"] = {**(res.provenance or {}), "fit": fit}
-                self.db.update_job(r["id"], **upd)
-                self.db.enqueue("job", app_id(r["id"]), {"status": status.value})
-                if live and status in (JobStatus.SUBMITTED_CONFIRMED, JobStatus.SUBMISSION_UNCERTAIN):
-                    try:  # show each submission in the Sheet right away, not at the end of the cycle
+                    self.db.set_state("last_submit_by_host", dict(last_host))
+            if fit is not None:
+                upd["provenance"] = {**(res.provenance or {}), "fit": fit}
+            self.db.update_job(r["id"], **upd)
+            self.db.enqueue("job", app_id(r["id"]), {"status": status.value})
+            if live and status in (JobStatus.SUBMITTED_CONFIRMED, JobStatus.SUBMISSION_UNCERTAIN):
+                try:  # show each submission in the Sheet right away, not at the end of the cycle
+                    with self._sync_lock:
                         self.sync()
-                    except Exception as e:
-                        log.warning("sheet sync after submit failed: %s", e)
-                self.db.log("apply", f"{app_id(r['id'])} {r['company']} | {r['title']}: {status.value} {res.reason}",
-                            job_id=r["id"])
-                out["attempted"] += 1
-                out[status.value] = out.get(status.value, 0) + 1
+                except Exception as e:
+                    log.warning("sheet sync after submit failed: %s", e)
+            self.db.log("apply", f"{app_id(r['id'])} {r['company']} | {r['title']}: {status.value} {res.reason}",
+                        job_id=r["id"])
+            bump("attempted")
+            bump(status.value)
+            return "done"
+
+        def make_worker(llm):
+            eng = AnswerEngine(prof, generator=llm.generate if use_ai else None,
+                               classifier=llm.classify if use_ai else None,
+                               chooser=llm.choose if use_ai else None)
+            return BrowserWorker(prof, eng, cover_letter_fn=None if deterministic else (llm.cover_letter if llm.configured else None),
+                                 experience_years=prof.professional_experience_years,
+                                 default_mode="deterministic" if deterministic else "assisted",
+                                 mailbox=self._mailbox(), accounts=Accounts(self.db),
+                                 workday_review_first=max(0, s.workday_review_first - int(self.db.get_state("workday_prepared", 0))))
+
+        cap = min(limit, remaining)
+        pending = list(todo)
+        busy_companies: set[str] = set()
+        stop = threading.Event()
+
+        def take():
+            """Next job whose company no other worker is applying to right now."""
+            with lock:
+                if stop.is_set() or out["attempted"] + len(busy_companies) >= cap or stop_check():
+                    return None
+                for i, r in enumerate(pending):
+                    co = (r["company"] or "").lower()
+                    if co not in busy_companies:
+                        busy_companies.add(co)
+                        return pending.pop(i)
+                return "wait" if pending and busy_companies else None
+
+        def run_worker(n: int) -> None:
+            llm_w = llm if n == 0 else LLM()
+            try:
+                with make_worker(llm_w) as worker:
+                    while True:
+                        r = take()
+                        if r is None:
+                            return
+                        if r == "wait":
+                            time.sleep(2)
+                            continue
+                        try:
+                            from .mailbox import set_active
+                            set_active(r["company"])
+                            res = apply_one(r, worker, llm_w)
+                        except Exception as e:
+                            log.exception("application failed: %s", r["id"])
+                            self.db.log("apply", f"{app_id(r['id'])} {r['company']}: error {e}", "warning", job_id=r["id"])
+                            res = "next"
+                        finally:
+                            from .mailbox import set_active
+                            set_active(None)
+                            with lock:
+                                busy_companies.discard((r["company"] or "").lower())
+                        if res == "stop":
+                            stop.set()
+                            return
+            except Exception as e:
+                log.exception("apply worker %s crashed", n)
+                with lock:
+                    out.setdefault("errors", []).append(str(e)[:200])
+
+        n_workers = max(1, min(int(s.rate_limits.parallel_workers or 1), len(pending)))
+        threads = [threading.Thread(target=run_worker, args=(i,), name=f"apply-{i}", daemon=True) for i in range(n_workers)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        out["workers"] = n_workers
         return out
 
     def requeue_reviews(self) -> int:
@@ -720,7 +788,9 @@ class Pipeline:
             out["match"] = {"error": str(e)[:200]}
         if not stop_check():
             s = self.settings
-            per_cycle = max(1, min(25, s.daily_limit)) if s.daily_limit > 0 else 25
+            per_cycle = 25 * max(1, int(s.rate_limits.parallel_workers or 1))
+            if s.daily_limit > 0:
+                per_cycle = max(1, min(per_cycle, s.daily_limit))
             try:
                 out["apply"] = self.run_applications(per_cycle, stop_check=stop_check)
             except Exception as e:
