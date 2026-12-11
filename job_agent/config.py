@@ -140,7 +140,7 @@ class SourceToggle(BaseModel):
 class RateLimits(BaseModel):
     per_host_min_seconds: float = 45.0  # between submissions on the same ATS host
     parallel_workers: int = 4  # browsers applying at once, each to a different company
-    per_company_daily: int = 5  # applications per company per day
+    per_company_daily: int = 3  # applications per company per day (the user's choice)
     discovery_requests_per_second: float = 4.0
 
 

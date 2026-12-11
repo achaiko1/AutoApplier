@@ -1144,12 +1144,12 @@ class Pipeline:
                 st.verification.max_tries = 2
             self.store.save_settings(st)
             self.db.set_state("attention_1211", self.park_over_allowance())
-        if not self.db.get_state("per_company_5", False):
-            st = self.store.settings()  # bulk applying: 3 a day per company held back dozens of ready jobs
-            if st.rate_limits.per_company_daily < 5:
-                st.rate_limits.per_company_daily = 5
+        if self.db.get_state("per_company_5", False) and not self.db.get_state("per_company_back_3", False):
+            st = self.store.settings()  # the user keeps 3 a day per company (2026-12-11): undo the raise to 5
+            if st.rate_limits.per_company_daily == 5:
+                st.rate_limits.per_company_daily = 3
                 self.store.save_settings(st)
-            self.db.set_state("per_company_5", True)
+            self.db.set_state("per_company_back_3", True)
         if not self.db.get_state("legal_ai_1211", False):
             # eligibility answers from confirmed facts, citizenship follow-ups, About me: retry what waited on you
             self.db.set_state("legal_ai_1211", {"requeued": self.requeue_reviews()})
