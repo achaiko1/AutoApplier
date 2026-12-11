@@ -166,7 +166,7 @@ class MatchSettings(BaseModel):
 
 class Settings(BaseModel):
     daily_limit: int = 0  # 0 = no daily cap: keep applying, pausing only while AI usage limits reset
-    scan_interval_minutes: int = 20
+    scan_interval_minutes: int = 30
     live_mode: bool = False  # dry-run by default
     # assisted: AI writing per llm.backend, switched off per job when an employer restricts AI content.
     # deterministic: never use an LLM for content; answers come only from candidate data and fixed rules.

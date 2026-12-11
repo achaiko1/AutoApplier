@@ -345,7 +345,8 @@ class Pipeline:
         else:
             gate, gargs = " AND (match_score IS NULL OR match_score >= ?)", (m.fallback_quick_min,)
         return self.db.q(
-            """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL""" + gate + """ ORDER BY """ + tier_case(m.tiers) + """,
+            """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL""" + gate + """ ORDER BY
+               CASE WHEN COALESCE(attempts, 0) > 0 THEN 1 ELSE 0 END,""" + tier_case(m.tiers) + """,
                CASE WHEN COALESCE(json_extract(score_detail,'$.components.min_years'), 0) < 1 THEN 0
                     WHEN json_extract(score_detail,'$.components.min_years') <= 2 THEN 1 ELSE 2 END,
                COALESCE(json_extract(score_detail,'$.area_rank'), geo_priority * 10, 99),
@@ -391,6 +392,10 @@ class Pipeline:
                 out[k] = out.get(k, 0) + 1
 
         def apply_one(r, worker, llm) -> str:
+            cur = self.db.job(r["id"])
+            if cur is None or cur["status"] != JobStatus.QUALIFIED.value:
+                return "next"  # changed since it was queued (skipped, applied, re-checked)
+            r = cur
             if llm.waiting():  # subscription/budget limit hit mid-run: pause until reset
                 out["note"] = f"paused: Claude usage limit, resets {llm.waiting()['until']}"
                 return "stop"
@@ -531,7 +536,7 @@ class Pipeline:
 
         cap = min(limit, remaining)
         pending = list(todo)
-        seen_ids = {r["id"] for r in todo}
+        seen_ids = {r["id"]: time.time() for r in todo}
         busy_companies: set[str] = set()
         stop = threading.Event()
         last_refill = [time.time()]
@@ -541,9 +546,10 @@ class Pipeline:
             if time.time() - last_refill[0] < 20:
                 return
             last_refill[0] = time.time()
-            for r in self.queue(limit=max(limit * 3, 30)):
-                if r["id"] not in seen_ids:
-                    seen_ids.add(r["id"])
+            for r in self.queue(limit=200):
+                # jobs passed over earlier (company busy or at its daily cap) come back after 30 minutes
+                if time.time() - seen_ids.get(r["id"], 0) > 1800:
+                    seen_ids[r["id"]] = time.time()
                     pending.append(r)
 
         def take():
@@ -672,7 +678,7 @@ class Pipeline:
         q = self.queue(500)
         tier = current_tier(q, s.match.tiers) if s.match.enabled else None
         last = self.db.get_state("last_cycle") or {}
-        note = ((last.get("summary") or {}).get("apply") or {})
+        note = (self.db.get_state("last_apply") or {}).get("summary") or ((last.get("summary") or {}).get("apply") or {})
         rows = [
             ["Updated", local(iso(utcnow()))],
             ["Agent", f"{self.state()}, {'live' if s.live_mode else 'dry run'}"],
@@ -833,6 +839,11 @@ class Pipeline:
                 st.match.min_apply = 80
                 self.store.save_settings(st)
             self.db.set_state("min_apply_80", True)
+        if not self.db.get_state("scan_every_30", False):
+            st = self.store.settings()
+            st.scan_interval_minutes = 30  # the user: rescan every board every 30 minutes (2026-12-11)
+            self.store.save_settings(st)
+            self.db.set_state("scan_every_30", True)
         if not self.db.get_state("area_order_1211", False):
             st = self.store.settings()
             apply_area_order(st)
@@ -888,7 +899,7 @@ class Pipeline:
             self.store.save_settings(st)
             self.db.set_state("workday_autosubmit", True)
 
-    def cycle(self, stop_check=lambda: False) -> dict:
+    def cycle(self, stop_check=lambda: False, apply: bool = True) -> dict:
         """Apply from the queue right away while new postings are fetched, checked and scored alongside,
         so applications never wait for a full scan of every job board."""
         try:
@@ -900,7 +911,7 @@ class Pipeline:
         applier = None
         scanning = threading.Event()
         scanning.set()
-        if not stop_check():
+        if apply and not stop_check():
             per_cycle = 25 * max(1, int(s.rate_limits.parallel_workers or 1))
             if s.daily_limit > 0:
                 per_cycle = max(1, min(per_cycle, s.daily_limit))

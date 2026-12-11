@@ -1,7 +1,7 @@
 # Default settings. Copied to data/settings.yaml on first run; edit there or in the dashboard.
 # Region coordinates are [lat, lon]. Priority 1 is best. Regions are fully user-editable.
 daily_limit: 100
-scan_interval_minutes: 20
+scan_interval_minutes: 30
 live_mode: false
 auto_submit_threshold: 60
 max_attempts: 2

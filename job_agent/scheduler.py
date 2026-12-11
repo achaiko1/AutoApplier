@@ -32,6 +32,8 @@ class Scheduler:
             log.warning("recovered %d interrupted attempts", n)
         self._thread = threading.Thread(target=self.loop, name="job-agent-scheduler", daemon=True)
         self._thread.start()
+        self._applier = threading.Thread(target=self.apply_loop, name="job-agent-apply", daemon=True)
+        self._applier.start()
 
     def poke(self) -> None:
         """Run a cycle as soon as possible."""
@@ -41,6 +43,21 @@ class Scheduler:
     def shutdown(self) -> None:
         self._exit = True
         self._wake.set()
+
+    def apply_loop(self) -> None:
+        """All browsers apply continuously while the agent is running; a scan in the background only adds
+        jobs to the queue. Stops for a pause, the kill switch, an update or an AI usage limit, then resumes."""
+        from .pipeline import update_pending
+        running = lambda: self.p.state() == "running" and not self.p.killed() and not self._exit
+        while not self._exit:
+            try:
+                if running() and not update_pending():
+                    out = self.p.run_applications(100000, stop_check=lambda: not running(), keep_going=running)
+                    self.p.db.set_state("last_apply", {"at": iso(utcnow()), "summary": out})
+            except Exception as e:
+                log.exception("apply loop failed")
+                self.p.db.log("scheduler", f"apply loop failed: {e}", "error")
+            time.sleep(30)
 
     def _apply_between_scans(self) -> bool:
         """Keep applying between scans while the queue has jobs, instead of idling until the next scan.
@@ -68,14 +85,13 @@ class Scheduler:
                     interval = self.p.settings.scan_interval_minutes
                     self.p.db.set_state("next_cycle_at", iso(utcnow() + timedelta(minutes=interval)))
                     if state == "running":
-                        self.p.cycle(stop_check=lambda: self.p.state() != "running" or self.p.killed())
+                        # scanning only: the apply loop runs on its own and never waits for a scan
+                        self.p.cycle(stop_check=lambda: self.p.state() != "running" or self.p.killed(), apply=False)
                     else:
                         self.p.discover()
                         self.p.qualify()
                         self.p.sync()
                     self.busy = False
-                elif state == "running" and not self.p.killed() and self._apply_between_scans():
-                    pass
             except Exception as e:  # never let the loop die
                 self.busy = False
                 log.exception("cycle failed")
