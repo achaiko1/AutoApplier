@@ -89,6 +89,8 @@ class VerificationSettings(BaseModel):
     retry_after_hours: float = 6  # risk-based checks often don't come back on a later try
     max_tries: int = 4
     per_ats_concurrent: int = 2  # bursts on one ATS make checks more likely
+    # sites that rarely show checks and host each company separately can take more browsers
+    per_ats_overrides: dict[str, int] = Field(default_factory=lambda: {"greenhouse": 4, "workday": 4})
 
 
 class TitleSettings(BaseModel):

@@ -580,7 +580,8 @@ class Pipeline:
                 for i, r in enumerate(pending):
                     co = (r["company"] or "").lower()
                     ats = r["ats"] or ""
-                    if co not in busy_companies and (not ats or busy_ats.get(ats, 0) < per_ats):
+                    ats_cap = int((s.verification.per_ats_overrides or {}).get(ats, per_ats))
+                    if co not in busy_companies and (not ats or busy_ats.get(ats, 0) < ats_cap):
                         busy_companies.add(co)
                         busy_ats[ats] = busy_ats.get(ats, 0) + 1
                         return pending.pop(i)
@@ -981,6 +982,12 @@ class Pipeline:
             last.pop("workday", None)  # fetch older Workday postings on the next scan
             self.db.set_state("source_last_run", last)
             self.db.set_state("age_is_order_only", True)
+        if not self.db.get_state("browsers_12", False):
+            st = self.store.settings()  # the user asked to go from 8 to 12 browsers (2026-12-11)
+            if st.rate_limits.parallel_workers < 12:
+                st.rate_limits.parallel_workers = 12
+                self.store.save_settings(st)
+            self.db.set_state("browsers_12", True)
         if not self.db.get_state("ai_calls_60", False):
             st = self.store.settings()  # long forms ran out of AI calls (15) and sent the rest to Needs you
             if st.api_budget.max_llm_calls_per_application < 60:
