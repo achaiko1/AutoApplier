@@ -108,6 +108,9 @@ FIELDS_JS = r"""() => {
 }"""
 
 
+HOW_HEARD_ALTS = ["LinkedIn", "Company Website", "Career Site", "Careers Page", "Website", "Job Board", "Internet",
+                  "Online", "Other"]
+
 class WorkdayFlow:
     def __init__(self, worker: "BrowserWorker", page, ctx: JobContext, url: str, live: bool,
                  resume_path: Path, accounts: Any, job_id: Optional[int], review_first: bool):
@@ -508,6 +511,29 @@ class WorkdayFlow:
             log.info("workday prompt %s: %s", value, e)
         return None
 
+    def _prompt_browse(self, inp, value: str) -> Optional[str]:
+        """Open the prompt without typing and walk its categories (e.g. 'Job Board' > 'LinkedIn')."""
+        try:
+            inp.click()
+            inp.fill("")
+            self.page.wait_for_timeout(1000)
+            for _ in range(3):
+                texts = self._visible_options("[data-automation-id=promptOption], [role=option]")
+                if not texts:
+                    break
+                pick = choose_option(texts, value)
+                if not pick:
+                    break
+                self._click(self.page.locator("[data-automation-id=promptOption]:visible, [role=option]:visible",
+                                              has_text=pick).first)
+                self.page.wait_for_timeout(800)
+                if not self._visible_options("[data-automation-id=promptOption], [role=option]"):
+                    return pick  # a leaf was chosen and the list closed
+            inp.press("Escape")
+        except Exception as e:
+            log.info("workday prompt browse %s: %s", value, e)
+        return None
+
     # ------------------------------------------------------------------ generic page
     def _fill_page(self, step: str) -> None:
         try:
@@ -557,7 +583,16 @@ class WorkdayFlow:
             if f["kind"] == "select":
                 return self._listbox_choose(page.locator(sel).first, v, opts)
             if f["kind"] == "prompt":
-                return self._prompt_select(page.locator(sel).first, str(v))
+                got = self._prompt_select(page.locator(sel).first, str(v))
+                if not got and re.search(r"hear|source|find (out|this)|learn about", f["label"], re.I):
+                    for alt in HOW_HEARD_ALTS:  # tenants name these differently; any truthful source works
+                        if alt.lower() == str(v).lower():
+                            continue
+                        got = self._prompt_select(page.locator(sel).first, alt) or self._prompt_browse(
+                            page.locator(sel).first, alt)
+                        if got:
+                            break
+                return got
             if f["kind"] == "radio":
                 pick = choose_option(opts, v)
                 if pick is None:

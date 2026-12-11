@@ -42,6 +42,22 @@ class Scheduler:
         self._exit = True
         self._wake.set()
 
+    def _apply_between_scans(self) -> bool:
+        """Keep applying between scans while the queue has jobs, instead of idling until the next scan.
+        After a pass that sent nothing (only company-capped or skipped jobs left) wait 5 minutes."""
+        import time
+        if time.time() < getattr(self, "_idle_until", 0) or not self.p.queue(1):
+            return False
+        self.busy = True
+        try:
+            workers = max(1, int(self.p.settings.rate_limits.parallel_workers or 1))
+            out = self.p.run_applications(25 * workers, stop_check=lambda: self.p.state() != "running" or self.p.killed())
+        finally:
+            self.busy = False
+        if not out.get("attempted"):
+            self._idle_until = time.time() + 300
+        return True
+
     def loop(self) -> None:
         while not self._exit:
             try:
@@ -58,6 +74,8 @@ class Scheduler:
                         self.p.qualify()
                         self.p.sync()
                     self.busy = False
+                elif state == "running" and not self.p.killed() and self._apply_between_scans():
+                    pass
             except Exception as e:  # never let the loop die
                 self.busy = False
                 log.exception("cycle failed")

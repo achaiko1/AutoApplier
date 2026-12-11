@@ -116,6 +116,30 @@ def cmd_diagnose() -> None:
     print("\n== Jobs by status ==")
     for r in c.execute("SELECT status, count(*) n FROM jobs WHERE duplicate_of IS NULL GROUP BY status ORDER BY n DESC"):
         print(f"  {r['status']}: {r['n']}")
+    import json as _json
+    from collections import Counter
+    try:
+        floor = ConfigStore().settings().match.min_apply
+    except Exception:
+        floor = 50
+    q = c.execute("SELECT "
+                  "sum(json_extract(match_detail,'$.deep.score') >= ?), "
+                  "sum(json_extract(match_detail,'$.deep') IS NULL), "
+                  "sum(json_extract(match_detail,'$.deep.score') < ?) "
+                  "FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL", (floor, floor)).fetchone()
+    print(f"\n== Queue ==\n  ready to send (scored {floor:g}+): {q[0] or 0}\n  not scored yet (scored just before "
+          f"applying): {q[1] or 0}\n  scored below {floor:g} (not sent): {q[2] or 0}")
+    qs, why = Counter(), {}
+    for r in c.execute("SELECT a.questions FROM jobs j JOIN attempts a ON a.id=(SELECT max(id) FROM attempts WHERE "
+                       "job_id=j.id) WHERE j.status='NEEDS_REVIEW'"):
+        for x in _json.loads(r[0] or "[]"):
+            lab = (x.get("label") or "")[:90]
+            qs[lab] += 1
+            why[lab] = x.get("reason") or ""
+    if qs:
+        print("\n== Questions holding Needs you ==")
+        for lab, n in qs.most_common(25):
+            print(f"  {n} x {lab}   [{why[lab][:60]}]")
     print("\n== Last 15 agent events ==")
     for r in c.execute("SELECT ts, level, kind, message FROM events ORDER BY id DESC LIMIT 15"):
         print(f"  {ago(r['ts'])} [{r['level']}/{r['kind']}] {(r['message'] or '')[:150]}")

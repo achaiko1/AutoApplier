@@ -721,14 +721,24 @@ class BrowserWorker:
                     # Location autocompletes list e.g. "Hoboken, New Jersey, United States": type the city
                     # and pick the suggestion with the same city and state.
                     city, st = [x.strip() for x in str(value).split(",", 1)]
-                    loc.fill(city)
-                    page.wait_for_timeout(1500)
-                    texts = opts.all_inner_texts()
                     names = {st.lower(), US_STATES.get(st.upper(), "").lower()} - {""}
-                    for i, t in enumerate(texts):
-                        tl = t.lower()
-                        if city.lower() in tl and any(re.search(r"\b" + re.escape(n) + r"\b", tl) for n in names):
-                            target = i
+                    for query in (city, f"{city}, {st}", f"{city} {US_STATES.get(st.upper(), st)}"):
+                        loc.fill("")
+                        loc.type(query, delay=40)  # place-search widgets react to key presses, not fill()
+                        texts = []
+                        for _ in range(8):  # suggestions come from a remote service: wait up to ~4 s
+                            page.wait_for_timeout(500)
+                            texts = opts.all_inner_texts()
+                            if texts:
+                                break
+                        for i, t in enumerate(texts):
+                            tl = t.lower()
+                            if city.lower() in tl and any(re.search(r"\b" + re.escape(n) + r"\b", tl) for n in names):
+                                target = i
+                                break
+                        if target is None:
+                            target = next((i for i, t in enumerate(texts) if city.lower() in t.lower()), None)
+                        if target is not None:
                             break
                 if target is None:
                     page.keyboard.press("Escape")
