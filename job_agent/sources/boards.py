@@ -240,9 +240,21 @@ class TheMuse(Source):
         locs = ["New York, NY", "Jersey City, NJ", "Hoboken, NJ", "Flexible / Remote"]
         params = [("level", "Entry Level"), *[("category", c) for c in cats], *[("location", l) for l in locs]]
         key = os.environ.get("THEMUSE_API_KEY")
-        for page in range(int(self.options.get("pages", 10))):
-            q = params + [("page", str(page))] + ([("api_key", key)] if key else [])
-            data = self.ctx.http.get_json("https://www.themuse.com/api/public/jobs", params=q)
+        variants = [params, [("level", "Entry Level"), ("category", "Software Engineering")]]
+        for page in range(1, int(self.options.get("pages", 10)) + 1):
+            data = None
+            for base in variants:
+                q = base + [("page", str(page))] + ([("api_key", key)] if key else [])
+                try:
+                    data = self.ctx.http.get_json("https://www.themuse.com/api/public/jobs", params=q)
+                    variants = [base]  # keep the form the API accepted
+                    break
+                except Exception as e:
+                    if "404" not in str(e):
+                        raise
+            if data is None:
+                log.info("The Muse returned no results page %d (404); skipping until the next scan", page)
+                return
             for j in data.get("results") or []:
                 title = j.get("name") or ""
                 if not self.ctx.title_filter(title):
@@ -255,7 +267,7 @@ class TheMuse(Source):
                     title=title, location=loc, description=html_to_text(body),
                     url=(j.get("refs") or {}).get("landing_page", ""), posted_at=parse_iso(j.get("publication_date")),
                     workplace_type="remote" if re.search(r"flexible|remote", loc, re.I) else None), body)
-            if page + 1 >= int(data.get("page_count") or 0):
+            if page >= int(data.get("page_count") or 0):
                 return
 
 
