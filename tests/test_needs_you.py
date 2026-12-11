@@ -252,10 +252,10 @@ def test_interviewing_and_pronouns(profile):
 def test_race_fallback_order_and_refused_choice(profile):
     from job_agent.profile.answers import AnswerEngine, Field, JobContext, norm_q
     p = profile.model_copy(update={"eeo_policy": "answers", "eeo_answers": {
-        "race": "Two or more races", "race_fallback": ["Option C", "Option B"]}})
-    assert res(p, "What is your race?", type="select", options=["Option A", "Option B"]).value == "Option B"
+        "race": "Two or more races", "race_fallback": ["Gamma", "Beta"]}})
+    assert res(p, "What is your race?", type="select", options=["Alpha", "Beta"]).value == "Beta"
     lab = "What is your race or ethnicity?"
     ctx = JobContext(company="X", title="SWE", location="New York, NY", rejected=(norm_q(lab),))
     r = AnswerEngine(p).resolve(Field(key="q", label=lab, type="select", required=True,
-                                      options=["Two or More Races", "Option C", "Option B"]), ctx)
-    assert r.value == "Option C"
+                                      options=["Two or More Races", "Gamma", "Beta"]), ctx)
+    assert r.value == "Gamma"
