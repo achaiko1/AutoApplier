@@ -187,6 +187,26 @@ def test_at_most_two_browsers_per_ats(profile, monkeypatch):
     assert out["attempted"] == 8 and peak["n"] <= 2
 
 
+def test_greenhouse_takes_four_browsers(profile, monkeypatch):
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.models import JobStatus
+    active, peak, lock = {"n": 0}, {"n": 0}, threading.Lock()
+
+    def apply(**k):
+        with lock:
+            active["n"] += 1
+            peak["n"] = max(peak["n"], active["n"])
+        time.sleep(0.1)
+        with lock:
+            active["n"] -= 1
+        return ApplyResult(JobStatus.DRY_RUN_OK, "ok")
+    p, db = _setup(profile, monkeypatch, apply, workers=12)
+    for i in range(10):
+        _job(db, f"Co{i}", ats="greenhouse")
+    out = p.run_applications(20, live=False)
+    assert out["attempted"] == 10 and 2 < peak["n"] <= 4
+
+
 def test_bot_check_retried_later(profile, monkeypatch):
     from job_agent.db import iso
     from job_agent.models import utcnow
