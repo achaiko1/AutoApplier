@@ -162,3 +162,20 @@ def test_possibly_submitted_guard(db):
     db.mark_submit_clicked(a2)
     db.finish_attempt(a2, JobStatus.SUBMISSION_UNCERTAIN, "no confirmation")
     assert db.possibly_submitted(jid)
+
+
+def test_portal_mail_ambiguous_only_when_two_workers_wait_on_same_portal():
+    import threading
+    from job_agent import mailbox as mb
+    doms = ["greenhouse-mail.io"]
+    assert mb.relevant("no-reply@greenhouse-mail.io", "Security code", "code 123456", doms, "Acme")
+    other = threading.Event(); done = threading.Event()
+
+    def wait_other():
+        mb._waiting("Beta", tuple(doms)); other.set(); done.wait(5); mb._waiting(None)
+    t = threading.Thread(target=wait_other); t.start(); other.wait(5)
+    try:
+        assert not mb.relevant("no-reply@greenhouse-mail.io", "Security code", "code 123456", doms, "Acme")
+        assert mb.relevant("no-reply@greenhouse-mail.io", "Security code for Acme", "code 123456", doms, "Acme")
+    finally:
+        done.set(); t.join()

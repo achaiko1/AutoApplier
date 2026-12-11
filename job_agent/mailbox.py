@@ -155,6 +155,7 @@ def extract_link(links: Iterable[str], domains: list[str]) -> Optional[str]:
 
 
 _ACTIVE: dict[int, str] = {}  # thread id -> company being applied to (parallel workers)
+_WAITING: dict[int, tuple[str, tuple[str, ...]]] = {}  # thread id -> (company, sender domains) awaiting mail
 _ACTIVE_LOCK = threading.Lock()
 
 
@@ -166,9 +167,19 @@ def set_active(company: Optional[str]) -> None:
             _ACTIVE.pop(threading.get_ident(), None)
 
 
-def _others_active(company: str) -> bool:
+def _waiting(company: Optional[str], domains: tuple[str, ...] = ()) -> None:
     with _ACTIVE_LOCK:
-        return any(c != company for t, c in _ACTIVE.items() if t != threading.get_ident())
+        if company is None:
+            _WAITING.pop(threading.get_ident(), None)
+        else:
+            _WAITING[threading.get_ident()] = (company.strip().lower(), tuple(domains))
+
+
+def _others_waiting_on(company: str, domains: list[str]) -> bool:
+    """Another worker is waiting for mail from the same portal right now, so portal mail is ambiguous."""
+    me = threading.get_ident()
+    with _ACTIVE_LOCK:
+        return any(t != me and c != company and set(d) & set(domains) for t, (c, d) in _WAITING.items())
 
 
 def relevant(sender: str, subject: str, text: str, site_domains: list[str], company: str) -> bool:
@@ -178,7 +189,7 @@ def relevant(sender: str, subject: str, text: str, site_domains: list[str], comp
     sdom = (m.group(1) if m else "").lower()
     comp = (company or "").strip().lower()
     if any(sdom == d or sdom.endswith("." + d) for d in site_domains):
-        if not _others_active(comp):
+        if not _others_waiting_on(comp, site_domains):
             return True
         return bool(comp) and (comp in (subject or "").lower() or comp in (text or "")[:3000].lower())
     return bool(comp) and len(comp) >= 3 and (comp in (subject or "").lower() or comp in (sender or "").lower())
@@ -239,17 +250,21 @@ class Mailbox:
     def wait_for_verification(self, *, site: str, company: str, since: datetime, want: str = "code",
                               timeout: float = 150, poll: float = 8) -> Optional[dict]:
         deadline = time.time() + timeout
-        while True:
-            try:
-                hit = self.find_verification(site=site, company=company, since=since, want=want)
-            except Exception as e:
-                log.warning("gmail lookup failed: %s", type(e).__name__)
-                hit = None
-            if hit or time.time() >= deadline:
-                if hit:
-                    log.info("found a %s from %s", want, hit["from"])
-                return hit
-            time.sleep(poll)
+        _waiting(company, tuple(sender_domains(site)))
+        try:
+            while True:
+                try:
+                    hit = self.find_verification(site=site, company=company, since=since, want=want)
+                except Exception as e:
+                    log.warning("gmail lookup failed: %s", type(e).__name__)
+                    hit = None
+                if hit or time.time() >= deadline:
+                    if hit:
+                        log.info("found a %s from %s", want, hit["from"])
+                    return hit
+                time.sleep(poll)
+        finally:
+            _waiting(None)
 
     def raw_messages(self, query: str, limit: int = 50) -> Iterable[email.message.Message]:
         for mid in self.search_ids(query, limit):

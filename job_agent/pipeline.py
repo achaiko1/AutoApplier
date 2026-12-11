@@ -745,6 +745,11 @@ class Pipeline:
                 st.match.min_apply = 80
                 self.store.save_settings(st)
             self.db.set_state("min_apply_80", True)
+        if not self.db.get_state("requeue_code_blocks", False):
+            # codes that "did not arrive" while several browsers ran at once: the mail filter was too strict
+            self.db.x("UPDATE jobs SET status='QUALIFIED', blocker=NULL WHERE status='BLOCKED' AND "
+                      "(blocker LIKE '%verification code but it did not arrive%' OR blocker LIKE '%verification email did not arrive%')")
+            self.db.set_state("requeue_code_blocks", True)
         if not self.db.get_state("older_postings_ok", False):
             st = self.store.settings()
             st.freshness.process_older = True  # older postings are kept, ranked after fresh ones (user, 2026-12-10)
