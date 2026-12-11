@@ -108,6 +108,11 @@ SCHEMA = [
         notes TEXT, job_id INTEGER, created_at TEXT);
     CREATE INDEX IF NOT EXISTS idx_jobs_match ON jobs(match_score);
     """,
+    # v6: retry-later time, and items parked once the day's "needs you" allowance is used
+    """
+    ALTER TABLE jobs ADD COLUMN not_before TEXT;
+    ALTER TABLE jobs ADD COLUMN parked_status TEXT;
+    """,
 ]
 
 

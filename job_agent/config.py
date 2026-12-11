@@ -97,7 +97,7 @@ class VerificationSettings(BaseModel):
     detected, retried and handed to the candidate."""
     wait_after_submit_seconds: float = 15  # let an invisible check clear before calling it blocked
     retry_after_hours: float = 6  # risk-based checks often don't come back on a later try
-    max_tries: int = 4
+    max_tries: int = 2  # a check that shows twice on a form nearly always shows again
     per_ats_concurrent: int = 2  # bursts on one ATS make checks more likely
     # sites that rarely show checks and host each company separately can take more browsers
     per_ats_overrides: dict[str, int] = Field(default_factory=lambda: {"greenhouse": 4, "workday": 4})
@@ -188,6 +188,9 @@ class MatchSettings(BaseModel):
 
 class Settings(BaseModel):
     verification: VerificationSettings = Field(default_factory=VerificationSettings)
+    # most applications a day that are handed to the candidate (questions, bot checks, personal submit);
+    # the rest wait, best first, for the next day. 0 = no limit
+    attention_daily_max: int = 10
     daily_limit: int = 0  # 0 = no daily cap: keep applying, pausing only while AI usage limits reset
     scan_interval_minutes: int = 30
     live_mode: bool = False  # dry-run by default

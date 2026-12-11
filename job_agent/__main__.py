@@ -170,6 +170,16 @@ def cmd_diagnose() -> None:
         print(f"  AI calls today: {calls}" + (f" ({calls / sent_today:.1f} per sent application)" if sent_today else ""))
     except Exception:
         pass
+    try:
+        st = _json.loads((c.execute("SELECT value FROM state WHERE key='attention_day'").fetchone() or ["{}"])[0])
+        print(f"\n== Handed to you ==\n  {st.get('n', 0)} on {st.get('day', '-')} (limit "
+              f"{ConfigStore().settings().attention_daily_max}); waiting for a later day: "
+              + str(c.execute("SELECT count(*) FROM jobs WHERE status='PARKED'").fetchone()[0]))
+        for r in c.execute("SELECT parked_status, substr(blocker,1,60) b, count(*) n FROM jobs WHERE status='PARKED' "
+                           "GROUP BY 1,2 ORDER BY n DESC LIMIT 12"):
+            print(f"    {r['n']:4} {r['parked_status']}: {r['b']}")
+    except Exception:
+        pass
     print("\n== Sources (last run) ==")
     print(f"  SerpApi key loaded: {'yes' if os.environ.get('SERPAPI_API_KEY') else 'NO (add SERPAPI_API_KEY to .env)'}")
     try:
