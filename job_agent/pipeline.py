@@ -277,7 +277,10 @@ class Pipeline:
                                                   "('NEEDS_REVIEW','UNSUPPORTED') AND duplicate_of IS NULL") or 0)
             self.db.set_state("rules_version", RULES_VERSION)
             self.db.log("qualify", f"rules updated: re-checking {n} queued/rejected jobs")
-        rows = self.db.q("SELECT * FROM jobs WHERE status='DISCOVERED' AND duplicate_of IS NULL ORDER BY id LIMIT ?", (limit,))
+        # jobs already on an employer form first (no network needed), so a re-check never empties the queue
+        rows = self.db.q("SELECT * FROM jobs WHERE status='DISCOVERED' AND duplicate_of IS NULL "
+                         "ORDER BY (ats IS NULL), id LIMIT ?", (limit,))
+        lookups = 0
         for r in rows:
             res = q.qualify(title=r["title"], description=r["description"], location=r["location"],
                             workplace_type=r["workplace_type"], employment_type=r["employment_type"],
@@ -294,6 +297,10 @@ class Pipeline:
                 continue
             ats, apply_url = r["ats"], r["apply_url"]
             if not ats:
+                if lookups >= 60:  # employer-page lookups are slow: the rest wait for the next pass
+                    self.db.update_job(r["id"], **upd)
+                    continue
+                lookups += 1
                 links = [r["apply_url"], r["url"]] + [o.get("link", "") for o in json.loads(r["extra"] or "{}").get("apply_options", [])]
                 hit = self.resolver.resolve(r["company"], r["title"], [l for l in links if l])
                 if hit:
