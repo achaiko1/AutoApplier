@@ -197,6 +197,11 @@ def _start_year(p: Profile, fld: Field, ctx: JobContext):
 def _high_school(p: Profile, fld: Field, ctx: JobContext):
     """High-school graduation year: the year college started (college right after high school)."""
     if not re.search(r"year|graduat|date", fld.label, re.I):
+        if p.high_school and re.search(r"name|which|what|attend|school\s*\??$", fld.label, re.I):
+            if fld.options:
+                o = choose_option(fld.options, p.high_school)
+                return Answer(o, "profile:high_school") if o else Unresolved("no matching high school option")
+            return Answer(p.high_school, "profile:high_school")
         return Unresolved("high school question")
     e = p.education[0] if p.education else None
     y = (e.start or "")[:4] if e else ""
@@ -476,7 +481,37 @@ def _skill_experience(p: Profile, fld: Field, ctx: JobContext):
     return Unresolved(f"no resume evidence for '{skill}'")
 
 
+def _lang_split(entry: str) -> tuple[str, str]:
+    """'Spanish (Fluent)' -> ('Spanish', 'Fluent')."""
+    m = re.match(r"\s*([^(:\-]+?)\s*(?:[(:\-]\s*([^)]*)\)?)?\s*$", entry)
+    return (m.group(1), (m.group(2) or "").strip()) if m else (entry.strip(), "")
+
+
+_LEVEL_WORDS = {"native": r"native|bilingual|mother", "fluent": r"fluent|full professional|advanced|proficient",
+                "professional": r"professional|advanced", "conversational": r"conversational|intermediate",
+                "basic": r"basic|elementary|beginner"}
+
+
+def _language_level(p: Profile, fld: Field, ctx: JobContext):
+    """'Proficiency in Spanish?' -> the level saved with that language."""
+    for entry in p.languages:
+        name, level = _lang_split(entry)
+        if level and re.search(rf"\b{re.escape(name)}\b", fld.label, re.I):
+            if not fld.options:
+                return Answer(level, "profile:languages")
+            pats = [v for k, v in _LEVEL_WORDS.items() if re.search(k, level, re.I)] or [re.escape(level)]
+            if re.search(r"native", level, re.I):
+                pats.append(_LEVEL_WORDS["fluent"])
+            for pat in pats:
+                o = next((o for o in fld.options if re.search(pat, o, re.I)), None)
+                if o:
+                    return Answer(o, "profile:languages")
+            return Unresolved("no matching proficiency option")
+    return Unresolved("language not in profile")
+
+
 def _languages(p: Profile, fld: Field, ctx: JobContext):
+    p = p.model_copy(update={"languages": [_lang_split(l)[0] for l in p.languages]})
     if re.search(r"other than english|besides english|in addition to english", fld.label, re.I):
         others = [l for l in p.languages if not re.match(r"english", l, re.I)]
         if not p.languages:
@@ -691,6 +726,7 @@ RULES: list[Rule] = [
      lambda p, f, c: _text_fact("notice_period")(p, f, c) if "notice" in f.label.lower() else _text_fact("earliest_start_date")(p, f, c)),
     ("how_heard", re.compile(r"how (did )?you (initially |first |originally )?(hear|heard|find|found|learn|learned|come across)|where did you (hear|find|see)|referral source"),
      _how_heard),
+    ("language_level", re.compile(r"proficien|fluency|level of"), _language_level),
     ("languages", re.compile(r"languages? (do )?you (speak|are fluent)|fluent in|spoken languages?|language skill|"
                              r"languages? (spoken|proficien)|language s? .{0,25}fluent|other than english"), _languages),
     ("date_only", re.compile(r"^(mm dd yyyy|mm dd yy|dd mm yyyy|yyyy mm dd|today s date|todays date|date signed|"
