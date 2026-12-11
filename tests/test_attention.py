@@ -6,6 +6,7 @@ def _pipe(profile, monkeypatch, apply, mx=3):
     p, db = _setup(profile, monkeypatch, apply, workers=2)
     s = p.store.settings()
     s.attention_daily_max = mx
+    s.rate_limits.per_host_min_seconds = 0
     p.store.save_settings(s)
     for k in ("attention_1211", "attention_off_1211", "browsers_16"):
         db.set_state(k, True)
