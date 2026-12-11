@@ -177,6 +177,12 @@ def cmd_diagnose() -> None:
                 print(f"  {sid}: skipped ({v['skipped']})")
     except Exception:
         pass
+    print("\n== Funnel by source (all time) ==")
+    for r in c.execute("SELECT source, count(*) n, sum(status='REJECTED') rej, sum(status='QUALIFIED') q, "
+                       "sum(status='SUBMITTED_CONFIRMED') sent, sum(status IN ('BLOCKED','NEEDS_REVIEW')) stuck "
+                       "FROM jobs WHERE duplicate_of IS NULL GROUP BY source ORDER BY n DESC"):
+        print(f"  {r['source']}: {r['n']} found, {r['rej'] or 0} rejected, {r['q'] or 0} queued, "
+              f"{r['stuck'] or 0} blocked/need you, {r['sent'] or 0} sent")
     print("\n== Why postings were rejected (top 12) ==")
     rc = Counter()
     for r in c.execute("SELECT blocker FROM jobs WHERE status='REJECTED' AND duplicate_of IS NULL"):
