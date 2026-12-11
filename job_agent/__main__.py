@@ -87,6 +87,43 @@ def _ensure_streams() -> None:
             sys.stderr = fh
 
 
+def cmd_diagnose() -> None:
+    """What the agent is doing right now. Read-only: safe while the agent runs."""
+    import sqlite3
+    import datetime as dt
+    from .config import data_dir
+    path = data_dir() / "job_agent.db"
+    c = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=5)
+    c.row_factory = sqlite3.Row
+    now = dt.datetime.now(dt.timezone.utc)
+
+    def ago(ts):
+        try:
+            return f"{int((now - dt.datetime.fromisoformat(ts)).total_seconds() // 60)} min ago"
+        except Exception:
+            return str(ts)
+    print("== Being filled in right now ==")
+    rows = c.execute("SELECT a.started_at, j.company, j.title FROM attempts a JOIN jobs j ON j.id=a.job_id "
+                     "WHERE a.finished_at IS NULL ORDER BY a.id DESC LIMIT 8").fetchall()
+    for r in rows:
+        print(f"  started {ago(r['started_at'])}: {r['company']} | {(r['title'] or '')[:60]}")
+    if not rows:
+        print("  nothing")
+    print("\n== Last 20 results ==")
+    for r in c.execute("SELECT a.finished_at, a.status, a.reason, j.company FROM attempts a JOIN jobs j ON j.id=a.job_id "
+                       "WHERE a.finished_at IS NOT NULL ORDER BY a.id DESC LIMIT 20"):
+        print(f"  {ago(r['finished_at'])}: {r['status']} | {r['company']} | {(r['reason'] or '')[:110]}")
+    print("\n== Jobs by status ==")
+    for r in c.execute("SELECT status, count(*) n FROM jobs WHERE duplicate_of IS NULL GROUP BY status ORDER BY n DESC"):
+        print(f"  {r['status']}: {r['n']}")
+    print("\n== Last 15 agent events ==")
+    for r in c.execute("SELECT ts, level, kind, message FROM events ORDER BY id DESC LIMIT 15"):
+        print(f"  {ago(r['ts'])} [{r['level']}/{r['kind']}] {(r['message'] or '')[:150]}")
+    for f in ("update.drain", "logs/update.lock"):
+        if (data_dir() / f).exists():
+            print(f"\nnote: {f} exists (an update is in progress or was interrupted)")
+
+
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     _ensure_streams()
@@ -102,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--live", action="store_true"); run.add_argument("--limit", type=int, default=5)
     sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test"); sub.add_parser("gmail-test")
     gl = sub.add_parser("google-login"); gl.add_argument("--no-gmail", action="store_true")
-    sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("gmail-filters")
+    sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("gmail-filters"); sub.add_parser("diagnose")
     rp = sub.add_parser("report"); rp.add_argument("--days", type=int, default=2)
     for c in ("start", "pause", "stop"):
         sub.add_parser(c)
@@ -116,6 +153,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd_setup(store); return 0
     if a.cmd == "sources":
         cmd_sources(a.markdown); return 0
+    if a.cmd == "diagnose":
+        cmd_diagnose(); return 0
     if a.cmd == "resume":
         from .profile.resume import add_resume
         rv = add_resume(store, Path(a.file), a.label)

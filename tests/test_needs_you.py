@@ -75,3 +75,11 @@ def test_area_order():
     assert rank("Paramus, NJ") == 4
     assert rank("Remote - United States") == 5
     assert rank("Newark, NJ") == 6
+
+
+def test_diagnose_runs(data_dir, capsys):
+    from job_agent.db import DB
+    from job_agent.__main__ import cmd_diagnose
+    DB().log("apply", "hello")
+    cmd_diagnose()
+    assert "hello" in capsys.readouterr().out
