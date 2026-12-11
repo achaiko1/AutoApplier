@@ -82,6 +82,15 @@ class LocationSettings(BaseModel):
     geocode_online: bool = True  # fall back to OpenStreetMap Nominatim, cached
 
 
+class VerificationSettings(BaseModel):
+    """Human-verification checks (CAPTCHAs): never solved by the agent. These control how they are
+    detected, retried and handed to the candidate."""
+    wait_after_submit_seconds: float = 15  # let an invisible check clear before calling it blocked
+    retry_after_hours: float = 6  # risk-based checks often don't come back on a later try
+    max_tries: int = 4
+    per_ats_concurrent: int = 2  # bursts on one ATS make checks more likely
+
+
 class TitleSettings(BaseModel):
     families: dict[str, list[str]] = Field(default_factory=dict)
     exclude_keywords: list[str] = Field(default_factory=list)
@@ -120,7 +129,6 @@ class RateLimits(BaseModel):
     per_host_min_seconds: float = 45.0  # between submissions on the same ATS host
     parallel_workers: int = 4  # browsers applying at once, each to a different company
     per_company_daily: int = 3  # applications per company per day
-    per_ats_concurrent: int = 2  # browsers on the same ATS (Greenhouse, Ashby...) at once: bursts trigger bot checks
     discovery_requests_per_second: float = 4.0
 
 
@@ -166,6 +174,7 @@ class MatchSettings(BaseModel):
 
 
 class Settings(BaseModel):
+    verification: VerificationSettings = Field(default_factory=VerificationSettings)
     daily_limit: int = 0  # 0 = no daily cap: keep applying, pausing only while AI usage limits reset
     scan_interval_minutes: int = 30
     live_mode: bool = False  # dry-run by default
