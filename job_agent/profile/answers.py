@@ -61,12 +61,18 @@ LEGALISH = re.compile(r"sponsor|visa|immigration|authori[sz]ed|citizen|clearance
                       r"social security|\bssn\b|salary history|current (salary|compensation)|terminat|non ?compete|"
                       r"lawsuit|litigation|bankrupt|drug|background (check|screen)|\brelatives?\b|related to (anyone|someone|any|an? (current )?employee)|government|"
                       r"export|itar|signature|legal name|certify|attest|under penalty|consent")
+LEGAL_AI_OK = re.compile(r"sponsor|visa|immigration|authori[sz]|citizen|nationality|export|itar|u s person|"
+                         r"resident|residency|reside|country|work permit|right to work|eligib|relocat|green card|"
+                         r"permanent resident|h ?1 ?b|opt\b|cpt\b|stem")
+LEGAL_AI_NEVER = re.compile(r"convict|felon|criminal|arrest|disab|veteran|gender|\brace\b|ethnic|sexual|pronoun|"
+                            r"birth|\bage\b|social security|\bssn\b|salary|signature|certify|attest|under penalty|"
+                            r"drug|lawsuit|litigation|bankrupt|terminat|non ?compete|relatives?")
 GENERIC_WORDS = {"university", "college", "of", "the", "and", "at", "in", "institute", "school", "state", "degree",
                  "s", "a", "an", "for", "campus", "main", "new"}
 DECLINE = re.compile(r"decline|prefer not|do not wish|don.?t wish|not to (say|disclose|answer|self)|choose not|"
                      r"rather not|not specified|i don.?t want", re.I)
 
-EEO_RX = re.compile(r"\b(gender|sex\b|race|ethnicity|hispanic|latino|veteran|military status|disability|disabled|sexual orientation|"
+EEO_RX = re.compile(r"\b(gender|sex\b|race|ethnic|hispanic|latino|veteran|military status|disability|disabled|sexual orientation|"
                     r"transgender|lgbt|pronoun)", re.I)
 
 
@@ -192,6 +198,54 @@ def _start_year(p: Profile, fld: Field, ctx: JobContext):
         o = choose_option(fld.options, y)
         return Answer(o, "rule:start_year") if o else Unresolved("no start-year option")
     return Answer(y, "rule:start_year")
+
+
+_NA_OPT = re.compile(r"^(n/?a|not applicable|none|does not apply|no[, ]+i am (a )?(u\.?s\.?|united states) citizen)", re.I)
+
+
+def _na_option(fld: Field) -> Optional[str]:
+    return next((o for o in fld.options if _NA_OPT.search(o.strip())), None)
+
+
+def _citizen(p: Profile, fld: Field, ctx: JobContext):
+    """Citizenship questions answered from the confirmed U.S. citizenship, including 'which country' and
+    'if no, ...' follow-ups that don't apply to a U.S. citizen."""
+    lab = norm_text(fld.label)
+    asks_country = re.search(r"(which|what) (country|countries)|country (of|of your) (citizenship|nationality)|"
+                             r"citizenship (country|status)|nationality|if (no|not)\b|other (country|citizenship)|"
+                             r"(country|countries) (of|where).{0,30}citizen", lab)
+    if asks_country:
+        if not p.us_citizen:
+            return Unresolved("citizenship country not in profile")
+        if fld.options:
+            o = (choose_option(fld.options, "United States") or choose_option(fld.options, "United States of America")
+                 or next((x for x in fld.options if re.search(r"\bu\.?s\.?a?\b|united states|american|^citizen", x, re.I)), None)
+                 or _na_option(fld))
+            return Answer(o, "profile:us_citizen") if o else Unresolved("no United States option")
+        if re.search(r"if (no|not)\b", lab):
+            return Answer("N/A - U.S. citizen", "profile:us_citizen")
+        return Answer("United States", "profile:us_citizen")
+    if re.search(r"u ?s|united states|american", lab) or not re.search(r"(canad|uk|british|eu\b|european|singapore|"
+                                                                     r"hong kong|australia|india|china|mexic)", lab):
+        return _bool_fact("us_citizen")(p, fld, ctx)
+    return Unresolved("citizenship question about another country")
+
+
+def _other_country_only(p: Profile, fld: Field, ctx: JobContext):
+    """'(Singapore and Hong Kong applicants only)': not applicable to a U.S. applicant."""
+    if re.search(r"\b(us|u s|united states|american|new york|nyc)\b", norm_text(fld.label)):
+        return Unresolved("question for U.S. applicants")
+    if fld.options:
+        o = _na_option(fld)
+        if o:
+            return Answer(o, "rule:not_applicable")
+        if p.us_citizen:
+            o = next((x for x in fld.options if re.search(r"citizen", x, re.I) and not re.search(
+                r"\bnot\b|non", x, re.I)), None)
+            if o and not fld.required:
+                return Answer(None, "skip")
+        return Answer(None, "skip") if not fld.required else Unresolved("other-country question without N/A option")
+    return Answer("Not applicable", "rule:not_applicable")
 
 
 def _high_school(p: Profile, fld: Field, ctx: JobContext):
@@ -629,6 +683,7 @@ RULES: list[Rule] = [
                              r".{0,12}\d*.{0,6}(years|yrs)"), _min_years),
     ("years_experience", re.compile(r"how many years|years of (relevant |professional |post college |industry |full time )*"
                                     r"(work )?experience do you have|total years of experience"), lambda p, f, c: _years(p, f, c)),
+    ("other_country_only", re.compile(r"\b(applicants?|candidates?|residents?) only\b"), _other_country_only),
     ("country_reside", re.compile(r"(what|which) country (do|are) you (currently )?(reside|live|located)|"
                                   r"country (of|you) (current )?(residence|reside|live)"), _text_fact("country")),
     ("state_resident", re.compile(r"(are you|currently) (a )?resident of|do you (currently )?(live|reside) in"),
@@ -654,9 +709,7 @@ RULES: list[Rule] = [
      else Unresolved("no employer in profile")),
     ("work_auth", re.compile(r"(legally )?(authori[sz]ed|eligible|permitted|right) to work|work authori[sz]ation|"
                              r"employment eligibility|legally able to work"), lambda p, f, c: _work_auth(p, f, c)),
-    ("citizen", re.compile(r"\bcitizen(ship)?\b"),
-     lambda p, f, c: _bool_fact("us_citizen")(p, f, c) if re.search(r"u ?s|united states|american", norm_text(f.label))
-     else Unresolved("citizenship question about another country")),
+    ("citizen", re.compile(r"\bcitizen(ship)?\b|nationality"), lambda p, f, c: _citizen(p, f, c)),
     ("over_18", re.compile(r"18 years|eighteen|of legal age|at least 18"), _bool_fact("over_18")),
     ("still_student", re.compile(r"(currently|still) (pursuing|enrolled|attending|in school|a student)|"
                                  r"are you (currently )?(a )?(full time |part time )?student|"
@@ -805,8 +858,10 @@ RULES: list[Rule] = [
 class AnswerEngine:
     def __init__(self, profile: Profile, generator: Optional[Callable[[Field, JobContext, Profile], Optional[str]]] = None,
                  classifier: Optional[Callable[[Field, JobContext, Profile], Optional[str]]] = None,
-                 chooser: Optional[Callable[[Field, JobContext, Profile], Any]] = None):
+                 chooser: Optional[Callable[[Field, JobContext, Profile], Any]] = None,
+                 legal: Optional[Callable[[Field, JobContext, Profile], Any]] = None):
         self.p = profile
+        self.legal = legal  # optional LLM limited to eligibility answers that follow from confirmed facts
         self.generator = generator  # grounded free-text (cover letters, "why us", any other open question)
         self.classifier = classifier  # optional LLM that maps an unknown label to a rule name
         self.chooser = chooser  # optional LLM that picks an option for a non-legal multiple-choice question
@@ -835,6 +890,12 @@ class AnswerEngine:
                     pick = self.chooser(fld, ctx, self.p)
                     if pick:
                         return self._fit(fld, Answer(pick, "ai_choice"))
+                if fit is not None and not (isinstance(fit, Unresolved) and fld.required):
+                    return fit
+                if isinstance(res, Unresolved) or isinstance(fit, Unresolved):
+                    alt = self._legal(fld, ctx, q)
+                    if alt is not None:
+                        return alt
                 if fit is not None:
                     return fit
                 return self._optional(fld, res)
@@ -847,8 +908,15 @@ class AnswerEngine:
                         res = Answer(res.value, "ai_mapped:" + res.source, res.sensitive)
                     return self._fit(fld, res) if isinstance(res, Answer) else self._optional(fld, res)
         # ---- questions no rule covers
+        if fld.required and not LEGALISH.search(q):
+            alt = self._legal(fld, ctx, q)  # eligibility wording no rule knows: from confirmed facts only
+            if alt is not None:
+                return alt
         if LEGALISH.search(q):
             # legal / eligibility / identity questions are answered only from confirmed facts
+            alt = self._legal(fld, ctx, q) if fld.required else None
+            if alt is not None:
+                return alt
             return self._optional(fld, Unresolved("legal or eligibility question not covered by your confirmed profile"))
         if not fld.required and not self._is_open_prose(q):
             return Answer(None, "skip")  # optional and not worth an AI call
@@ -874,6 +942,16 @@ class AnswerEngine:
             # the resume doesn't show this experience: "No" is the truthful default
             return self._fit(fld, Answer(False, "rule:not_on_resume"))
         return self._optional(fld, Unresolved("unrecognized question"))
+
+    def _legal(self, fld: Field, ctx: JobContext, q: str) -> Optional[Answer]:
+        """Eligibility questions whose answer follows from confirmed facts (never EEO, criminal or attestations)."""
+        if not self.legal or not LEGAL_AI_OK.search(q) or LEGAL_AI_NEVER.search(q):
+            return None
+        v = self.legal(fld, ctx, self.p)
+        if v in (None, "", []):
+            return None
+        out = self._fit(fld, Answer(v, "ai_from_confirmed_facts"))
+        return out if isinstance(out, Answer) else None
 
     def _saved(self, q: str, fld: Field):
         """Saved answer for this question, also when another employer words it slightly differently."""

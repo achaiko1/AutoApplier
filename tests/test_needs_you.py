@@ -177,3 +177,26 @@ def test_country_of_residence(profile):
 
 def test_bare_acknowledge(profile):
     assert res(profile, "Acknowledge/Confirm", type="select", options=["Select", "I acknowledge"]).value == "I acknowledge"
+
+
+def test_citizenship_followups_for_us_citizen(profile):
+    p = profile.model_copy(update={"us_citizen": True})
+    q = "If no, please identify your most recent country of citizenship or permanent residency."
+    assert res(p, q).value == "N/A - U.S. citizen"
+    assert res(p, q, type="select", options=["Canada", "United States", "India"]).value == "United States"
+    assert res(p, "Country of citizenship", type="select", options=["United States of America", "Other"]).value == \
+        "United States of America"
+    assert res(p, "Are you a U.S. citizen?", type="select", options=["Yes", "No"]).value == "Yes"
+
+
+def test_other_country_only_question(profile):
+    q = "Please select your immigration status (Singapore and Hong Kong Applicants only)"
+    assert res(profile, q, type="select", options=["Citizen", "PR", "Not applicable"]).value == "Not applicable"
+    assert res(profile, q, type="select", options=["Citizen", "PR"], required=False).value is None
+
+
+def test_ethnicities_plural_is_eeo(profile):
+    p = profile.model_copy(update={"eeo_policy": "answers", "eeo_answers": {"race": "White", "race_multi": ["^white\\b"]}})
+    r = res(p, "Please select up to 2 ethnicities that you most closely identify with.", type="checkbox_group",
+            options=["White", "Asian", "Black"])
+    assert r.value == ["White"]

@@ -78,3 +78,33 @@ def test_paused_site_does_not_stall_others(profile, monkeypatch):
     out = p.run_applications(50, live=True)
     assert all(db.job(g)["status"] == "SUBMITTED_CONFIRMED" for g in gh)
     assert db.one("SELECT count(*) FROM jobs WHERE ats='ashby' AND status='QUALIFIED'")[0] == 30
+
+
+def test_claim_blocks_same_posting_twice(profile, monkeypatch):
+    p, db = _pipe(profile, monkeypatch, lambda **k: None)
+    a = _job(db, "Acme")
+    b = db.x("INSERT INTO jobs(company, title, status, first_seen_at, updated_at, last_seen_at, url, source, source_job_id, "
+             "score, ats) VALUES('acme','Software Engineer','QUALIFIED','x','x','x','https://y','other','z',80,'lever')")
+    ja, jb = db.job(a), db.job(b)
+    assert db.claim(ja, "w1")
+    assert not db.claim(jb, "w2")  # same company and title from another board
+    assert db.claim(ja, "w1")  # re-claiming your own is fine
+    db.release(a)
+    assert db.claim(jb, "w2")
+
+
+def test_legal_ai_only_for_eligibility(profile):
+    from job_agent.profile.answers import AnswerEngine, Field, JobContext
+    seen = []
+
+    def legal(fld, ctx, p):
+        seen.append(fld.label)
+        return "Not applicable"
+    eng = AnswerEngine(profile, legal=legal)
+    ctx = JobContext(company="X", title="SWE", location="New York, NY", description="")
+    r = eng.resolve(Field(key="a", label="Do you hold a work permit for Canada?", type="select", required=True,
+                          options=["Yes", "No", "Not applicable"]), ctx)
+    assert r.value == "Not applicable"
+    eng.resolve(Field(key="b", label="Have you ever been convicted of a felony?", type="select", required=True,
+                      options=["Yes", "No"]), ctx)
+    assert all("felony" not in s for s in seen)
