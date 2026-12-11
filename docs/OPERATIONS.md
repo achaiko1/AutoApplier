@@ -1,0 +1,167 @@
+# Operations
+
+## Rollout
+
+1. **Dry runs.** Default mode. The agent fills real forms and stops before submitting. Review
+   Applications and Exceptions in the dashboard; answer exception questions once and the answer is
+   saved for every later form that asks the same thing.
+2. **Live pilot.** Enable live mode (dashboard button, phrase `SUBMIT REAL APPLICATIONS`, or
+   `python -m job_agent live on`) with `daily_limit: 5`. Check each confirmation in the Sheet.
+3. **Scale.** Raise `daily_limit` to 100 once confirmations are verified.
+
+Safety rails that stay on in live mode:
+
+- A durable "submit clicked" marker is written before every submit. After a crash those attempts
+  become *Submission uncertain* and are never retried automatically.
+- Duplicate detection across sources and against everything already submitted.
+- At most `rate_limits.per_company_daily` applications per company per day, spacing per ATS host.
+- CAPTCHA, bot check or login wall: the job is marked Blocked; nothing is bypassed.
+- `data/KILL` stops all applying at the start of the next job.
+
+## Running continuously
+
+The scheduler runs inside `serve`. Keep it alive with your OS service manager.
+
+**macOS (launchd)**, `~/Library/LaunchAgents/com.jobagent.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.jobagent</string>
+  <key>ProgramArguments</key><array>
+    <string>/PATH/TO/auto-applier/.venv/bin/python</string><string>-m</string><string>job_agent</string><string>serve</string>
+  </array>
+  <key>WorkingDirectory</key><string>/PATH/TO/auto-applier</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>/PATH/TO/auto-applier/data/logs/launchd.err</string>
+</dict></plist>
+```
+
+`launchctl load ~/Library/LaunchAgents/com.jobagent.plist`. Also stop the Mac from sleeping
+while plugged in (System Settings > Battery > Options), or the agent pauses with it.
+
+**Linux (systemd --user)**, `~/.config/systemd/user/job-agent.service`:
+
+```ini
+[Unit]
+Description=Job agent
+[Service]
+WorkingDirectory=/PATH/TO/auto-applier
+ExecStart=/PATH/TO/auto-applier/.venv/bin/python -m job_agent serve
+Restart=always
+[Install]
+WantedBy=default.target
+```
+
+`systemctl --user enable --now job-agent && loginctl enable-linger $USER`
+
+<a id="windows"></a>**Windows**: `scripts\install-windows.ps1` does all of this. It registers a scheduled task
+named **JobAgent** that runs `.venv\Scripts\pythonw.exe -m job_agent serve` (no console window) at
+log-on, keeps running on battery, and restarts every minute if it stops. `-KeepAwake` sets
+"sleep when plugged in" to never (undo: `powercfg /change standby-timeout-ac 30`).
+
+```powershell
+Get-ScheduledTask JobAgent | Get-ScheduledTaskInfo   # status / last run
+Stop-ScheduledTask JobAgent; Start-ScheduledTask JobAgent
+Get-Content data\logs\job_agent.log -Tail 50 -Wait  # live log
+Unregister-ScheduledTask JobAgent                     # remove autostart
+```
+
+Claude Code on Windows: install with `irm https://claude.ai/install.ps1 | iex`, run `claude` once
+and sign in. The agent finds `claude.exe` (native install) or an npm install automatically and
+runs it without a console window.
+
+## Credentials
+
+All secrets live in `.env` and `secrets/`, both git-ignored, and are never written to logs, the
+Sheet or application records.
+
+- **Claude subscription (default AI)**: install Claude Code, run `claude` once and sign in with
+  your Claude account. Then `python -m job_agent ai-test`. Usage is shared with your own chats.
+- **ChatGPT plan as backup (optional)**: when Claude's plan limit is hit, the agent continues with
+  OpenAI's Codex CLI signed in with your ChatGPT plan (`llm.fallback: codex`, the default). Install it
+  with `npm install -g @openai/codex`, run `codex login` and choose "Sign in with ChatGPT", then
+  `python -m job_agent ai-test`. Applications pause only when both plans are out of usage.
+- **Anthropic API (optional)**: `ANTHROPIC_API_KEY`, set `llm.backend: api`. Caps:
+  `api_budget.anthropic_daily_usd` (default $1) and `anthropic_monthly_usd` (default $15).
+- **SerpApi**: `SERPAPI_API_KEY`. Daily search cap `api_budget.serpapi_daily_searches`.
+- **Job-alert email**: create LinkedIn / Indeed / Glassdoor alerts that go to your Gmail. With the
+  Google sign-in below (Gmail read-only) nothing else is needed. Without it, set `ALERTS_IMAP_USER` and
+  an app password in `ALERTS_IMAP_PASSWORD` (Google Account > Security > App passwords).
+- **Google Sheets + Drive** (your own Google account, about 5 minutes once):
+  1. Create a Google Cloud project: https://console.cloud.google.com/projectcreate
+  2. Enable the Sheets, Drive and Gmail APIs:
+     https://console.cloud.google.com/apis/library/sheets.googleapis.com ,
+     https://console.cloud.google.com/apis/library/drive.googleapis.com and
+     https://console.cloud.google.com/apis/library/gmail.googleapis.com
+  3. Google Auth Platform > Get started (https://console.cloud.google.com/auth/overview): app name
+     "Job Agent", your email, audience **External**. Then Audience > **Publish app** (otherwise the
+     sign-in expires every 7 days; Google shows an "unverified app" warning for your own app, which is
+     expected: click Advanced > Go to Job Agent).
+  4. Clients > Create client > **Desktop app** (https://console.cloud.google.com/auth/clients), download
+     the JSON, save it as `secrets/google_oauth_client.json`.
+  5. `python -m job_agent google-login`: signs you in, creates the "SWE Application Tracker" sheet with
+     every tab and a Drive folder for submitted resume PDFs, and writes the ids to `.env`. The app can
+     only see files it created (drive.file scope). It also asks for **read-only Gmail** (see below);
+     `google-login --no-gmail` leaves that out. Check it any time with `python -m job_agent gmail-test`.
+  Without Google, the tracker is written to `data/exports/*.csv`.
+
+## Automatic updates (Windows)
+
+`scripts\install-updater.ps1` (run by the installer, or once by hand) registers the
+`JobAgentUpdate` task. Every hour it fetches `main`; when there is a new version it waits until no
+application is mid-way, pulls, reinstalls dependencies if they changed, runs the test suite,
+restarts the agent and checks the dashboard answers. If any step fails it returns to the previous
+version and restarts that. It never touches `data\`, `.env` or `secrets\`, and it skips the update
+if the code folder has local edits. Log: `data\logs\update.log`. Update now:
+`powershell -ExecutionPolicy Bypass -File scripts\update-windows.ps1`. Turn off:
+`Unregister-ScheduledTask -TaskName JobAgentUpdate -Confirm:$false`.
+
+## Email verification codes (Gmail, read-only)
+
+Some portals email a code or a confirmation link in the middle of an application (Greenhouse's
+"security code", Workday account activation). With Gmail connected the app:
+
+- searches only mail from that portal's sending domain (e.g. greenhouse-mail.io for Greenhouse) or
+  naming that employer, received after this application started;
+- types the code into that same site (or opens the link in the same browser session), then submits;
+- never logs, stores or syncs the message or the code; the activity log only says which domain it came from.
+
+The scope is gmail.readonly: the app cannot send, delete or change email. Without Gmail, those
+applications go to "Needs you" with the reason, and everything else keeps going.
+
+## Workday
+
+Workday career sites are polled through the JSON the site itself uses (registry key `workday`,
+slug `tenant/wdN/Site`, e.g. `salesforce/wd12/External_Career_Site`; sites seen in job-alert links
+are added automatically, and sites that answer 404 are switched off). Applying signs in with the
+saved login for that employer or creates one (email from your profile, a generated password saved
+under Logins), handles the emailed verification link through Gmail, uploads your resume, fills
+work history and education from your profile and every question through the same answer rules as
+other forms, then submits. To check some by hand first, set `workday_review_first` to N: the first N
+Workday applications then stop at the Review page under "Needs you" (sign in with the saved login,
+check, press Submit). A Workday account you already had shows up as "add its password
+under Logins".
+
+## Portal logins
+
+When an employer portal needs an account, the login is saved so you can sign in later:
+
+- the password goes to **Windows Credential Manager** (Control Panel > Credential Manager > Windows
+  Credentials, entries named `JobAgent:<portal host>`), through `keyring`. On a machine with no
+  credential store it goes to `data/secrets/portal_passwords.json` (owner-only), never anywhere else;
+- the database keeps the portal, username and which applications used it;
+- the dashboard's **Logins** tab lists them with a "Show password" button (only on this PC unless a
+  dashboard token is set), and each application's details show its login;
+- the Sheet's last column shows the portal and username, never the password.
+
+You can also save logins you already have (Logins tab > Add a login), so applications there use them.
+`python -m job_agent accounts` lists them in the terminal.
+
+## Data
+
+`JOB_AGENT_DATA_DIR` (default `./data`) holds settings, your profile, resumes, tailored resume
+versions (`resumes/tailored/`, never overwriting the original), screenshots and the SQLite database.
+Back it up; never commit it.

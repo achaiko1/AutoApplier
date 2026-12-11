@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+/data/
+!/data/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+secrets/
+*.json.key
+service_account*.json
+.pytest_cache/

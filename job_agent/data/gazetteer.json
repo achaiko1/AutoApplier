@@ -1,0 +1,890 @@
+{
+"places": {
+"new york|NY": [
+40.7549,
+-73.984
+],
+"manhattan|NY": [
+40.7549,
+-73.984
+],
+"brooklyn|NY": [
+40.6782,
+-73.9442
+],
+"queens|NY": [
+40.7282,
+-73.7949
+],
+"long island city|NY": [
+40.7447,
+-73.9485
+],
+"astoria|NY": [
+40.7644,
+-73.9235
+],
+"bronx|NY": [
+40.8448,
+-73.8648
+],
+"the bronx|NY": [
+40.8448,
+-73.8648
+],
+"staten island|NY": [
+40.5795,
+-74.1502
+],
+"flushing|NY": [
+40.7675,
+-73.8331
+],
+"jamaica|NY": [
+40.7027,
+-73.789
+],
+"harlem|NY": [
+40.8116,
+-73.9465
+],
+"dumbo|NY": [
+40.7033,
+-73.9881
+],
+"soho|NY": [
+40.7233,
+-74.003
+],
+"midtown|NY": [
+40.7549,
+-73.984
+],
+"financial district|NY": [
+40.7075,
+-74.0113
+],
+"hudson yards|NY": [
+40.7538,
+-74.001
+],
+"chelsea|NY": [
+40.7465,
+-74.0014
+],
+"williamsburg|NY": [
+40.7081,
+-73.9571
+],
+"hoboken|NJ": [
+40.744,
+-74.0324
+],
+"jersey city|NJ": [
+40.7178,
+-74.0431
+],
+"weehawken|NJ": [
+40.7695,
+-74.0204
+],
+"secaucus|NJ": [
+40.7895,
+-74.0565
+],
+"edgewater|NJ": [
+40.827,
+-73.9757
+],
+"fort lee|NJ": [
+40.8509,
+-73.9701
+],
+"newark|NJ": [
+40.7357,
+-74.1724
+],
+"ridgewood|NJ": [
+40.9793,
+-74.1165
+],
+"paramus|NJ": [
+40.9445,
+-74.0754
+],
+"hackensack|NJ": [
+40.8859,
+-74.0435
+],
+"parsippany|NJ": [
+40.8579,
+-74.4259
+],
+"parsippany-troy hills|NJ": [
+40.8579,
+-74.4259
+],
+"morristown|NJ": [
+40.7968,
+-74.4815
+],
+"princeton|NJ": [
+40.3573,
+-74.6672
+],
+"new brunswick|NJ": [
+40.4862,
+-74.4518
+],
+"piscataway|NJ": [
+40.5549,
+-74.4643
+],
+"edison|NJ": [
+40.5187,
+-74.4121
+],
+"iselin|NJ": [
+40.5754,
+-74.3224
+],
+"woodbridge|NJ": [
+40.5576,
+-74.2846
+],
+"east rutherford|NJ": [
+40.834,
+-74.0971
+],
+"rutherford|NJ": [
+40.8265,
+-74.1068
+],
+"montclair|NJ": [
+40.8259,
+-74.209
+],
+"bayonne|NJ": [
+40.6687,
+-74.1143
+],
+"union|NJ": [
+40.6976,
+-74.2632
+],
+"elizabeth|NJ": [
+40.664,
+-74.2107
+],
+"florham park|NJ": [
+40.7879,
+-74.3882
+],
+"berkeley heights|NJ": [
+40.6826,
+-74.4421
+],
+"summit|NJ": [
+40.7154,
+-74.3646
+],
+"basking ridge|NJ": [
+40.7062,
+-74.5493
+],
+"bridgewater|NJ": [
+40.594,
+-74.6049
+],
+"red bank|NJ": [
+40.3471,
+-74.0643
+],
+"holmdel|NJ": [
+40.3451,
+-74.184
+],
+"mahwah|NJ": [
+41.0887,
+-74.1438
+],
+"teaneck|NJ": [
+40.8976,
+-74.016
+],
+"englewood cliffs|NJ": [
+40.8854,
+-73.9524
+],
+"clifton|NJ": [
+40.8584,
+-74.1638
+],
+"paterson|NJ": [
+40.9168,
+-74.1718
+],
+"wayne|NJ": [
+40.9254,
+-74.2765
+],
+"livingston|NJ": [
+40.7959,
+-74.3149
+],
+"roseland|NJ": [
+40.8207,
+-74.2938
+],
+"whippany|NJ": [
+40.8243,
+-74.4171
+],
+"harrison|NJ": [
+40.7465,
+-74.1563
+],
+"kearny|NJ": [
+40.7684,
+-74.1454
+],
+"lyndhurst|NJ": [
+40.812,
+-74.1243
+],
+"mount laurel|NJ": [
+39.934,
+-74.891
+],
+"camden|NJ": [
+39.9259,
+-75.1196
+],
+"cherry hill|NJ": [
+39.9348,
+-75.0307
+],
+"trenton|NJ": [
+40.2206,
+-74.7597
+],
+"plainsboro|NJ": [
+40.3337,
+-74.58
+],
+"jersey|NJ": [
+40.7178,
+-74.0431
+],
+"white plains|NY": [
+41.034,
+-73.7629
+],
+"yonkers|NY": [
+40.9312,
+-73.8988
+],
+"tarrytown|NY": [
+41.0762,
+-73.8587
+],
+"purchase|NY": [
+41.0409,
+-73.7146
+],
+"armonk|NY": [
+41.1265,
+-73.714
+],
+"rye|NY": [
+40.9807,
+-73.6837
+],
+"new rochelle|NY": [
+40.9115,
+-73.7824
+],
+"long island|NY": [
+40.7891,
+-73.135
+],
+"melville|NY": [
+40.7934,
+-73.4151
+],
+"garden city|NY": [
+40.7268,
+-73.6343
+],
+"hauppauge|NY": [
+40.8257,
+-73.2026
+],
+"stamford|CT": [
+41.0534,
+-73.5387
+],
+"greenwich|CT": [
+41.0262,
+-73.6282
+],
+"norwalk|CT": [
+41.1177,
+-73.4082
+],
+"westport|CT": [
+41.1415,
+-73.3579
+],
+"new haven|CT": [
+41.3083,
+-72.9279
+],
+"hartford|CT": [
+41.7658,
+-72.6734
+],
+"san francisco|CA": [
+37.7749,
+-122.4194
+],
+"san jose|CA": [
+37.3382,
+-121.8863
+],
+"palo alto|CA": [
+37.4419,
+-122.143
+],
+"mountain view|CA": [
+37.3861,
+-122.0839
+],
+"menlo park|CA": [
+37.453,
+-122.1817
+],
+"sunnyvale|CA": [
+37.3688,
+-122.0363
+],
+"redwood city|CA": [
+37.4852,
+-122.2364
+],
+"oakland|CA": [
+37.8044,
+-122.2712
+],
+"berkeley|CA": [
+37.8715,
+-122.273
+],
+"san mateo|CA": [
+37.563,
+-122.3255
+],
+"santa clara|CA": [
+37.3541,
+-121.9552
+],
+"cupertino|CA": [
+37.323,
+-122.0322
+],
+"los angeles|CA": [
+34.0522,
+-118.2437
+],
+"santa monica|CA": [
+34.0195,
+-118.4912
+],
+"irvine|CA": [
+33.6846,
+-117.8265
+],
+"san diego|CA": [
+32.7157,
+-117.1611
+],
+"seattle|WA": [
+47.6062,
+-122.3321
+],
+"bellevue|WA": [
+47.6101,
+-122.2015
+],
+"redmond|WA": [
+47.674,
+-122.1215
+],
+"kirkland|WA": [
+47.6769,
+-122.206
+],
+"boston|MA": [
+42.3601,
+-71.0589
+],
+"cambridge|MA": [
+42.3736,
+-71.1097
+],
+"somerville|MA": [
+42.3876,
+-71.0995
+],
+"waltham|MA": [
+42.3765,
+-71.2356
+],
+"chicago|IL": [
+41.8781,
+-87.6298
+],
+"austin|TX": [
+30.2672,
+-97.7431
+],
+"dallas|TX": [
+32.7767,
+-96.797
+],
+"houston|TX": [
+29.7604,
+-95.3698
+],
+"plano|TX": [
+33.0198,
+-96.6989
+],
+"denver|CO": [
+39.7392,
+-104.9903
+],
+"boulder|CO": [
+40.015,
+-105.2705
+],
+"atlanta|GA": [
+33.749,
+-84.388
+],
+"miami|FL": [
+25.7617,
+-80.1918
+],
+"washington|DC": [
+38.9072,
+-77.0369
+],
+"arlington|VA": [
+38.8816,
+-77.091
+],
+"reston|VA": [
+38.9586,
+-77.357
+],
+"mclean|VA": [
+38.9339,
+-77.1773
+],
+"philadelphia|PA": [
+39.9526,
+-75.1652
+],
+"pittsburgh|PA": [
+40.4406,
+-79.9959
+],
+"baltimore|MD": [
+39.2904,
+-76.6122
+],
+"raleigh|NC": [
+35.7796,
+-78.6382
+],
+"durham|NC": [
+35.994,
+-78.8986
+],
+"charlotte|NC": [
+35.2271,
+-80.8431
+],
+"nashville|TN": [
+36.1627,
+-86.7816
+],
+"salt lake city|UT": [
+40.7608,
+-111.891
+],
+"lehi|UT": [
+40.3916,
+-111.8508
+],
+"phoenix|AZ": [
+33.4484,
+-112.074
+],
+"portland|OR": [
+45.5152,
+-122.6784
+],
+"minneapolis|MN": [
+44.9778,
+-93.265
+],
+"detroit|MI": [
+42.3314,
+-83.0458
+],
+"ann arbor|MI": [
+42.2808,
+-83.743
+],
+"columbus|OH": [
+39.9612,
+-82.9988
+],
+"st. louis|MO": [
+38.627,
+-90.1994
+],
+"kansas city|MO": [
+39.0997,
+-94.5786
+],
+"madison|WI": [
+43.0731,
+-89.4012
+],
+"indianapolis|IN": [
+39.7684,
+-86.1581
+],
+"tampa|FL": [
+27.9506,
+-82.4572
+],
+"orlando|FL": [
+28.5383,
+-81.3792
+],
+"las vegas|NV": [
+36.1699,
+-115.1398
+],
+"albany|NY": [
+42.6526,
+-73.7562
+],
+"buffalo|NY": [
+42.8864,
+-78.8784
+],
+"rochester|NY": [
+43.1566,
+-77.6088
+],
+"syracuse|NY": [
+43.0481,
+-76.1474
+],
+"providence|RI": [
+41.824,
+-71.4128
+],
+"richmond|VA": [
+37.5407,
+-77.436
+],
+"wilmington|DE": [
+39.7391,
+-75.5398
+],
+"tribeca|NY": [
+40.7163,
+-74.0086
+],
+"lower manhattan|NY": [
+40.7101,
+-74.0091
+],
+"greenwich village|NY": [
+40.7336,
+-74.0027
+],
+"west village|NY": [
+40.7358,
+-74.0036
+],
+"east village|NY": [
+40.7265,
+-73.9815
+],
+"lower east side|NY": [
+40.715,
+-73.9843
+],
+"chinatown|NY": [
+40.7158,
+-73.997
+],
+"noho|NY": [
+40.7282,
+-73.9942
+],
+"nolita|NY": [
+40.7229,
+-73.9955
+],
+"battery park city|NY": [
+40.7116,
+-74.0158
+],
+"flatiron|NY": [
+40.7411,
+-73.9897
+],
+"upper east side|NY": [
+40.7736,
+-73.9566
+],
+"upper west side|NY": [
+40.787,
+-73.9754
+]
+},
+"aliases": {
+"nyc": "new york|NY",
+"new york city": "new york|NY",
+"ny": "new york|NY",
+"new york ny": "new york|NY",
+"nyc metro": "new york|NY",
+"new york metro": "new york|NY",
+"new york metropolitan area": "new york|NY",
+"greater new york city area": "new york|NY",
+"sf": "san francisco|CA",
+"bay area": "san francisco|CA",
+"sf bay area": "san francisco|CA",
+"silicon valley": "san jose|CA",
+"dc": "washington|DC",
+"washington dc": "washington|DC",
+"washington d c": "washington|DC",
+"la": "los angeles|CA",
+"fidi": "financial district|NY",
+"wall street": "financial district|NY",
+"downtown manhattan": "lower manhattan|NY",
+"flatiron district": "flatiron|NY",
+"the village": "greenwich village|NY",
+"hudson square": "soho|NY"
+},
+"states": {
+"AL": "Alabama",
+"AK": "Alaska",
+"AZ": "Arizona",
+"AR": "Arkansas",
+"CA": "California",
+"CO": "Colorado",
+"CT": "Connecticut",
+"DE": "Delaware",
+"DC": "District of Columbia",
+"FL": "Florida",
+"GA": "Georgia",
+"HI": "Hawaii",
+"ID": "Idaho",
+"IL": "Illinois",
+"IN": "Indiana",
+"IA": "Iowa",
+"KS": "Kansas",
+"KY": "Kentucky",
+"LA": "Louisiana",
+"ME": "Maine",
+"MD": "Maryland",
+"MA": "Massachusetts",
+"MI": "Michigan",
+"MN": "Minnesota",
+"MS": "Mississippi",
+"MO": "Missouri",
+"MT": "Montana",
+"NE": "Nebraska",
+"NV": "Nevada",
+"NH": "New Hampshire",
+"NJ": "New Jersey",
+"NM": "New Mexico",
+"NY": "New York",
+"NC": "North Carolina",
+"ND": "North Dakota",
+"OH": "Ohio",
+"OK": "Oklahoma",
+"OR": "Oregon",
+"PA": "Pennsylvania",
+"RI": "Rhode Island",
+"SC": "South Carolina",
+"SD": "South Dakota",
+"TN": "Tennessee",
+"TX": "Texas",
+"UT": "Utah",
+"VT": "Vermont",
+"VA": "Virginia",
+"WA": "Washington",
+"WV": "West Virginia",
+"WI": "Wisconsin",
+"WY": "Wyoming"
+},
+"non_us": [
+"canada",
+"toronto",
+"vancouver",
+"montreal",
+"ottawa",
+"london",
+"uk",
+"united kingdom",
+"england",
+"ireland",
+"dublin",
+"germany",
+"berlin",
+"munich",
+"france",
+"paris",
+"netherlands",
+"amsterdam",
+"spain",
+"madrid",
+"barcelona",
+"portugal",
+"lisbon",
+"poland",
+"warsaw",
+"india",
+"bangalore",
+"bengaluru",
+"hyderabad",
+"pune",
+"mumbai",
+"delhi",
+"gurgaon",
+"noida",
+"chennai",
+"singapore",
+"japan",
+"tokyo",
+"australia",
+"sydney",
+"melbourne",
+"brazil",
+"sao paulo",
+"mexico",
+"mexico city",
+"argentina",
+"buenos aires",
+"colombia",
+"bogota",
+"israel",
+"tel aviv",
+"china",
+"shanghai",
+"beijing",
+"hong kong",
+"taiwan",
+"taipei",
+"korea",
+"seoul",
+"philippines",
+"manila",
+"vietnam",
+"switzerland",
+"zurich",
+"geneva",
+"sweden",
+"stockholm",
+"denmark",
+"copenhagen",
+"norway",
+"oslo",
+"finland",
+"helsinki",
+"italy",
+"milan",
+"rome",
+"belgium",
+"brussels",
+"austria",
+"vienna",
+"czech",
+"prague",
+"romania",
+"bucharest",
+"ukraine",
+"kyiv",
+"turkey",
+"istanbul",
+"uae",
+"dubai",
+"emea",
+"apac",
+"latam",
+"europe",
+"asia",
+"africa",
+"nigeria",
+"lagos",
+"kenya",
+"nairobi",
+"egypt",
+"cairo",
+"south africa",
+"cape town",
+"new zealand",
+"auckland",
+"estonia",
+"tallinn",
+"lithuania",
+"latvia",
+"hungary",
+"budapest",
+"greece",
+"athens",
+"serbia",
+"belgrade",
+"croatia",
+"bulgaria",
+"sofia",
+"pakistan",
+"indonesia",
+"jakarta",
+"malaysia",
+"kuala lumpur",
+"thailand",
+"bangkok",
+"chile",
+"santiago",
+"peru",
+"lima",
+"uruguay",
+"costa rica",
+"guatemala",
+"luxembourg",
+"scotland",
+"edinburgh",
+"wales",
+"cyprus",
+"malta",
+"gdansk",
+"krakow",
+"wroclaw",
+"cork",
+"belfast",
+"manchester",
+"cambridge uk",
+"oxford uk"
+]
+}
