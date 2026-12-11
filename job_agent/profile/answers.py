@@ -443,7 +443,7 @@ def _eeo(p: Profile, fld: Field, ctx: JobContext):
             for cand in ([fb] if isinstance(fb, str) else list(fb or [])):
                 if opt:
                     break
-                opt = choose_option(fld.options, cand) or next(
+                opt = next((o for o in fld.options if norm_text(o) == norm_text(cand)), None) or next(
                     (o for o in fld.options if re.search(rf"\b{re.escape(cand)}\b", o, re.I)), None)
             if opt:
                 return Answer(opt, "profile:eeo_answers", sensitive=True)
