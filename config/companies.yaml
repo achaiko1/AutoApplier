@@ -478,3 +478,95 @@ workday:
   name: Workday
 - slug: intel/wd1/External
   name: Intel
+- slug: citi/wd5/2
+  name: Citi
+- slug: ms/wd5/External
+  name: Morgan Stanley
+- slug: bny/wd1/BNY_Careers
+  name: BNY
+- slug: spgi/wd5/SPGI_Careers
+  name: 'S&P Global'
+- slug: moodys/wd5/Moodys_Careers
+  name: Moody's
+- slug: prudential/wd5/Careers
+  name: Prudential
+- slug: metlife/wd5/MetLifeCareers
+  name: MetLife
+- slug: pfizer/wd1/PfizerCareers
+  name: Pfizer
+- slug: verizon/wd12/verizon-careers
+  name: Verizon
+- slug: americanexpress/wd5/AmericanExpress
+  name: American Express
+- slug: jpmc/wd5/JPMC
+  name: JPMorgan Chase
+- slug: ssctech/wd1/SSCTechnologies
+  name: 'SS&C'
+- slug: broadridge/wd5/Careers
+  name: Broadridge
+- slug: icehq/wd1/ICE_Careers
+  name: ICE
+- slug: cboe/wd1/External_Career_CBOE
+  name: Cboe
+- slug: marsh/wd1/MMC
+  name: Marsh McLennan
+- slug: tiaa/wd1/Search
+  name: TIAA
+- slug: nyl/wd1/nyl
+  name: New York Life
+- slug: paramount/wd5/Paramount
+  name: Paramount
+- slug: warnerbros/wd5/global
+  name: Warner Bros. Discovery
+- slug: foxcareers/wd1/Fox
+  name: Fox
+- slug: ibm/wd3/IBM
+  name: IBM
+- slug: travelers/wd5/External
+  name: Travelers
+- slug: aig/wd1/aig
+  name: AIG
+- slug: deloitteus/wd1/DeloitteUSCareers
+  name: Deloitte
+- slug: kpmg/wd1/KPMG_Careers
+  name: KPMG
+- slug: pwc/wd3/Global_Experienced_Careers
+  name: PwC
+- slug: ey/wd3/EY_Careers
+  name: EY
+- slug: accenture/wd103/AccentureCareers
+  name: Accenture
+- slug: bloomberg/wd1/Bloomberg
+  name: Bloomberg
+- slug: point72/wd1/Point72
+  name: Point72
+- slug: twosigma/wd1/External
+  name: Two Sigma
+- slug: mlp/wd5/MLP_Careers
+  name: Millennium
+- slug: citadel/wd1/Citadel
+  name: Citadel
+- slug: wellsfargo/wd1/WellsFargoJobs
+  name: Wells Fargo
+- slug: bofa/wd1/BofA
+  name: Bank of America
+- slug: db/wd3/DBWebSite
+  name: Deutsche Bank
+- slug: barclays/wd3/External_Career_Site_Barclays
+  name: Barclays
+- slug: nomura/wd1/Nomura_Careers
+  name: Nomura
+- slug: mufgub/wd3/MUFG-Careers
+  name: MUFG
+- slug: tdbank/wd3/TD_Bank_Careers
+  name: TD
+- slug: bnpparibas/wd3/BNPP_Careers
+  name: BNP Paribas
+- slug: sonymusic/wd1/SonyMusic
+  name: Sony Music
+- slug: nytimes/wd5/NYT
+  name: NYT
+- slug: etsy/wd5/Etsy_Careers
+  name: Etsy
+- slug: peloton/wd5/Peloton
+  name: Peloton
