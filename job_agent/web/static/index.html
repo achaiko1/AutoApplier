@@ -234,6 +234,8 @@
     <b>Resumes</b>
     <div class="row" style="margin:6px 0"><input type="file" id="resFile" accept=".pdf,.docx,.txt"><input id="resLabel" placeholder="Label, e.g. 2027 v1"><button class="btn" onclick="uploadResume()">Upload</button></div>
     <div id="resumes"></div>
+    <b style="display:block;margin-top:10px">Transcript</b>
+    <div class="row" style="margin:6px 0"><input type="file" id="trFile" accept=".pdf,.docx,.png,.jpg"><button class="btn" onclick="uploadTranscript()">Upload</button><span id="trInfo" class="small muted"></span></div>
   </div>
   <button class="btn primary" onclick="saveProfile()">Save profile</button>
 </section>
@@ -571,6 +573,7 @@ async function loadProfile() {
   $("profileForm").innerHTML = PFIELDS.map(([k, n]) => `<div><label class="f">${n}</label><input data-p="${k}" value="${esc(p[k] ?? "")}"></div>`).join("") +
     PBOOLS.map(([k, n]) => `<div><label class="f">${n}</label><select data-b="${k}"><option value="">not confirmed</option><option value="true" ${p[k]===true?"selected":""}>Yes</option><option value="false" ${p[k]===false?"selected":""}>No</option></select></div>`).join("") +
     `<div><label class="f">Languages, with level in brackets, e.g. English (Native), Spanish (Fluent)</label><input data-l="languages" value="${esc(p.languages.join(", "))}"></div>
+     <div style="grid-column:1/-1"><label class="f">About me: other true facts applications ask (test scores, interests, strengths)</label><textarea data-p="about_me" rows="3" style="width:100%">${esc(p.about_me || "")}</textarea></div>
      <div><label class="f">Skills (comma separated, from your resume)</label><input data-l="skills" value="${esc(p.skills.join(", "))}"></div>
      <div><label class="f">Preferred work locations</label><input data-l="preferred_work_locations" value="${esc(p.preferred_work_locations.join(", "))}"></div>
      <div><label class="f">Cover letters</label><select data-p="cover_letter_policy">${["llm","template","never"].map(o => `<option ${p.cover_letter_policy===o?"selected":""}>${o}</option>`).join("")}</select></div>`;
@@ -581,6 +584,7 @@ async function loadProfile() {
     eeoSel("disability", "Disability (CC-305)", ["Yes","No"]);
   $("disclosures").innerHTML = "<table>" + Object.entries(p.disclosures).map(([k, d]) => `<tr><td>${esc(d.question || k)}</td><td><select data-d="${k}"><option value="">not confirmed</option><option value="true" ${d.confirmed&&d.answer===true?"selected":""}>Yes</option><option value="false" ${d.confirmed&&d.answer===false?"selected":""}>No</option></select></td></tr>`).join("") + "</table>";
   $("saved").innerHTML = "<table>" + Object.entries(p.saved_answers).map(([q, a]) => `<tr><td>${esc(q)}</td><td><input data-s="${esc(q)}" value="${esc(a)}"></td><td><button class="btn danger" onclick="delete PROFILE.saved_answers['${esc(q).replace(/'/g, "\\'")}'];this.closest('tr').remove()">✕</button></td></tr>`).join("") + "</table>";
+  loadTranscript();
   $("resumes").innerHTML = "<table>" + p.resumes.map(r => `<tr><td>${esc(r.label)}</td><td class="small muted">${esc(r.uploaded_at)}</td><td>${r.default ? "<b>default</b>" : `<button class="btn" onclick="api('/api/resume/default',{method:'POST',json:{id:'${r.id}'}}).then(loadProfile)">Make default</button>`}</td></tr>`).join("") + "</table>";
 }
 async function saveProfile() {
@@ -594,6 +598,15 @@ async function saveProfile() {
   if (ea.race_fallback === "White" || ea.race === "White") ea.race_multi = ["^white\\b"];
   p.eeo_answers = ea; p.eeo_policy = Object.keys(ea).length ? "answers" : "decline";
   await api("/api/profile", {method: "PUT", json: p}); toast("Profile saved");
+}
+async function uploadTranscript() {
+  const f = $("trFile").files[0]; if (!f) return toast("Choose a file first");
+  const fd = new FormData(); fd.append("file", f);
+  await fetch("/api/transcript", {method: "POST", body: fd, headers: TOKEN ? {Authorization: "Bearer " + TOKEN} : {}});
+  toast("Transcript saved"); loadTranscript();
+}
+async function loadTranscript() {
+  try { const r = await api("/api/transcript"); $("trInfo").textContent = r.file ? "saved: " + r.file + " (only on this computer)" : "none yet"; } catch (e) {}
 }
 async function uploadResume() {
   const f = $("resFile").files[0]; if (!f) return;

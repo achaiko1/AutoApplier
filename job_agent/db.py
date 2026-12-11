@@ -113,6 +113,11 @@ SCHEMA = [
     ALTER TABLE jobs ADD COLUMN not_before TEXT;
     ALTER TABLE jobs ADD COLUMN parked_status TEXT;
     """,
+    # v7: claims - one browser per application, across threads and processes
+    """
+    CREATE TABLE IF NOT EXISTS claims (key TEXT PRIMARY KEY, job_id INTEGER NOT NULL, owner TEXT, at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_claims_job ON claims(job_id);
+    """,
 ]
 
 
@@ -183,6 +188,52 @@ class DB:
             cur = self.conn.execute(sql, tuple(args))
             self.conn.commit()
             return cur.rowcount
+
+    # ------------------------------------------------------------ claims
+    CLAIM_TTL_MINUTES = 45  # a claim older than this belongs to a crashed run
+
+    def claim_keys(self, job) -> list[str]:
+        """Every identity of a posting: its row, the ATS requisition, its apply URL, and company+title, so the
+        same role found on two boards can't be opened twice at once."""
+        from .models import canonical_url, fuzzy_key
+        keys = [f"job:{job['id']}"]
+        if job["ats"] and job["ats_company"] and job["ats_job_id"]:
+            keys.append(f"ats:{job['ats']}:{job['ats_company'].lower()}:{job['ats_job_id']}")
+        if job["apply_url"]:
+            keys.append("url:" + canonical_url(job["apply_url"]))
+        keys.append("role:" + fuzzy_key(job["company"] or "", job["title"] or "", ""))
+        return keys
+
+    def claim(self, job, owner: str = "") -> bool:
+        """Atomically reserve a posting before a browser opens it. False when any identity of it is already
+        being worked on (by this process or another)."""
+        keys = self.claim_keys(job)
+        stale = iso(utcnow() - timedelta(minutes=self.CLAIM_TTL_MINUTES))
+        with self._write_lock:
+            c = self.conn
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                c.execute("DELETE FROM claims WHERE at < ?", (stale,))
+                marks = ",".join("?" * len(keys))
+                held = c.execute(f"SELECT job_id FROM claims WHERE key IN ({marks}) AND job_id != ?",
+                                 (*keys, job["id"])).fetchone()
+                if held:
+                    c.execute("ROLLBACK")
+                    return False
+                now = iso(utcnow())
+                c.executemany("INSERT OR REPLACE INTO claims(key, job_id, owner, at) VALUES(?,?,?,?)",
+                              [(k, job["id"], owner, now) for k in keys])
+                c.execute("COMMIT")
+                return True
+            except Exception:
+                try:
+                    c.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+
+    def release(self, job_id: int) -> None:
+        self.xn("DELETE FROM claims WHERE job_id=?", (job_id,))
 
     # ------------------------------------------------------------ state
     def get_state(self, key: str, default: Any = None) -> Any:

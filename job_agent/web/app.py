@@ -392,6 +392,27 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
         os.unlink(tmp.name)
         return rv.model_dump()
 
+    @app.post("/api/transcript", dependencies=[Depends(auth)])
+    async def upload_transcript(file: UploadFile = File(...)) -> dict:
+        from ..config import data_dir
+        suffix = Path(file.filename or "transcript.pdf").suffix.lower()
+        if suffix not in (".pdf", ".docx", ".png", ".jpg"):
+            raise HTTPException(400, "PDF, DOCX, PNG or JPG only")
+        d = data_dir() / "documents"
+        d.mkdir(parents=True, exist_ok=True)
+        for old in d.glob("transcript.*"):
+            old.unlink()
+        dest = d / f"transcript{suffix}"
+        with open(dest, "wb") as fh:
+            shutil.copyfileobj(file.file, fh)
+        return {"ok": True, "file": dest.name}
+
+    @app.get("/api/transcript", dependencies=[Depends(auth)])
+    def transcript_info() -> dict:
+        from ..apply.worker import transcript_path
+        tp = transcript_path()
+        return {"file": tp.name if tp else None}
+
     @app.post("/api/resume/default", dependencies=[Depends(auth)])
     def default_resume(id: str = Body(..., embed=True)) -> dict:
         prof = p.store.profile()

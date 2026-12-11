@@ -134,7 +134,10 @@ def _facts(p: Profile) -> str:
         "situation": {k: v for k, v in {
             "earliest_start_date": p.earliest_start_date, "open_to_onsite": p.open_to_onsite,
             "open_to_remote": p.open_to_remote, "full_time_years_of_experience": p.professional_experience_years,
-        }.items() if v not in (None, "")},
+            "us_citizen": p.us_citizen, "authorized_to_work_in_us": p.authorized_us,
+            "needs_sponsorship": p.sponsorship_now, "languages": p.languages, "high_school": p.high_school,
+        }.items() if v not in (None, "", [])},
+        "about_me": p.about_me,
     }, ensure_ascii=False)
 
 
@@ -434,8 +437,11 @@ class LLM:
                   f"Answer this application question for the candidate: \"{fld.label}\".{limit} "
                   "Open-ended questions (why this company or role, interests, a project, a challenge, strengths, "
                   "what you want to learn, anything else to share) always get an answer built from the resume and the "
-                  "candidate's situation. Reply NO_ANSWER only when the question asks for a specific fact that is not "
-                  "in the facts (an ID number, a reference's contact details, a legal status).")
+                  "candidate's situation. Use the facts as context clues: education and graduation, degree, skills, "
+                  "'about_me' (test scores, interests, strengths) and the situation block. If the facts show there is "
+                  "none (no certifications, no licenses), answer 'None'. For willingness questions the candidate is "
+                  "flexible. Reply NO_ANSWER only when the question asks for a specific fact that is not in the facts "
+                  "(an ID number, a reference's contact details, a legal status).")
         return self.call(prompt)
 
     def cover_letter(self, ctx: JobContext, p: Profile) -> Optional[str]:
@@ -463,6 +469,10 @@ class LLM:
                   f"Options: {json.dumps(opts)}\n"
                   f"Choose the {'options' if multi else 'option'} the candidate would truthfully pick based only on the facts. "
                   "Prefer the most accurate option; if the facts don't show an experience, pick the option that says so. "
+                  "Read the facts for context: education, graduation date, degree, skills and 'about_me' answer most "
+                  "school, test-score and interest questions. For willingness or flexibility questions (travel, schedule, "
+                  "work arrangement, overtime, start date) the candidate is flexible: pick the agreeable option unless a "
+                  "fact says otherwise. "
                   "Use NO_ANSWER only if no option can be chosen truthfully. Reply with JSON {\"choice\": ...}.")
         out = self.call(prompt, max_tokens=300, effort="low", schema=schema)
         try:
@@ -473,6 +483,48 @@ class LLM:
             c = [x for x in (c or []) if x in opts]
             return c or None
         return c if c in opts else None
+
+    def legal_answer(self, fld: Field, ctx: JobContext, p: Profile):
+        """Eligibility questions (work authorization, citizenship, sponsorship, residency, export rules) answered
+        only when the answer follows directly from the candidate's confirmed facts; otherwise None."""
+        confirmed = {k: v for k, v in {
+            "us_citizen": p.us_citizen, "authorized_to_work_in_us": p.authorized_us,
+            "needs_sponsorship_now": p.sponsorship_now, "needs_sponsorship_in_future": p.sponsorship_future,
+            "over_18": p.over_18, "willing_to_relocate_to_nyc": p.willing_to_relocate_nyc,
+            "home": ", ".join(x for x in (p.city, p.state, p.country) if x),
+        }.items() if v not in (None, "")}
+        for k, d in (p.disclosures or {}).items():
+            if isinstance(d, dict) and d.get("confirmed"):
+                confirmed[d.get("question") or k] = d.get("answer")
+        opts = [o for o in fld.options if o and not o.lower().startswith(("select", "choose", "--"))][:60]
+        multi = fld.type == "checkbox_group"
+        if opts:
+            item = {"type": "string", "enum": opts + ["NO_ANSWER"]}
+            schema = {"type": "object", "additionalProperties": False, "required": ["answer"],
+                      "properties": {"answer": {"type": "array", "items": item} if multi else item}}
+        else:
+            schema = {"type": "object", "additionalProperties": False, "required": ["answer"],
+                      "properties": {"answer": {"type": "string"}}}
+        prompt = (f"<confirmed_facts>{json.dumps(confirmed, ensure_ascii=False)}</confirmed_facts>\n"
+                  f"Job: {ctx.title} at {ctx.company}, {ctx.location}\n"
+                  f"Application question: \"{fld.label}\" "
+                  f"{('(' + fld.description[:300] + ')') if fld.description else ''}\n"
+                  + (f"Options: {json.dumps(opts)}\n" if opts else "")
+                  + "Answer only if the answer follows directly and unambiguously from the confirmed facts, e.g. a "
+                  "U.S. citizen is authorized to work in the U.S., needs no visa, and a follow-up that starts 'if no' "
+                  "or applies only to other countries is not applicable. If the facts don't settle it, answer "
+                  "NO_ANSWER. Never guess. Reply with JSON {\"answer\": ...}.")
+        out = self.call(prompt, max_tokens=300, effort="low", schema=schema)
+        try:
+            a = json.loads(out or "{}").get("answer")
+        except json.JSONDecodeError:
+            return None
+        if multi:
+            a = [x for x in (a or []) if x in opts]
+            return a or None
+        if not a or a == "NO_ANSWER" or (opts and a not in opts):
+            return None
+        return a
 
     def fit_check(self, ctx: JobContext, p: Profile) -> Optional[dict]:
         """Is this an entry-level role this candidate's resume fits? {"apply": bool, "level": ..., "reason": ...}
