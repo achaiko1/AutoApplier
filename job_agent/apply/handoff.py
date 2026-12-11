@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
+from typing import Optional
 
 from ..models import JobStatus
 
@@ -79,6 +80,27 @@ def _run(pipeline, job_id: int) -> None:
             _RUNNING.discard(job_id)
 
 
+def _last_answers(pipeline, job_id: int) -> tuple[dict, Optional[tuple[str, str]]]:
+    """Answers the agent filled on earlier tries of this application (newest wins), and the cover letter
+    it attached, so Finish can replay them instead of working everything out again."""
+    import json
+    from ..config import data_dir
+    from ..profile.answers import norm_q
+    from ..tracking.sheets import app_id
+    out: dict = {}
+    for a in pipeline.db.q("SELECT fields FROM attempts WHERE job_id=? ORDER BY id", (job_id,)):
+        for f in json.loads(a["fields"] or "[]"):
+            v, src = f.get("value"), str(f.get("source") or "")
+            if not f.get("label") or v in (None, "", "[redacted]", "(hidden)", "checked", "unchecked"):
+                continue
+            if src.startswith(("resume", "cover", "file")) or src == "default:today":
+                continue
+            out[norm_q(f["label"])] = v
+    covers = sorted((data_dir() / "exports").glob(f"cover_letter_{app_id(job_id)}_*.pdf"),
+                    key=lambda p: p.stat().st_mtime)
+    return out, ((str(covers[-1]), "cover:ai") if covers else None)
+
+
 def _finish(pipeline, job_id: int) -> None:
     from ..accounts import Accounts
     from ..pipeline import form_url
@@ -94,6 +116,9 @@ def _finish(pipeline, job_id: int) -> None:
         return
     s = pipeline.settings
     prof = pipeline.store.profile()
+    # replay what the agent already filled on the last try: no AI calls, so the window fills in seconds
+    replay, cover = _last_answers(pipeline, job_id)
+    prof = prof.model_copy(update={"saved_answers": {**replay, **prof.saved_answers}})
     llm = LLM()
     use_ai = llm.configured and s.application_mode != "deterministic" and not llm.waiting()
     eng = AnswerEngine(prof, generator=llm.generate if use_ai else None,
@@ -109,6 +134,8 @@ def _finish(pipeline, job_id: int) -> None:
                        experience_years=prof.professional_experience_years,
                        accounts=Accounts(pipeline.db)) as w:
         w.handoff = True
+        if cover:
+            w.cover_override, w.cover_override_src = cover
         res = w.apply(url=form_url(r), ctx=ctx, live=False, on_submit_click=lambda: None,
                       shot_name=f"{app_id(job_id)}_finish", resume_override=override, job_id=job_id)
     learned = {q["label"]: q["answer"] for q in res.questions if q.get("label") and q.get("answer")}
