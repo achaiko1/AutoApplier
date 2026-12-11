@@ -16,8 +16,8 @@ freshness:
   - 24
   - 72
   - 168
-  max_age_days: 14
-  process_older: false
+  max_age_days: 365
+  process_older: true
   process_unknown_date: true
 seniority:
   max_required_years: 3
@@ -376,7 +376,7 @@ sources:
   google_jobs:
     enabled: true
     options:
-      max_pages: 2
+      max_pages: 1
   email_alerts:
     enabled: true
     options:

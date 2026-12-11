@@ -56,6 +56,7 @@ class GoogleJobs(Source):
     category = "general"
     homepage = "https://serpapi.com/google-jobs-api"
     requires_env = ("SERPAPI_API_KEY",)
+    min_interval_minutes = 240  # ~6 runs a day of 8 searches: fits the daily search budget
     notes = ("Licensed search API over Google's job index, which includes LinkedIn/Indeed/ZipRecruiter/Glassdoor "
              "postings. Applies through the employer link from apply_options.")
 
@@ -66,7 +67,14 @@ class GoogleJobs(Source):
             "software developer", "backend engineer junior", "AI engineer", "machine learning engineer entry level",
             "quantitative developer", "data engineer junior", "full stack engineer"])
         locations = self.options.get("locations", ["New York, New York, United States", "New Jersey, United States"])
-        max_pages = int(self.options.get("max_pages", 2))
+        max_pages = int(self.options.get("max_pages", 1))
+        per_run = int(self.options.get("queries_per_run", 4))
+        if per_run and len(queries) > per_run:
+            # spread the daily search budget: a different slice of the queries every run
+            from datetime import datetime
+            k = (datetime.now().timetuple().tm_yday * 24 + datetime.now().hour) % len(queries)
+            queries = (queries[k:] + queries[:k])[:per_run]
+        chips = self.options.get("chips", "")  # e.g. "date_posted:week"; empty = any age (fresh ranked first)
         for q in queries:
             for loc in locations:
                 token = None
@@ -76,8 +84,9 @@ class GoogleJobs(Source):
                         log.warning("SerpApi daily search budget reached")
                         return
                     record_serp()
-                    params = {"engine": "google_jobs", "q": q, "location": loc, "api_key": key, "hl": "en",
-                              "chips": "date_posted:3days"}
+                    params = {"engine": "google_jobs", "q": q, "location": loc, "api_key": key, "hl": "en"}
+                    if chips:
+                        params["chips"] = chips
                     if token:
                         params["next_page_token"] = token
                     data = self.ctx.http.get_json("https://serpapi.com/search.json", params=params)

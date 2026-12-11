@@ -271,7 +271,7 @@ class Workday(_BoardSource):
         tenant, wd, site = workday_parts(slug)
         host = f"https://{tenant}.{wd}.myworkdayjobs.com"
         api = f"{host}/wday/cxs/{tenant}/{site}"
-        max_age = int(self.options.get("max_age_days", 14))
+        max_age = int(self.options.get("max_age_days", getattr(self.ctx, "max_age_days", 365) or 365))
         seen: set[str] = set()
         for q in self.options.get("queries", ["software engineer", "software developer", "engineer"]):
             for page in range(int(self.options.get("max_pages", 5))):

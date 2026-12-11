@@ -18,6 +18,8 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
+import re
 import sys
 from pathlib import Path
 
@@ -143,6 +145,26 @@ def cmd_diagnose() -> None:
     print("\n== Last 15 agent events ==")
     for r in c.execute("SELECT ts, level, kind, message FROM events ORDER BY id DESC LIMIT 15"):
         print(f"  {ago(r['ts'])} [{r['level']}/{r['kind']}] {(r['message'] or '')[:150]}")
+    print("\n== Sources (last run) ==")
+    print(f"  SerpApi key loaded: {'yes' if os.environ.get('SERPAPI_API_KEY') else 'NO (add SERPAPI_API_KEY to .env)'}")
+    for r in c.execute("SELECT s.source, s.started_at, s.found, s.new, s.error FROM source_runs s JOIN "
+                       "(SELECT source, max(id) id FROM source_runs GROUP BY source) m ON m.id=s.id ORDER BY s.source"):
+        print(f"  {r['source']}: {ago(r['started_at'])}, {r['found']} found, {r['new']} new"
+              + (f", error: {r['error'][:80]}" if r['error'] else ""))
+    try:
+        last = _json.loads((c.execute("SELECT value FROM state WHERE key='last_cycle'").fetchone() or ["{}"])[0])
+        for sid, v in ((last.get("summary") or {}).get("discover") or {}).items():
+            if isinstance(v, dict) and v.get("skipped"):
+                print(f"  {sid}: skipped ({v['skipped']})")
+    except Exception:
+        pass
+    print("\n== Why postings were rejected (top 12) ==")
+    rc = Counter()
+    for r in c.execute("SELECT blocker FROM jobs WHERE status='REJECTED' AND duplicate_of IS NULL"):
+        for part in (r[0] or "other").split("; "):
+            rc[re.sub(r"\d+", "N", part.split(":")[0])[:70]] += 1
+    for k, n in rc.most_common(12):
+        print(f"  {n} x {k}")
     for f in ("update.drain", "logs/update.lock"):
         if (data_dir() / f).exists():
             print(f"\nnote: {f} exists (an update is in progress or was interrupted)")

@@ -47,7 +47,7 @@ def form_url(r) -> str:
 
 
 # bump when qualification logic changes, so queued jobs are re-checked after an update
-RULES_VERSION = 7
+RULES_VERSION = 8
 
 
 def _words(t: str) -> set[str]:
@@ -347,11 +347,11 @@ class Pipeline:
         return self.db.q(
             """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL""" + gate + """ ORDER BY
                CASE WHEN COALESCE(attempts, 0) > 0 THEN 1 ELSE 0 END,""" + tier_case(m.tiers) + """,
+               CASE WHEN posted_at IS NULL THEN 2
+                    WHEN posted_at >= ? THEN 0 WHEN posted_at >= ? THEN 1 WHEN posted_at >= ? THEN 2 ELSE 3 END,
                CASE WHEN COALESCE(json_extract(score_detail,'$.components.min_years'), 0) < 1 THEN 0
                     WHEN json_extract(score_detail,'$.components.min_years') <= 2 THEN 1 ELSE 2 END,
                COALESCE(json_extract(score_detail,'$.area_rank'), geo_priority * 10, 99),
-               CASE WHEN posted_at IS NULL THEN 9
-                    WHEN posted_at >= ? THEN 0 WHEN posted_at >= ? THEN 1 WHEN posted_at >= ? THEN 2 ELSE 3 END,
                COALESCE(match_score, 0) DESC, score DESC LIMIT ?""",
             (*gargs, iso(utcnow() - timedelta(hours=tiers[0])), iso(utcnow() - timedelta(hours=tiers[1])),
              iso(utcnow() - timedelta(hours=tiers[2])), limit))
@@ -856,6 +856,19 @@ class Pipeline:
                           "'%security clearance required%' AND duplicate_of IS NULL") or 0
             self.db.log("qualify", f"clearance eligibility changed: re-checking {n} postings")
             self.db.set_state("clearance_eligible_seen", ce_now)
+        if not self.db.get_state("age_is_order_only", False):
+            st = self.store.settings()  # posting age orders the queue, it never filters (user, 2026-12-11)
+            st.freshness.max_age_days = 365
+            st.freshness.process_older = True
+            st.freshness.tiers_hours = [24, 168, 720]
+            g = st.sources.get("google_jobs")
+            if g is not None and g.options.get("max_pages", 1) > 1:
+                g.options["max_pages"] = 1
+            self.store.save_settings(st)
+            last = self.db.get_state("source_last_run", {})
+            last.pop("workday", None)  # fetch older Workday postings on the next scan
+            self.db.set_state("source_last_run", last)
+            self.db.set_state("age_is_order_only", True)
         if not self.db.get_state("tiers_to_30", False):
             st = self.store.settings()
             if st.match.min_apply >= 40:  # bulk: keep stepping down past 50 when the queue runs dry (2026-12-11)
