@@ -46,7 +46,7 @@ def form_url(r) -> str:
 
 
 # bump when qualification logic changes, so queued jobs are re-checked after an update
-RULES_VERSION = 5
+RULES_VERSION = 6
 
 
 def _words(t: str) -> set[str]:
@@ -677,6 +677,11 @@ class Pipeline:
                 st.match.min_apply = 80
                 self.store.save_settings(st)
             self.db.set_state("min_apply_80", True)
+        if not self.db.get_state("older_postings_ok", False):
+            st = self.store.settings()
+            st.freshness.process_older = True  # older postings are kept, ranked after fresh ones (user, 2026-12-10)
+            self.store.save_settings(st)
+            self.db.set_state("older_postings_ok", True)
         if not self.db.get_state("tiers_to_50", False):
             st = self.store.settings()
             if st.match.min_apply >= 65:  # the user wants bulk: keep stepping down to 50 when the queue runs dry

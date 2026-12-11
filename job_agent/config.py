@@ -105,7 +105,7 @@ class ScoringWeights(BaseModel):
 class FreshnessSettings(BaseModel):
     tiers_hours: list[int] = Field(default_factory=lambda: [24, 72, 168])
     max_age_days: int = 14
-    process_older: bool = False
+    process_older: bool = True  # older postings are not rejected, just ranked after fresher ones
     process_unknown_date: bool = True
 
 

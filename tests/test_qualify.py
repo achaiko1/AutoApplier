@@ -132,7 +132,9 @@ def test_workday_urls_and_locations():
 def test_evergreen_posting_on_employer_board_not_age_rejected(geo, profile):
     from datetime import datetime, timedelta, timezone
     from job_agent.qualify.scoring import Qualifier
-    q = Qualifier(Settings(), profile, geo)
+    st = Settings()
+    st.freshness.process_older = False
+    q = Qualifier(st, profile, geo)
     old = datetime.now(timezone.utc) - timedelta(days=400)
     kw = dict(title="Software Engineer, New Grad", description="Entry level role. C++ and Python.",
               location="New York, NY", workplace_type="onsite", employment_type="Full-time", posted_at=old)
