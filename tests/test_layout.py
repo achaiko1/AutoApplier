@@ -51,3 +51,22 @@ def test_rewrite_that_changes_line_count_is_refused(tmp_path):
     assert plan(lay, BULLET + " " + BULLET, BULLET) is None  # would push the page down
     assert plan(lay, "Built a C++ service.", BULLET) is None  # would leave a blank line
     assert plan(lay, BULLET, BULLET) is None  # no change: no edit
+
+
+def test_upload_copy_has_plain_name(tmp_path):
+    from job_agent.apply.pdf import upload_copy
+    src = _resume(tmp_path / "APP-000123_Candidate_Acme_tailored-llm.pdf")
+    a = upload_copy(src, "Test", "Candidate")
+    b = upload_copy(tmp_path / "r.pdf" if (tmp_path / "r.pdf").exists() else src, "Test", "Candidate")
+    assert a.name == "Test_Candidate_Resume.pdf" and a.read_bytes() == src.read_bytes() and a != b
+    assert upload_copy(src.rename(tmp_path / "cover_letter_x.pdf"), "Test", "Candidate").name == "Test_Candidate_Cover_Letter.pdf"
+
+
+def test_edited_pdf_keeps_only_original_properties(tmp_path):
+    from pypdf import PdfReader
+    src = _resume(tmp_path / "r.pdf")
+    lay = parse(src)
+    e = plan(lay, BULLET.replace("with low latency", "at low latency").replace("distributes quotes", "distributes market quotes"), BULLET)
+    out = apply(lay, [e], tmp_path / "o.pdf")
+    meta = PdfReader(str(out)).metadata or {}
+    assert not any("pypdf" in str(v).lower() for v in meta.values())

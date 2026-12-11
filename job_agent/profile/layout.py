@@ -382,6 +382,17 @@ def apply(layout: Layout, edits: list[Edit], out: Path) -> Path:
     new = DecodedStreamObject()
     new.set_data(b"q\n" + body + b"\nQ\n" + "\n".join(ops).encode("latin-1", "replace"))
     page[NameObject("/Contents")] = writer._add_object(new)
+    # keep the original document's properties (title, author, the program that made it); add nothing of ours
+    meta = {k: v for k, v in (reader.metadata or {}).items() if isinstance(k, str)}
+    if meta:
+        writer.add_metadata(meta)
+    try:
+        info = writer._info.get_object()
+        for k in list(info.keys()):
+            if k not in meta:
+                del info[k]
+    except Exception:
+        pass
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "wb") as fh:
         writer.write(fh)

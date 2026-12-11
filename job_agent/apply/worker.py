@@ -524,7 +524,9 @@ class BrowserWorker:
             return []
 
     def _set_file(self, page, f: Field, path: Path) -> None:
-        page.locator(f'[data-ja="{f.key}"]').first.set_input_files(str(path))
+        from .pdf import upload_copy
+        clean = upload_copy(path, self.profile.first_name, self.profile.last_name)
+        page.locator(f'[data-ja="{f.key}"]').first.set_input_files(str(clean))
         page.wait_for_timeout(1500)
 
     def _cover_letter_file(self, ctx: JobContext, name: str, allow_ai: bool = True) -> Optional[Path]:

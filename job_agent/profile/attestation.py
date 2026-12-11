@@ -233,8 +233,10 @@ def answer_attestation(label: str, description: str, options: list[str], mode: s
         return True
 
     if "disclosure" in kinds:  # a question, not a promise: answer what actually happened
+        if ai_used:  # the candidate answers this one personally (Needs you); the agent never answers it for them
+            return None, "the form asks about AI use: answer it yourself"
         if options and all(YES.search(o) or NO.search(o) for o in options):
-            return choose_option(options, ai_used), "disclosed actual AI use" if ai_used else "no AI used for this application"
+            return choose_option(options, False), "no AI used for this application"
         return None, "AI-use question needs the candidate's own wording"
     if "no_automation" in kinds:
         return None, "statement says the application is completed without automated tools"

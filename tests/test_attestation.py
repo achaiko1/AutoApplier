@@ -43,10 +43,11 @@ def test_never_certify_falsely():
     assert v is None
 
 
-def test_disclosure_answers_what_happened():
+def test_disclosure_goes_to_candidate_when_ai_was_used():
     c = analyze("", "x")
-    assert answer_attestation("Did you use AI tools to help write your application?", "", ["Yes", "No"], "assisted",
-                              {AI_GENERATED: 1}, c)[0] == "Yes"
+    v, why = answer_attestation("Did you use AI tools to help write your application?", "", ["Yes", "No"], "assisted",
+                                {AI_GENERATED: 1}, c)
+    assert v is None and "yourself" in why
     assert answer_attestation("Did you use AI tools to help write your application?", "", ["Yes", "No"], "deterministic",
                               {CANDIDATE: 5}, c)[0] == "No"
 

@@ -367,8 +367,9 @@ class WorkdayFlow:
             up = page.locator("input[type=file]").first
             already = page.locator("[data-automation-id=file-upload-successful], [data-automation-id=file-upload-item]")
             if up.count() and not already.count():
-                up.set_input_files(str(self.resume_path))
-                self.filled.append({"label": "Resume", "value": self.resume_path.name, "source": "resume"})
+                from .pdf import upload_copy
+                up.set_input_files(str(upload_copy(self.resume_path, self.w.profile.first_name, self.w.profile.last_name)))
+                self.filled.append({"label": "Resume", "value": f"{self.w.profile.first_name}_{self.w.profile.last_name}_Resume.pdf", "source": "resume"})
                 self._settle(4000)  # Workday parses the resume and may prefill history
         except Exception as e:
             log.info("workday resume upload: %s", e)

@@ -129,3 +129,21 @@ def text_to_pdf(text: str, path: Path, font_size: int = 11) -> Path:
             continue
         d.para(para, size=font_size, gap=1.35)
     return d.save(path)
+
+
+def upload_copy(path: Path, first: str, last: str) -> Path:
+    """A copy of `path` under the plain name an employer sees, e.g. Jane_Doe_Resume.pdf: no ids, dates,
+    company names or tool names. Each call gets its own folder, so parallel applications never collide."""
+    import re
+    import shutil
+    import tempfile
+    kind = "Cover_Letter" if "cover" in path.name.lower() else "Resume"
+    who = "_".join(x for x in (re.sub(r"[^A-Za-z-]", "", first or ""), re.sub(r"[^A-Za-z-]", "", last or "")) if x)
+    name = f"{who}_{kind}{path.suffix.lower() or '.pdf'}" if who else f"{kind}{path.suffix.lower() or '.pdf'}"
+    from ..config import data_dir
+    root = data_dir() / "uploads"
+    root.mkdir(parents=True, exist_ok=True)
+    d = Path(tempfile.mkdtemp(dir=root))
+    out = d / name
+    shutil.copyfile(path, out)
+    return out
