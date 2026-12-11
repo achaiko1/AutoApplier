@@ -395,7 +395,7 @@ api_budget:
   anthropic_daily_usd: 1.0     # hard cap; only used when llm.backend is api
   anthropic_monthly_usd: 15.0
   serpapi_daily_searches: 40
-  max_llm_calls_per_application: 15
+  max_llm_calls_per_application: 60
 # AI writing (resume rewording, cover letters, open questions).
 #   none        - free; rule-based tailoring, grounded template cover letters, odd questions -> exception queue
 #   claude_code - your own Claude subscription through the Claude Code CLI (`claude` must be signed in);
