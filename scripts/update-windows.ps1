@@ -21,7 +21,14 @@ function RunGit { & git.exe @args 2>&1 | Out-String }
 
 # one update at a time
 $Lock = Join-Path $LogDir "update.lock"
-if ((Test-Path $Lock) -and ((Get-Item $Lock).LastWriteTime -gt (Get-Date).AddMinutes(-60))) { Say "another update is running"; exit 0 }
+if (Test-Path $Lock) {
+  $lockPid = 0; [int]::TryParse(((Get-Content $Lock -ErrorAction SilentlyContinue) | Select-Object -First 1), [ref]$lockPid) | Out-Null
+  $alive = $lockPid -and (Get-Process -Id $lockPid -ErrorAction SilentlyContinue)
+  $fresh = (Get-Item $Lock).LastWriteTime -gt (Get-Date).AddMinutes(-20)
+  if ($alive -and $fresh) { Say "another update is running (process $lockPid); it finishes within about 10 minutes"; exit 0 }
+  Say "removing a stale update lock"
+  Remove-Item -Path $Lock -ErrorAction SilentlyContinue
+}
 Set-Content -Path $Lock -Value $PID
 
 try {
@@ -34,10 +41,10 @@ try {
     Say "local code changes found; not updating automatically (run: git status)"; exit 1
   }
 
-  # ask the agent to start no new applications, then wait (up to 30 min) for the ones in progress to finish
+  # ask the agent to start no new applications, then wait (up to 8 min) for the ones in progress to finish
   $Drain = Join-Path $Root "data\update.drain"
   Set-Content -Path $Drain -Value (Get-Date -Format o)
-  for ($i = 0; $i -lt 60; $i++) {
+  for ($i = 0; $i -lt 16; $i++) {  # at most 8 minutes: then restart anyway (unfinished tries are retried)
     & $VPy -m job_agent idle | Out-Null
     if ($LASTEXITCODE -eq 0) { break }
     Start-Sleep -Seconds 30
