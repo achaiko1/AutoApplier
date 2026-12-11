@@ -30,6 +30,7 @@ class _BoardSource(Source):
         return [c for c in self.ctx.store.companies().get(self.ats_name, []) or [] if c.get("enabled", True)]
 
     COOLDOWN_HOURS = 3
+    own_host = False  # True when every board has its own host (Workday), so a 429 is about that board alone
 
     def _cooldowns(self) -> dict:
         try:
@@ -60,7 +61,7 @@ class _BoardSource(Source):
                 ok += 1
             except RateLimited as e:
                 limited += 1
-                if e.cooling:  # a shared host resting from another board's 429: just skip this run
+                if e.cooling or not self.own_host:  # shared API (one host for every company): skip it this run only
                     continue
                 log.info("%s board %s is rate limiting; skipping it for %dh", self.ats_name, b.get("slug"),
                          self.COOLDOWN_HOURS)
@@ -294,6 +295,7 @@ class Workday(_BoardSource):
     id = "workday"
     name = "Workday career sites"
     ats_name = "workday"
+    own_host = True
     homepage = "https://www.workday.com"
     notes = ("The JSON the employer's own Workday career site uses (no key). Registry slug: tenant/wdN/Site, "
              "e.g. salesforce/wd12/External_Career_Site. Applying needs a candidate account, which the app creates "

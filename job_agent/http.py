@@ -12,8 +12,8 @@ import httpx
 
 USER_AGENT = "job-agent/0.1 (personal job search assistant; respectful polling)"
 
-COOLDOWN_429 = 15 * 60  # a host that rate limits us twice is left alone this long (seconds)
-MAX_429_WAIT = 5.0  # never sit longer than this on one 429
+COOLDOWN_429 = 60.0  # after a 429 a host rests this long (seconds; up to 120 if it asks for longer)
+MAX_429_WAIT = 5.0  # a short retry-after is simply waited out once
 
 
 class RateLimited(httpx.HTTPStatusError):
@@ -29,12 +29,13 @@ class Http:
         self._last: dict[str, float] = {}
         self._lock = threading.Lock()
         self._cool: dict[str, float] = {}  # host -> monotonic time it may be asked again
+        self._slow: dict[str, float] = {}  # host -> gap multiplier after it rate limited us
         self.client = httpx.Client(timeout=timeout, follow_redirects=True,
                                    headers={"User-Agent": USER_AGENT, "Accept": "application/json, */*"})
 
     def _wait(self, url: str, min_gap: float | None = None) -> None:
         host = urlparse(url).netloc
-        gap = self.min_gap if min_gap is None else min_gap
+        gap = (self.min_gap if min_gap is None else min_gap) * self._slow.get(host, 1.0)
         with self._lock:
             now = time.monotonic()
             wait = self._last.get(host, 0) + gap - now
@@ -50,10 +51,16 @@ class Http:
         last_exc: Exception | None = None
         host = urlparse(url).netloc
         req = httpx.Request(method, url)
-        if self.cooling(url):
-            e = RateLimited(f"HTTP 429 (cooling down {host})", request=req, response=httpx.Response(429, request=req))
-            e.cooling = True
-            raise e
+        left = self._cool.get(host, 0) - time.monotonic()
+        if left > 0:
+            # A shared API (Greenhouse, Lever, ...) asked for a short rest: wait it out instead of failing
+            # every remaining board. A longer rest means skipping this request.
+            if left <= 120:
+                time.sleep(left)
+            else:
+                e = RateLimited(f"HTTP 429 (cooling down {host})", request=req, response=httpx.Response(429, request=req))
+                e.cooling = True
+                raise e
         for i in range(retries):
             self._wait(url, min_gap)
             try:
@@ -65,7 +72,9 @@ class Http:
                     if i == 0 and wait <= MAX_429_WAIT and retries > 1:
                         time.sleep(wait)
                         continue
-                    self._cool[host] = time.monotonic() + max(COOLDOWN_429, min(wait, 3600))
+                    with self._lock:
+                        self._slow[host] = min(self._slow.get(host, 1.0) * 2, 8.0)  # ask this host less often
+                        self._cool[host] = time.monotonic() + min(max(COOLDOWN_429, wait), 120)
                     raise RateLimited(f"HTTP 429 from {host}", request=r.request, response=r)
                 if r.status_code in (500, 502, 503, 504):
                     ra = r.headers.get("retry-after")
