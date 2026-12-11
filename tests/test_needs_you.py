@@ -200,3 +200,9 @@ def test_ethnicities_plural_is_eeo(profile):
     r = res(p, "Please select up to 2 ethnicities that you most closely identify with.", type="checkbox_group",
             options=["White", "Asian", "Black"])
     assert r.value == ["White"]
+
+
+def test_salary_open_when_not_set(profile):
+    p = profile.model_copy(update={"salary_expectation": None})
+    assert res(p, "What are your salary expectations?").value.startswith("Flexible")
+    assert isinstance(res(p, "What is your current salary?"), Unresolved)
