@@ -47,6 +47,14 @@ AUTH_RE = re.compile(r"invalid api key|not logged in|please run /login|authentic
                      r"oauth token|credit balance", re.I)
 
 
+def _reset_for(blob: str, default_minutes: int) -> datetime:
+    """A busy server ('overloaded', 'rate limit' without a usage cap) clears in minutes, not an hour."""
+    if not re.search(r"usage limit|limit reached|hit your .*limit|out of (?:extra )?usage|session limit|"
+                     r"weekly limit|5-hour limit", blob, re.I):
+        return datetime.now(timezone.utc) + timedelta(minutes=3)
+    return parse_reset(blob, default_minutes)
+
+
 # ------------------------------------------------------------------ limit / cooldown state
 def _state_path(name: str = "claude"):
     return data_dir() / ("llm_limit.json" if name == "claude" else f"llm_limit_{name}.json")
@@ -226,7 +234,7 @@ class _CliBackend:
         is_error = bool(data.get("is_error")) or cp.returncode != 0
         if is_error or (text and LIMIT_RE.search(text) and len(text) < 400):
             if LIMIT_RE.search(blob):
-                raise _Limited(blob, parse_reset(blob, self.cfg.default_wait_minutes))
+                raise _Limited(blob, _reset_for(blob, self.cfg.default_wait_minutes))
             if AUTH_RE.search(blob):
                 raise _Limited("Claude Code is not signed in: run `claude` once and log in with your "
                                "Claude account. " + blob[:200], datetime.now(timezone.utc) + timedelta(minutes=30))
@@ -290,7 +298,7 @@ class _CodexBackend:
         blob = " ".join(x for x in (cp.stderr, cp.stdout) if x)
         if cp.returncode != 0 or not text:
             if LIMIT_RE.search(blob):
-                raise _Limited(blob[-600:], parse_reset(blob, self.cfg.default_wait_minutes))
+                raise _Limited(blob[-600:], _reset_for(blob, self.cfg.default_wait_minutes))
             if re.search(r"not logged in|login|sign in|unauthori[sz]ed|401", blob, re.I):
                 raise _Limited("Codex CLI is not signed in: run `codex login` and sign in with ChatGPT. " + blob[-200:],
                                datetime.now(timezone.utc) + timedelta(minutes=30))
