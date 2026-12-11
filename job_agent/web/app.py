@@ -44,8 +44,10 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
             raise HTTPException(401, "unauthorized")
 
     @app.get("/", response_class=HTMLResponse)
-    def index() -> str:
-        return (STATIC / "index.html").read_text(encoding="utf-8")
+    def index() -> HTMLResponse:
+        # no-store: after an automatic update the browser must load the new page, not a cached copy
+        return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8"),
+                            headers={"Cache-Control": "no-store, max-age=0"})
 
     # ---------------------------------------------------------------- status & control
     @app.get("/api/status", dependencies=[Depends(auth)])
