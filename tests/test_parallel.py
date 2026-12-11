@@ -390,3 +390,43 @@ def test_health_flags_a_frozen_agent(profile):
     from job_agent.models import utcnow
     p.db.set_state("watchdog", {"at": iso(utcnow())})
     assert health(p)[0] == 0
+
+
+def test_no_browser_opens_while_the_queue_is_empty(profile, monkeypatch):
+    import job_agent.apply.worker as wmod
+    import job_agent.pipeline as pmod
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB
+    from job_agent.pipeline import Pipeline
+
+    opened = {"n": 0}
+
+    class CountingWorker:
+        def __init__(self, *a, **k):
+            self.workday_review_first = 0
+
+        def __enter__(self):
+            opened["n"] += 1
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(wmod, "BrowserWorker", CountingWorker)
+    monkeypatch.setattr(pmod.time, "sleep", lambda s: None)
+    store = ConfigStore()
+    store.save_profile(profile)
+    s = store.settings()
+    s.llm.backend = "none"
+    s.rate_limits.parallel_workers = 4
+    s.match.enabled = False
+    store.save_settings(s)
+    p = Pipeline(store=store, db=DB())
+    left = {"n": 40}
+
+    def keep():
+        left["n"] -= 1
+        return left["n"] > 0
+
+    p.run_applications(20, live=False, keep_going=keep)
+    assert opened["n"] == 0

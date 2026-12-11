@@ -728,7 +728,7 @@ class Pipeline:
                         return pending.pop(i)
                 if keep_going():
                     refill()  # nothing here can start now: look further down the queue (at most every 20 s)
-                if not pending and keep_going() and not busy_companies and time.time() - qualify_at[0] > 120:
+                if not pending and keep_going() and not busy_companies and time.time() - qualify_at[0] > 900:
                     qualify_at[0] = time.time()
                     return "qualify"  # the queue is dry: score found postings now instead of waiting for a scan
                 if not pending and keep_going():
@@ -745,54 +745,77 @@ class Pipeline:
                 log.warning("apply worker %s restarting after a crash (restart %d)", n, life + 1)
 
         def _run_worker(n: int) -> bool:
+            """A browser opens only when there is a job for it, and closes after 3 idle minutes, so an
+            empty queue costs no browser windows, memory or CPU."""
             llm_w = llm if n == 0 else LLM()
+            cm = worker = None
+            idle_since = time.time()
+
+            def close() -> None:
+                nonlocal cm, worker
+                if cm is not None:
+                    try:
+                        cm.__exit__(None, None, None)
+                    except Exception:
+                        log.debug("browser close failed", exc_info=True)
+                cm = worker = None
+
             try:
-                with make_worker(llm_w) as worker:
-                    while True:
-                        r = take()
-                        if r is None:
-                            return True
-                        if r == "wait":
-                            time.sleep(5 if not pending else 2)
-                            continue
-                        if r == "qualify":
-                            if qualify_lock.acquire(blocking=False):
-                                try:
-                                    q = self.qualify(limit=1500)
-                                    if q.get("qualified"):
-                                        self.db.log("apply", f"queue was empty: qualified {q['qualified']} found postings")
-                                    with lock:
-                                        last_refill[0] = 0
-                                        refill()
-                                except Exception as e:
-                                    log.warning("on-demand qualify failed: %s", e)
-                                finally:
-                                    qualify_lock.release()
-                            continue
-                        claimed: list = []
-                        try:
-                            from .mailbox import set_active
-                            set_active(r["company"])
-                            res = apply_one(r, worker, llm_w, claimed)
-                        except Exception as e:
-                            log.exception("application failed: %s", r["id"])
-                            self.db.log("apply", f"{app_id(r['id'])} {r['company']}: error {e}", "warning", job_id=r["id"])
-                            res = "next"
-                        finally:
-                            from .mailbox import set_active
-                            set_active(None)
-                            for jid in claimed:
-                                try:
-                                    self.db.release(jid)
-                                except Exception:
-                                    log.warning("could not release claim on %s", jid)
-                            with lock:
-                                busy_companies.discard((r["company"] or "").lower())
-                                if r["ats"]:
-                                    busy_ats[r["ats"]] = max(0, busy_ats.get(r["ats"], 1) - 1)
-                        if res == "stop":
-                            stop.set()
-                            return True
+                while True:
+                    r = take()
+                    if r is None:
+                        return True
+                    if r == "wait":
+                        if worker is not None and time.time() - idle_since > 180:
+                            close()  # nothing to do for a while: give the memory back
+                        time.sleep(5 if not pending else 2)
+                        continue
+                    if r == "qualify":
+                        if qualify_lock.acquire(blocking=False):
+                            try:
+                                q = self.qualify(limit=300)
+                                if q.get("qualified"):
+                                    self.db.log("apply", f"queue was empty: qualified {q['qualified']} found postings")
+                                with lock:
+                                    last_refill[0] = 0
+                                    refill()
+                            except Exception as e:
+                                log.warning("on-demand qualify failed: %s", e)
+                            finally:
+                                qualify_lock.release()
+                        continue
+                    claimed: list = []
+                    try:
+                        if worker is None:
+                            cm = make_worker(llm_w)
+                            worker = cm.__enter__()
+                        from .mailbox import set_active
+                        set_active(r["company"])
+                        res = apply_one(r, worker, llm_w, claimed)
+                    except Exception as e:
+                        log.exception("application failed: %s", r["id"])
+                        self.db.log("apply", f"{app_id(r['id'])} {r['company']}: error {e}", "warning", job_id=r["id"])
+                        if worker is None:
+                            raise  # the browser would not open: let the restart logic handle it
+                        res = "next"
+                    finally:
+                        from .mailbox import set_active
+                        set_active(None)
+                        for jid in claimed:
+                            try:
+                                self.db.release(jid)
+                            except Exception:
+                                log.warning("could not release claim on %s", jid)
+                        with lock:
+                            busy_companies.discard((r["company"] or "").lower())
+                            if r["ats"]:
+                                busy_ats[r["ats"]] = max(0, busy_ats.get(r["ats"], 1) - 1)
+                            if worker is None:
+                                pending.insert(0, r)  # the browser never opened: the job goes back for the next one
+                    idle_since = time.time()
+                    if res == "stop":
+                        stop.set()
+                        return True
             except Exception as e:
                 import traceback
                 log.exception("apply worker %s crashed", n)
@@ -801,6 +824,8 @@ class Pipeline:
                 with lock:
                     out.setdefault("errors", []).append(f"{type(e).__name__}: {str(e)[:160]}{where}")
                 return False
+            finally:
+                close()
             return True
 
         n_workers = max(1, int(s.rate_limits.parallel_workers or 1) if keep_going() else
@@ -1229,6 +1254,12 @@ class Pipeline:
                 st.rate_limits.parallel_workers = 16
                 self.store.save_settings(st)
             self.db.set_state("browsers_16", True)
+        if not self.db.get_state("browsers_6", False):
+            st = self.store.settings()  # 16 browsers overloaded the user's PC (2026-12-11): 6 at once
+            if st.rate_limits.parallel_workers > 6:
+                st.rate_limits.parallel_workers = 6
+                self.store.save_settings(st)
+            self.db.set_state("browsers_6", True)
         if not self.db.get_state("ai_calls_60", False):
             st = self.store.settings()  # long forms ran out of AI calls (15) and sent the rest to Needs you
             if st.api_budget.max_llm_calls_per_application < 60:
