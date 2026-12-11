@@ -44,9 +44,11 @@ try {
   # ask the agent to start no new applications, then wait (up to 8 min) for the ones in progress to finish
   $Drain = Join-Path $Root "data\update.drain"
   Set-Content -Path $Drain -Value (Get-Date -Format o)
+  Say "waiting for browsers to finish their current applications (up to 8 minutes)"
   for ($i = 0; $i -lt 16; $i++) {  # at most 8 minutes: then restart anyway (unfinished tries are retried)
     & $VPy -m job_agent idle | Out-Null
     if ($LASTEXITCODE -eq 0) { break }
+    Write-Host ("  still applying, waited {0} s" -f (($i + 1) * 30))
     Start-Sleep -Seconds 30
   }
 
@@ -63,6 +65,7 @@ try {
   & $VPy -m pip show pytest 2>&1 | Out-Null
   if ($LASTEXITCODE -ne 0) { & $VPy -m pip install --quiet --disable-pip-version-check pytest 2>&1 | Out-Null }
 
+  Say "running checks before restarting"
   $tests = & $VPy -m pytest -q -x --no-header -p no:cacheprovider 2>&1 | Out-String
   if ($LASTEXITCODE -ne 0) { Say ($tests.Trim().Split("`n") | Select-Object -Last 3 | Out-String); throw "tests failed" }
 
