@@ -137,7 +137,8 @@ def upload_copy(path: Path, first: str, last: str) -> Path:
     import re
     import shutil
     import tempfile
-    kind = "Cover_Letter" if "cover" in path.name.lower() else "Resume"
+    low = path.name.lower()
+    kind = "Cover_Letter" if "cover" in low else ("Transcript" if "transcript" in low else "Resume")
     who = "_".join(x for x in (re.sub(r"[^A-Za-z-]", "", first or ""), re.sub(r"[^A-Za-z-]", "", last or "")) if x)
     name = f"{who}_{kind}{path.suffix.lower() or '.pdf'}" if who else f"{kind}{path.suffix.lower() or '.pdf'}"
     from ..config import data_dir
