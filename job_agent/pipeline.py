@@ -1254,12 +1254,6 @@ class Pipeline:
                 st.rate_limits.parallel_workers = 16
                 self.store.save_settings(st)
             self.db.set_state("browsers_16", True)
-        if not self.db.get_state("browsers_6", False):
-            st = self.store.settings()  # 16 browsers overloaded the user's PC (2026-12-11): 6 at once
-            if st.rate_limits.parallel_workers > 6:
-                st.rate_limits.parallel_workers = 6
-                self.store.save_settings(st)
-            self.db.set_state("browsers_6", True)
         if not self.db.get_state("ai_calls_60", False):
             st = self.store.settings()  # long forms ran out of AI calls (15) and sent the rest to Needs you
             if st.api_budget.max_llm_calls_per_application < 60:
