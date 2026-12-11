@@ -314,3 +314,79 @@ def test_finish_replays_last_answers(profile, monkeypatch):
         {"label": "Resume", "value": "First_Last_Resume.pdf", "source": "resume:original"}]), aid))
     answers, cover = _last_answers(p, j)
     assert answers == {"why acme": "Because of the trading systems work."} and cover is None
+
+
+def test_crashed_browser_restarts_and_keeps_applying(profile, monkeypatch):
+    """A browser that crashes on start-up is replaced; the run still sends everything."""
+    import job_agent.apply.worker as wmod
+    import job_agent.pipeline as pmod
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB
+    from job_agent.models import JobStatus
+    from job_agent.pipeline import Pipeline
+
+    starts = {"n": 0}
+
+    class FlakyWorker:
+        def __init__(self, *a, **k):
+            self.workday_review_first = 0
+
+        def __enter__(self):
+            starts["n"] += 1
+            if starts["n"] == 1:
+                raise IndexError("list index out of range")
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def apply(self, **k):
+            return ApplyResult(JobStatus.DRY_RUN_OK, "ok")
+
+    monkeypatch.setattr(wmod, "BrowserWorker", FlakyWorker)
+    monkeypatch.setattr(pmod.time, "sleep", lambda s: None)
+    store = ConfigStore()
+    store.save_profile(profile)
+    s = store.settings()
+    s.llm.backend = "none"
+    s.tailor_resume = False
+    s.rate_limits.parallel_workers = 1
+    s.match.enabled = False
+    store.save_settings(s)
+    db = DB()
+    p = Pipeline(store=store, db=db)
+    for i in range(3):
+        db.x("INSERT INTO jobs(company, title, description, status, first_seen_at, updated_at, last_seen_at, url, source, "
+             "source_job_id, score, seniority) VALUES(?,?,?,'QUALIFIED','2026-12-01','2026-12-01','2026-12-01','https://x','t',?,80,'entry')",
+             (f"Co{i}", f"Software Engineer {i}", "Entry level C++", f"k{i}"))
+    left = {"n": 30}
+
+    def keep():
+        left["n"] -= 1
+        return left["n"] > 0 and db.one("SELECT count(*) FROM jobs WHERE status='QUALIFIED'")[0] > 0
+
+    out = p.run_applications(20, live=False, keep_going=keep)
+    assert out["attempted"] == 3
+    assert any("IndexError" in e and "worker" not in e.split(" at ")[0] for e in out.get("errors", []))
+    assert starts["n"] >= 2
+
+
+def test_health_flags_a_frozen_agent(profile):
+    from job_agent.__main__ import health
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB
+    from job_agent.pipeline import Pipeline
+
+    store = ConfigStore()
+    store.save_profile(profile)
+    p = Pipeline(store=store, db=DB())
+    p.set_state("stopped")
+    assert health(p)[0] == 0
+    p.set_state("running")
+    p.db.set_state("apply_progress", {"at": "2020-01-01T00:00:00+00:00"})
+    assert health(p)[0] == 3
+    from job_agent.db import iso
+    from job_agent.models import utcnow
+    p.db.set_state("watchdog", {"at": iso(utcnow())})
+    assert health(p)[0] == 0
