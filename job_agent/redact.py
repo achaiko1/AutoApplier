@@ -6,11 +6,12 @@ import re
 from pathlib import Path
 
 _SECRET = re.compile(r"(?i)((?:api_?key|access_token|token|key|secret|password)=)[^&\s\"']+")
+_PATH_KEY = re.compile(r"(jooble\.org/api/)[^\s'\"/?]+")
 _BEARER = re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-]{12,}")
 
 
 def redact(text: str) -> str:
-    return _BEARER.sub(r"\1[redacted]", _SECRET.sub(r"\1[redacted]", text or ""))
+    return _PATH_KEY.sub(r"\1[redacted]", _BEARER.sub(r"\1[redacted]", _SECRET.sub(r"\1[redacted]", text or "")))
 
 
 class RedactFilter(logging.Filter):
