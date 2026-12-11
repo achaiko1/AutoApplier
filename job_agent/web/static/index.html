@@ -563,13 +563,13 @@ async function addCompany() {
 }
 
 // ------------------------------------------------------------- profile
-const PFIELDS = [["first_name","First name"],["last_name","Last name"],["preferred_name","Preferred name"],["email","Email"],["phone","Phone"],["city","City"],["state","State"],["postal_code","ZIP"],["linkedin","LinkedIn"],["github","GitHub"],["website","Website"],["earliest_start_date","Earliest start date"],["salary_expectation","Salary expectation (blank = leave blank)"],["professional_experience_years","Full-time years of experience"]];
+const PFIELDS = [["first_name","First name"],["last_name","Last name"],["preferred_name","Preferred name"],["email","Email"],["phone","Phone"],["city","City"],["state","State"],["postal_code","ZIP"],["linkedin","LinkedIn"],["github","GitHub"],["website","Website"],["earliest_start_date","Earliest start date"],["salary_expectation","Salary expectation (blank = leave blank)"],["professional_experience_years","Full-time years of experience"],["high_school","High school"]];
 const PBOOLS = [["us_citizen","US citizen"],["authorized_us","Authorized to work in US"],["sponsorship_now","Needs sponsorship now"],["sponsorship_future","Needs sponsorship later"],["willing_to_relocate_nyc","Willing to relocate to NYC"],["open_to_onsite","Open to onsite"],["open_to_hybrid","Open to hybrid"],["open_to_remote","Open to remote"],["over_18","18 or older"]];
 async function loadProfile() {
   const p = PROFILE = await api("/api/profile");
   $("profileForm").innerHTML = PFIELDS.map(([k, n]) => `<div><label class="f">${n}</label><input data-p="${k}" value="${esc(p[k] ?? "")}"></div>`).join("") +
     PBOOLS.map(([k, n]) => `<div><label class="f">${n}</label><select data-b="${k}"><option value="">not confirmed</option><option value="true" ${p[k]===true?"selected":""}>Yes</option><option value="false" ${p[k]===false?"selected":""}>No</option></select></div>`).join("") +
-    `<div><label class="f">Languages (comma separated)</label><input data-l="languages" value="${esc(p.languages.join(", "))}"></div>
+    `<div><label class="f">Languages, with level in brackets, e.g. English (Native), Spanish (Fluent)</label><input data-l="languages" value="${esc(p.languages.join(", "))}"></div>
      <div><label class="f">Skills (comma separated, from your resume)</label><input data-l="skills" value="${esc(p.skills.join(", "))}"></div>
      <div><label class="f">Preferred work locations</label><input data-l="preferred_work_locations" value="${esc(p.preferred_work_locations.join(", "))}"></div>
      <div><label class="f">Cover letters</label><select data-p="cover_letter_policy">${["llm","template","never"].map(o => `<option ${p.cover_letter_policy===o?"selected":""}>${o}</option>`).join("")}</select></div>`;
@@ -584,7 +584,7 @@ async function loadProfile() {
 }
 async function saveProfile() {
   const p = PROFILE;
-  document.querySelectorAll("[data-p]").forEach(e => { const k = e.dataset.p; let v = e.value.trim(); if (k === "professional_experience_years") v = v === "" ? null : +v; else if (["salary_expectation","earliest_start_date"].includes(k) && v === "") v = null; p[k] = v; });
+  document.querySelectorAll("[data-p]").forEach(e => { const k = e.dataset.p; let v = e.value.trim(); if (k === "professional_experience_years") v = v === "" ? null : +v; else if (["salary_expectation","earliest_start_date","high_school"].includes(k) && v === "") v = null; p[k] = v; });
   document.querySelectorAll("[data-b]").forEach(e => p[e.dataset.b] = e.value === "" ? null : e.value === "true");
   document.querySelectorAll("[data-l]").forEach(e => p[e.dataset.l] = e.value.split(",").map(x => x.trim()).filter(Boolean));
   document.querySelectorAll("[data-d]").forEach(e => { const d = p.disclosures[e.dataset.d]; d.confirmed = e.value !== ""; d.answer = e.value === "" ? null : e.value === "true"; });
