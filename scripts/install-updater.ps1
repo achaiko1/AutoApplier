@@ -20,5 +20,16 @@ $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interac
 Register-ScheduledTask -TaskName "JobAgentUpdate" -Action $action -Trigger $trigger -Settings $settings -Principal $principal `
   -Description "Job Agent: installs new versions automatically (tested first, rolled back on failure)" -Force | Out-Null
 
+# keep-alive: every 5 minutes, restart the agent if it exited or froze
+$ka = Join-Path $Root "scripts\keepalive-windows.ps1"
+$kaArg = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ka`" -Port $Port"
+$kaAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $kaArg -WorkingDirectory $Root
+$kaTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+$kaSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+  -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName "JobAgentKeepAlive" -Action $kaAction -Trigger $kaTrigger -Settings $kaSettings -Principal $principal `
+  -Description "Job Agent: restarts the agent if it exited or froze" -Force | Out-Null
+Write-Host "Keep-alive is on: checks every 5 minutes. Log: data\logs\keepalive.log" -ForegroundColor Green
+
 Write-Host "Automatic updates are on: every $EveryMinutes minutes. Log: data\logs\update.log" -ForegroundColor Green
 Write-Host "Turn off:  Unregister-ScheduledTask -TaskName JobAgentUpdate -Confirm:`$false"

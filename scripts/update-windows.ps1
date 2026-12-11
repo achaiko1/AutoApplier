@@ -32,6 +32,22 @@ if (Test-Path $Lock) {
 Set-Content -Path $Lock -Value $PID
 
 try {
+  # older installs have no keep-alive task yet: add it (restarts the agent if it exits or freezes)
+  if (-not (Get-ScheduledTask -TaskName "JobAgentKeepAlive" -ErrorAction SilentlyContinue)) {
+    $ka = Join-Path $Root "scripts\keepalive-windows.ps1"
+    $kaArg = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ka`" -Port $Port"
+    $kaAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $kaArg -WorkingDirectory $Root
+    $kaTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+    $kaSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+      -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
+    $kaPrincipal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
+    try {
+      Register-ScheduledTask -TaskName "JobAgentKeepAlive" -Action $kaAction -Trigger $kaTrigger -Settings $kaSettings `
+        -Principal $kaPrincipal -Description "Job Agent: restarts the agent if it exited or froze" -Force -ErrorAction Stop | Out-Null
+      Say "added the keep-alive task (checks the agent every 5 minutes)"
+    } catch { Say "could not add the keep-alive task: $($_.Exception.Message)" }
+  }
+
   RunGit fetch --quiet origin main | Out-Null
   if ($LASTEXITCODE -ne 0) { Say "git fetch failed (offline or sign-in needed)"; exit 1 }
   $old = (RunGit rev-parse HEAD).Trim()

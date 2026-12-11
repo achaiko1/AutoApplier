@@ -736,13 +736,22 @@ class Pipeline:
                 return "wait" if pending and busy_companies else None
 
         def run_worker(n: int) -> None:
+            """One browser. If it crashes, it starts a fresh browser and carries on (a few times), so a
+            single bad page or browser hiccup never leaves the run with fewer browsers."""
+            for life in range(4):
+                if _run_worker(n) or stop.is_set() or not keep_going():
+                    return
+                time.sleep(15)
+                log.warning("apply worker %s restarting after a crash (restart %d)", n, life + 1)
+
+        def _run_worker(n: int) -> bool:
             llm_w = llm if n == 0 else LLM()
             try:
                 with make_worker(llm_w) as worker:
                     while True:
                         r = take()
                         if r is None:
-                            return
+                            return True
                         if r == "wait":
                             time.sleep(5 if not pending else 2)
                             continue
@@ -783,11 +792,16 @@ class Pipeline:
                                     busy_ats[r["ats"]] = max(0, busy_ats.get(r["ats"], 1) - 1)
                         if res == "stop":
                             stop.set()
-                            return
+                            return True
             except Exception as e:
+                import traceback
                 log.exception("apply worker %s crashed", n)
+                tb = traceback.extract_tb(e.__traceback__)
+                where = f" at {tb[-1].filename.rsplit(chr(92), 1)[-1].rsplit('/', 1)[-1]}:{tb[-1].lineno}" if tb else ""
                 with lock:
-                    out.setdefault("errors", []).append(str(e)[:200])
+                    out.setdefault("errors", []).append(f"{type(e).__name__}: {str(e)[:160]}{where}")
+                return False
+            return True
 
         n_workers = max(1, int(s.rate_limits.parallel_workers or 1) if keep_going() else
                         min(int(s.rate_limits.parallel_workers or 1), len(pending)))
