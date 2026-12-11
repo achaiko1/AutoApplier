@@ -528,7 +528,8 @@ class Pipeline:
                     time.sleep(min(wait, 120))
             ctx = JobContext(company=r["company"], title=r["title"], location=r["location"],
                              description=r["description"] or "", geo_priority=r["geo_priority"],
-                             applied_before=self.applied_to_company_before(r["company"], r["id"]))
+                             applied_before=self.applied_to_company_before(r["company"], r["id"]),
+                             rejected=self._rejected_labels(r["id"]))
             llm.begin_application()
             fit = None
             if s.match.enabled and llm.configured and not deterministic:
@@ -813,6 +814,17 @@ class Pipeline:
             self.db.log("apply", f"blocked audit: {len(retry_ids)} of {len(rows)} blocked applications re-queued")
         out["requeued"] = len(retry_ids) if requeue else 0
         return out
+
+    def _rejected_labels(self, job_id: int) -> tuple:
+        """Labels the form refused on this job's last try, so the next try can pick the next-best answer."""
+        from .profile.answers import norm_q
+        row = self.db.one("SELECT questions FROM attempts WHERE job_id=? AND finished_at IS NOT NULL ORDER BY id DESC "
+                          "LIMIT 1", (job_id,))
+        try:
+            qs = json.loads(row["questions"] or "[]") if row else []
+        except (TypeError, ValueError):
+            return ()
+        return tuple(norm_q(q.get("label", "")) for q in qs if "rejected on submit" in str(q.get("reason", "")))
 
     def requeue_reviews(self) -> int:
         """After the candidate answers review questions, retry those applications."""

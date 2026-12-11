@@ -240,3 +240,22 @@ def test_foreign_country_title_rejected(geo, profile):
     kw = dict(description="Entry level role. Python.", location="Remote", workplace_type="remote",
               employment_type="Full-time", posted_at=None)
     assert not q.qualify(title="Junior Software Engineer (Chile)", **kw).qualified
+
+
+def test_interviewing_and_pronouns(profile):
+    p = profile.model_copy(update={"actively_interviewing": True, "pronouns": "he/him"})
+    assert res(p, "Are you actively interviewing? If so, please share what stage you are in").value.startswith("Yes")
+    assert res(p, "Personal Pronouns", type="select", options=["She/her", "He/him", "They/them"]).value == "He/him"
+    assert res(p, "Personal Pronouns", type="select", options=["She/her", "He/him"], required=False).value is None
+
+
+def test_race_fallback_order_and_refused_choice(profile):
+    from job_agent.profile.answers import AnswerEngine, Field, JobContext, norm_q
+    p = profile.model_copy(update={"eeo_policy": "answers", "eeo_answers": {
+        "race": "Two or more races", "race_fallback": ["Option C", "Option B"]}})
+    assert res(p, "What is your race?", type="select", options=["Option A", "Option B"]).value == "Option B"
+    lab = "What is your race or ethnicity?"
+    ctx = JobContext(company="X", title="SWE", location="New York, NY", rejected=(norm_q(lab),))
+    r = AnswerEngine(p).resolve(Field(key="q", label=lab, type="select", required=True,
+                                      options=["Two or More Races", "Option C", "Option B"]), ctx)
+    assert r.value == "Option C"
