@@ -38,6 +38,81 @@ class Scheduler:
         self._thread.start()
         self._applier = threading.Thread(target=self.apply_loop, name="job-agent-apply", daemon=True)
         self._applier.start()
+        self._wd_last = time.time()
+        self._watchdog = threading.Thread(target=self.watchdog_loop, name="job-agent-watchdog", daemon=True)
+        self._watchdog.start()
+
+    # ------------------------------------------------------------ watchdog
+    def watchdog_loop(self) -> None:
+        """Every 30 minutes: if nothing was sent in the last 30 minutes, find out why and fix what can be fixed."""
+        while not self._exit:
+            time.sleep(60)
+            if time.time() - getattr(self, "_wd_last", 0) < 1800:
+                continue
+            self._wd_last = time.time()
+            try:
+                self.watchdog()
+            except Exception as e:
+                log.exception("watchdog failed")
+                self.p.db.log("watchdog", f"watchdog check failed: {e}", "error")
+
+    def watchdog(self) -> dict:
+        import json as _json
+        from .config import data_dir
+        from .pipeline import update_pending
+        from .profile.llm import LLM
+        p, db = self.p, self.p.db
+        since = iso(utcnow() - timedelta(minutes=30))
+        sent = db.one("SELECT count(*) FROM jobs WHERE status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') "
+                      "AND applied_at>=?", (since,))[0]
+        rep: dict = {"at": iso(utcnow()), "sent_last_30_min": sent, "found": [], "did": []}
+        if sent or p.state() != "running" or p.killed():
+            if p.state() != "running":
+                rep["found"].append(f"agent is {p.state()} (left as you set it)")
+            db.set_state("watchdog", rep)
+            return rep
+        found, did = rep["found"], rep["did"]
+        w = LLM().waiting()
+        if w:
+            found.append(f"AI paused until {w['until']}: {str(w.get('reason', ''))[:120]}")
+        drain = data_dir() / "update.drain"
+        if update_pending() and time.time() - drain.stat().st_mtime > 20 * 60:
+            drain.unlink(missing_ok=True)
+            did.append("removed a leftover update pause")
+        n = db.recover_interrupted(older_than_minutes=30)
+        if n:
+            did.append(f"freed {n} applications stuck for 30+ minutes")
+        n = db.xn("DELETE FROM claims WHERE at < ?", (iso(utcnow() - timedelta(minutes=30)),))
+        if n:
+            did.append(f"cleared {n} stale claims")
+        prog = db.get_state("apply_progress", {}) or {}
+        stale = parse_iso(prog.get("at")) is None or utcnow() - parse_iso(prog.get("at")) > timedelta(minutes=15)
+        if not self._applier.is_alive() or stale:
+            found.append("the apply loop had stopped" if not self._applier.is_alive() else
+                         "the apply loop hadn't picked a job for 15+ minutes")
+            self._applier = threading.Thread(target=self.apply_loop, name="job-agent-apply", daemon=True)
+            self._applier.start()
+            did.append("restarted the browsers")
+        ready = p.queue(limit=500)
+        rep["ready_in_queue"] = len(ready)
+        held = db.one("SELECT count(*) FROM jobs WHERE status='QUALIFIED' AND not_before > ?", (iso(utcnow()),))[0]
+        if held:
+            found.append(f"{held} jobs waiting for a retry time")
+        if len(ready) < 20:
+            n = p.requeue_bot_checks(hours=2)
+            if n:
+                did.append(f"retried {n} bot-check applications early")
+            n = db.xn("UPDATE jobs SET not_before=NULL WHERE status='QUALIFIED' AND not_before > ?", (iso(utcnow()),))
+            if n:
+                did.append(f"released {n} jobs from their retry wait")
+            found.append(f"only {len(ready)} jobs ready to send")
+        self.poke()
+        did.append("started a scan of every board now")
+        db.set_state("watchdog", rep)
+        db.log("watchdog", "no applications in 30 min. Found: " + ("; ".join(found) or "nothing wrong") +
+               ". Did: " + "; ".join(did), "warning")
+        log.warning("watchdog: %s", _json.dumps(rep))
+        return rep
 
     def poke(self) -> None:
         """Run a cycle as soon as possible."""
@@ -52,8 +127,11 @@ class Scheduler:
         """All browsers apply continuously while the agent is running; a scan in the background only adds
         jobs to the queue. Stops for a pause, the kill switch, an update or an AI usage limit, then resumes."""
         from .pipeline import update_pending
-        running = lambda: self.p.state() == "running" and not self.p.killed() and not self._exit
-        while not self._exit:
+        self._apply_gen = getattr(self, "_apply_gen", 0) + 1
+        gen = self._apply_gen
+        running = lambda: (self.p.state() == "running" and not self.p.killed() and not self._exit
+                           and gen == self._apply_gen)  # a restarted loop retires the old one
+        while not self._exit and gen == self._apply_gen:
             try:
                 if running() and not update_pending():
                     out = self.p.run_applications(100000, stop_check=lambda: not running(), keep_going=running)

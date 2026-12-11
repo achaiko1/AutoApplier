@@ -578,7 +578,7 @@ async function loadProfile() {
      <div><label class="f">Preferred work locations</label><input data-l="preferred_work_locations" value="${esc(p.preferred_work_locations.join(", "))}"></div>
      <div><label class="f">Cover letters</label><select data-p="cover_letter_policy">${["llm","template","never"].map(o => `<option ${p.cover_letter_policy===o?"selected":""}>${o}</option>`).join("")}</select></div>`;
   const ea = p.eeo_answers || {}, on = p.eeo_policy === "answers";
-  const eeoSel = (k, n, opts) => `<div><label class="f">${n}</label><select data-e="${k}"><option value="">Decline</option>${opts.map(o => `<option ${on && ea[k]===o?"selected":""}>${o}</option>`).join("")}</select></div>`;
+  const eeoSel = (k, n, opts) => `<div><label class="f">${n}</label><select data-e="${k}"><option value="">Decline</option>${opts.map(o => `<option ${on && (Array.isArray(ea[k]) ? ea[k][0] : ea[k])===o?"selected":""}>${o}</option>`).join("")}</select></div>`;
   $("eeoForm").innerHTML = eeoSel("race", "Race", ["Two or more races","White","Black or African American","Asian","Hispanic or Latino","American Indian or Alaska Native","Native Hawaiian or Other Pacific Islander"]) +
     eeoSel("race_fallback", "Race if that option isn't offered", ["White","Two or more races","Black or African American","Asian","Hispanic or Latino"]) +
     eeoSel("disability", "Disability (CC-305)", ["Yes","No"]);
@@ -595,7 +595,10 @@ async function saveProfile() {
   document.querySelectorAll("[data-d]").forEach(e => { const d = p.disclosures[e.dataset.d]; d.confirmed = e.value !== ""; d.answer = e.value === "" ? null : e.value === "true"; });
   document.querySelectorAll("[data-s]").forEach(e => p.saved_answers[e.dataset.s] = e.value);
   const ea = {}; document.querySelectorAll("[data-e]").forEach(e => { if (e.value) ea[e.dataset.e] = e.value; });
-  if (ea.race_fallback === "White" || ea.race === "White") ea.race_multi = ["^white\\b"];
+  const prev = PROFILE.eeo_answers || {};
+  if (Array.isArray(prev.race_fallback) && prev.race_fallback[0] === ea.race_fallback) ea.race_fallback = prev.race_fallback;
+  if (Array.isArray(prev.race_multi) && prev.race_multi.length > 1) ea.race_multi = prev.race_multi;
+  else if (ea.race_fallback === "White" || ea.race === "White") ea.race_multi = ["^white\\b"];
   p.eeo_answers = ea; p.eeo_policy = Object.keys(ea).length ? "answers" : "decline";
   await api("/api/profile", {method: "PUT", json: p}); toast("Profile saved");
 }
