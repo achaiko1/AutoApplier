@@ -50,6 +50,7 @@ class JobContext:
     description: str = ""
     geo_priority: Optional[int] = None  # None = outside configured regions (remote etc.)
     applied_before: bool = False
+    rejected: tuple = ()  # normalized labels the form refused on the last try (use the next-best answer)
 
 
 YES = re.compile(r"^\s*(yes|y|true|i am|i do|i have|i will|i can|i agree|i acknowledge|i consent|authorized|agree|"
@@ -435,11 +436,15 @@ def _eeo(p: Profile, fld: Field, ctx: JobContext):
             if picks:
                 return Answer(picks, "profile:eeo_answers", sensitive=True)
         if single and fld.options:
-            opt = choose_option(fld.options, single) or next(
-                (o for o in fld.options if re.search(r"two or more|multi", o, re.I)), None)
+            refused = norm_q(fld.label) in ctx.rejected  # the form refused the first choice last time
+            opt = None if refused else (choose_option(fld.options, single) or next(
+                (o for o in fld.options if re.search(r"two or more|multi", o, re.I)), None))
             fb = p.eeo_answers.get("race_fallback")
-            if not opt and fb:
-                opt = choose_option(fld.options, fb)
+            for cand in ([fb] if isinstance(fb, str) else list(fb or [])):
+                if opt:
+                    break
+                opt = choose_option(fld.options, cand) or next(
+                    (o for o in fld.options if re.search(rf"\b{re.escape(cand)}\b", o, re.I)), None)
             if opt:
                 return Answer(opt, "profile:eeo_answers", sensitive=True)
     if p.eeo_policy == "answers":
@@ -452,6 +457,17 @@ def _eeo(p: Profile, fld: Field, ctx: JobContext):
                 continue  # "do you need an accommodation" is a different question
             if k.lower() in lab:
                 return Answer(v, "profile:eeo_answers", sensitive=True)
+    if re.search(r"pronoun", lab):
+        if not fld.required:
+            return Answer(None, "skip")  # the candidate prefers to leave pronouns blank unless required
+        if p.pronouns:
+            if fld.options:
+                want = norm_text(p.pronouns).replace(" ", "")
+                o = next((x for x in fld.options if norm_text(x).replace(" ", "").startswith(want[:5])), None)
+                if o:
+                    return Answer(o, "profile:pronouns", sensitive=True)
+            else:
+                return Answer(p.pronouns, "profile:pronouns", sensitive=True)
     if fld.options:
         opt = choose_option(fld.options, "decline")
         if opt:
@@ -724,6 +740,12 @@ RULES: list[Rule] = [
                              r".{0,12}\d*.{0,6}(years|yrs)"), _min_years),
     ("years_experience", re.compile(r"how many years|years of (relevant |professional |post college |industry |full time )*"
                                     r"(work )?experience do you have|total years of experience"), lambda p, f, c: _years(p, f, c)),
+    ("interviewing", re.compile(r"(are you|currently) (actively |currently )*interviewing|interviewing (elsewhere|with "
+                                r"other)|other (active )?interview processes"),
+     lambda p, f, c: Unresolved("interviewing status not in profile") if p.actively_interviewing is None else (
+         Answer("Yes - I'm actively interviewing with other companies." if p.actively_interviewing else
+                "No - not currently interviewing elsewhere.", "profile:actively_interviewing") if not f.options
+         else Answer(p.actively_interviewing, "profile:actively_interviewing"))),
     ("know_anyone", re.compile(r"do you know (anyone|someone|any (current )?employees?)|know any(one)? (who )?"
                                r"(currently )?works? (at|for|here)"), lambda p, f, c: Answer(False, "rule:no_referral")),
     ("in_person", re.compile(r"(meet|be|work|come|attend|travel).{0,25}in ?person|in ?person.{0,60}(times|days) (a|per) "
