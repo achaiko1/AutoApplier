@@ -777,6 +777,11 @@ class Pipeline:
                 st.match.min_apply = 80
                 self.store.save_settings(st)
             self.db.set_state("min_apply_80", True)
+        if not self.db.get_state("any_workplace", False):
+            st = self.store.settings()  # the user takes onsite, hybrid and remote alike (2026-12-11)
+            st.location.accept_onsite = st.location.accept_hybrid = st.location.remote.enabled = True
+            self.store.save_settings(st)
+            self.db.set_state("any_workplace", True)
         if not self.db.get_state("requeue_reviews_1211", False):
             # new rules answer current company/title, race, disability and open-ended questions: retry the review pile
             self.db.x("UPDATE jobs SET status='QUALIFIED' WHERE status='NEEDS_REVIEW'")
