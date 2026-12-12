@@ -66,6 +66,12 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
                 "busy": bool(sched and sched.busy), "events": events, "kill_file": (p.store.root / "KILL").exists(),
                 "scan_interval_minutes": s.scan_interval_minutes, "ai": _ai_status(s)}
 
+    @app.get("/api/metrics", dependencies=[Depends(auth)])
+    def metrics(hours: float = 24) -> dict:
+        from ..metrics import platform_metrics
+        return platform_metrics(p.db, hours, p.settings.rate_limits.parallel_workers) | {
+            "worker_bench": p.db.get_state("worker_bench", {}) or {}}
+
     def _ai_status(s) -> dict:
         from ..profile.llm import LLM, limit_state
         from ..usage import today
