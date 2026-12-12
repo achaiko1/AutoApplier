@@ -284,3 +284,28 @@ def test_codex_takes_over_when_claude_hits_its_limit(fake_claude, tmp_path, monk
     w = llm.waiting()
     assert w and datetime.fromisoformat(w["until"]) > datetime.now(timezone.utc)  # both out: wait for the first reset
     clear_limit()
+
+
+def test_tailor_targets_screener_keywords_truthfully(profile):
+    import json
+    from job_agent.profile.tailor import keyword_coverage, posting_keywords, tailor
+    jd = "We want C++ and Linux experience for low-latency trading systems. C++ daily. Rust a plus."
+    kws = posting_keywords(jd)
+    assert kws[0] == "C++" and "Linux" in kws and "low-latency" in kws
+    seen = {}
+
+    class FakeLLM:
+        available = True
+
+        def call(self, prompt, **k):
+            seen["prompt"] = prompt
+            e = profile.experience[0]
+            return json.dumps({"summary": profile.summary, "skills_order": list(profile.skills), "projects_order": [],
+                               "experience": [{"index": 0, "bullets": [{"source": j, "text": b} for j, b in enumerate(e.bullets)]}]})
+
+    t = tailor(profile, "X", "C++ Engineer", jd, FakeLLM())
+    assert "<screener_keywords>" in seen["prompt"]
+    owned = json.loads(seen["prompt"].split("already backs, most important first: ")[1].split("]")[0] + "]")
+    assert "C++" in owned and "Rust" not in owned  # only terms the resume backs are offered
+    assert "before" in t.coverage and any("keyword match" in c for c in t.changes)
+    assert keyword_coverage(jd, "C++ on Linux")[0] > keyword_coverage(jd, "Java")[0]
