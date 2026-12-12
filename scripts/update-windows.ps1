@@ -73,7 +73,13 @@ try {
   $depsChanged = [bool]((RunGit diff --name-only $old $new -- pyproject.toml).Trim())
   Say "updating $($old.Substring(0,7)) -> $($new.Substring(0,7))"
   RunGit merge --ff-only --quiet $new | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw "fast-forward failed" }
+  if ($LASTEXITCODE -ne 0) {
+    # main's history was rewritten upstream (same code, new commit ids). There are no local code changes
+    # (checked above), so take the published version as is.
+    Say "history was rewritten upstream: switching to the published version"
+    RunGit reset --hard --quiet $new | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "could not switch to the published version" }
+  }
 
   if ($depsChanged) {
     Say "dependencies changed: installing"
