@@ -320,6 +320,8 @@ class WorkdayFlow:
     def _wizard(self) -> "ApplyResult":
         last, same = "", 0
         for _ in range(14):
+            if hasattr(self.w, "check_deadline"):
+                self.w.check_deadline()
             self._settle()
             step = self._step()
             body = self._body()

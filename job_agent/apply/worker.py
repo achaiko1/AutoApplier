@@ -230,6 +230,14 @@ class BrowserWorker:
                 self._pw.stop()
 
     # ------------------------------------------------------------------ main entry
+    APP_TIMEOUT_MIN = 12  # one application; Workday gets 20 (account + several pages)
+
+    def check_deadline(self) -> None:
+        """Called between form steps: an application that has run far too long gives up so this browser
+        moves on (the job is retried later; other browsers are never affected)."""
+        if not self.handoff and getattr(self, "_deadline", None) and time.time() > self._deadline:
+            raise TimeoutError(f"application took over {int(self._deadline_min)} minutes")
+
     def apply(self, *, url: str, ctx: JobContext, live: bool, on_submit_click: Callable[[], None],
               shot_name: str, resume_override: Optional[tuple[Path, str]] = None,
               job_id: Optional[int] = None) -> ApplyResult:
@@ -238,6 +246,8 @@ class BrowserWorker:
                      "started": datetime.now(timezone.utc), "company": ctx.company, "url": url,
                      "job_id": job_id, "on_submit_click": on_submit_click}
         saved = (self.engine.generator, self.engine.classifier, self.engine.chooser)
+        self._deadline_min = 20 if "myworkdayjobs" in (url or "") else self.APP_TIMEOUT_MIN
+        self._deadline = time.time() + 60 * self._deadline_min
         try:
             res = self._apply(url=url, ctx=ctx, live=live, on_submit_click=on_submit_click, shot_name=shot_name,
                               resume_override=resume_override)
@@ -288,6 +298,8 @@ class BrowserWorker:
         else:
             context = self._browser.new_context(viewport={"width": 1280, "height": 1800},
                                             locale="en-US", timezone_id="America/New_York")
+        context.set_default_timeout(30000)  # no single step waits forever
+        context.set_default_navigation_timeout(45000)
         page = context.new_page()
         shot = str(data_dir() / "screenshots" / f"{shot_name}.png")
         if ats == "workday":
@@ -341,6 +353,7 @@ class BrowserWorker:
             plan, unresolved = [], []
             att_keys = {f.key for f in att_fields}
             for f in fields:
+                self.check_deadline()
                 ko = None if self.handoff else self._knockout(f)
                 if ko:
                     return ApplyResult(JobStatus.SKIPPED, ko)

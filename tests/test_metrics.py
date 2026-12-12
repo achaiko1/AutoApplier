@@ -10,6 +10,7 @@ def _setup(profile):
     store.save_profile(profile)
     s = store.settings()
     s.rate_limits.parallel_workers = 16
+    s.rate_limits.adaptive_workers = True
     store.save_settings(s)
     db = DB()
     return Pipeline(store=store, db=db), db

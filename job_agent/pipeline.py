@@ -588,8 +588,9 @@ class Pipeline:
         return c[1]
 
     def bot_check_burst_ats(self, minutes: int = 60) -> set[str]:
-        """Platforms where most of the last hour's live tries hit a bot check. More tries right away only
-        hit the same check, so those sites rest and the browsers work on other sites meanwhile."""
+        """Platforms where most of the last hour's live tries hit a bot check or broke (timeouts, site errors).
+        What one browser ran into is shared with all of them: those sites rest, and every browser works on
+        other sites meanwhile."""
         out = set()
         rows = self.db.q("SELECT COALESCE(j.ats,'') ats, a.status, a.reason FROM attempts a JOIN jobs j ON j.id=a.job_id "
                          "WHERE a.mode='live' AND a.finished_at IS NOT NULL AND a.started_at>=? ORDER BY a.id DESC",
@@ -601,6 +602,17 @@ class Pipeline:
                 seen.append(r["status"] == "BLOCKED" and bool(re.search(r"captcha|bot check", r["reason"] or "", re.I)))
         for ats, hits in last.items():
             if ats and len(hits) >= 4 and sum(hits) >= 4:
+                out.add(ats)
+        # a site that is erroring for everyone right now (timeouts, crashes): 5 of its last 6 tries in 20 minutes
+        broke: dict[str, list[bool]] = {}
+        for r in self.db.q("SELECT COALESCE(j.ats,'') ats, a.status FROM attempts a JOIN jobs j ON j.id=a.job_id "
+                           "WHERE a.mode='live' AND a.finished_at IS NOT NULL AND a.started_at>=? ORDER BY a.id DESC",
+                           (iso(utcnow() - timedelta(minutes=20)),)):
+            seen = broke.setdefault(r["ats"], [])
+            if len(seen) < 6:
+                seen.append(r["status"] in ("FAILED", "FAILED_RETRYABLE"))
+        for ats, hits in broke.items():
+            if ats and len(hits) >= 5 and sum(hits) >= 5:
                 out.add(ats)
         return out
 
@@ -883,7 +895,7 @@ class Pipeline:
                         burst = self.bot_check_burst_ats() | self.walled_ats()
                         if burst - gated:
                             self.db.log("apply", "resting " + ", ".join(sorted(burst - gated)) +
-                                        " for now: most tries in the last hour hit a bot check")
+                                        " for now: most tries in the last hour hit a bot check or failed")
                         gated.update(burst)
                     if gated:  # drop paused sites from the run so they can't fill it up and stall the rest
                         pending[:] = [x for x in pending if (x["ats"] or "") not in gated]
@@ -1466,6 +1478,13 @@ class Pipeline:
             st.verification.per_ats_overrides = {**(st.verification.per_ats_overrides or {}), "ashby": 1, "lever": 1}
             self.store.save_settings(st)
             self.db.set_state("gentle_sites_1212", True)
+        if not self.db.get_state("fixed_16_1212", False):
+            st = self.store.settings()  # the user (2026-12-12): always 16 browsers, no 4/8/16 test
+            st.rate_limits.adaptive_workers = False
+            st.rate_limits.parallel_workers = 16
+            self.store.save_settings(st)
+            self.db.set_state("worker_bench", {})
+            self.db.set_state("fixed_16_1212", True)
         if not self.db.get_state("ai_calls_60", False):
             st = self.store.settings()  # long forms ran out of AI calls (15) and sent the rest to Needs you
             if st.api_budget.max_llm_calls_per_application < 60:

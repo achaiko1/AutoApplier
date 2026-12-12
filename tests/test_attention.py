@@ -190,3 +190,24 @@ def test_walled_site_skipped_with_occasional_probe(profile):
     assert p.walled_ats() == set()  # nothing tried for 3+ hours: one test try is allowed
     add(9, utcnow())
     assert p.walled_ats() == {"ashby"}
+
+
+def test_site_erroring_for_everyone_rests(profile):
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB, iso
+    from job_agent.models import utcnow
+    from job_agent.pipeline import Pipeline
+
+    store = ConfigStore()
+    store.save_profile(profile)
+    db = DB()
+    p = Pipeline(store=store, db=db)
+    now = iso(utcnow())
+    for i in range(5):
+        db.x("INSERT INTO jobs(company, title, status, first_seen_at, updated_at, last_seen_at, url, source, source_job_id, ats) "
+             "VALUES(?,?,'QUALIFIED',?,?,?,'https://x','t',?,'lever')", (f"E{i}", "SWE", now, now, now, f"e{i}"))
+        jid = db.one("SELECT max(id) FROM jobs")[0]
+        db.x("INSERT INTO attempts(job_id, mode, started_at, finished_at, status, reason) VALUES(?,?,?,?,?,?)",
+             (jid, "live", now, now, "FAILED_RETRYABLE", "TimeoutError: application took over 12 minutes"))
+    assert "lever" in p.bot_check_burst_ats()
+    assert p.worker_target() == p.settings.rate_limits.parallel_workers  # no browser-count test by default
