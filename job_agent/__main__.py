@@ -99,7 +99,7 @@ def finish_list(p):
     """Applications a site stopped with a bot check, newest first, with the link and the resume the agent made."""
     import html as _h
     from .config import data_dir
-    rows = p.db.q("SELECT id, company, title, ats, COALESCE(apply_url, url) link, resume_path, updated_at FROM jobs "
+    rows = p.db.q("SELECT id, company, title, ats, COALESCE(NULLIF(apply_url,''), url) link, resume_path, updated_at FROM jobs "
                   "WHERE status='BLOCKED' AND (blocker LIKE '%CAPTCHA%' OR blocker LIKE '%bot check%') "
                   "ORDER BY updated_at DESC")
     items = []
