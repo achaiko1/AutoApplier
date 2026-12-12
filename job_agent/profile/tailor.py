@@ -52,6 +52,7 @@ class Tailored:
     projects: list[dict]
     method: str  # "llm" | "reorder"
     changes: list[str] = field(default_factory=list)
+    coverage: dict = field(default_factory=dict)  # posting keyword match before/after
 
 
 def _keywords(text: str) -> set[str]:
@@ -73,6 +74,40 @@ def _tech_terms(text: str) -> set[str]:
         if re.search(r"(?<![A-Za-z])" + re.escape(s) + r"(?![A-Za-z])", text, re.I):
             found.add(s.lower())
     return found
+
+
+# What resume screeners (ATS keyword match, AI screeners) look for besides named technologies
+CONCEPTS = ["distributed systems", "system design", "microservices", "REST", "APIs", "backend", "frontend", "full stack",
+            "data structures", "algorithms", "object-oriented", "unit testing", "testing", "CI/CD", "agile", "scrum",
+            "cloud", "low-latency", "high-performance", "performance", "scalable", "scalability", "concurrency",
+            "multithreading", "data pipelines", "ETL", "machine learning", "deep learning", "NLP", "computer vision",
+            "data analysis", "statistics", "debugging", "code review", "version control", "Linux", "networking",
+            "databases", "SQL", "automation", "trading systems", "market data", "real-time", "production",
+            "architecture", "design", "documentation", "collaboration", "communication", "problem solving"]
+
+
+def posting_keywords(jd: str) -> list[str]:
+    """Skills and concepts the posting names, most-mentioned first (what a keyword screener scores on)."""
+    hits = []
+    for term in SKILL_VOCAB + CONCEPTS:
+        n = len(re.findall(r"(?<![A-Za-z0-9+#])" + re.escape(term) + r"(?![A-Za-z0-9+#])", jd or "", re.I))
+        if n:
+            hits.append((n, term))
+    seen, out = set(), []
+    for n, t in sorted(hits, key=lambda x: -x[0]):
+        if t.lower() not in seen:
+            seen.add(t.lower())
+            out.append(t)
+    return out
+
+
+def keyword_coverage(jd: str, text: str) -> tuple[float, list[str], list[str]]:
+    """Share of the posting's keywords that appear in `text`, and which ones are present / missing."""
+    kws = posting_keywords(jd)
+    if not kws:
+        return 1.0, [], []
+    have = [k for k in kws if re.search(r"(?<![A-Za-z0-9+#])" + re.escape(k) + r"(?![A-Za-z0-9+#])", text or "", re.I)]
+    return len(have) / len(kws), have, [k for k in kws if k not in have]
 
 
 def _proper_nouns(text: str) -> set[str]:
@@ -120,8 +155,17 @@ def tailor(p: Profile, company: str, title: str, jd: str, llm=None) -> Tailored:
                        for i, e in enumerate(p.experience)],
         "projects": [{"index": i, "name": pr.get("name"), "bullets": pr.get("bullets", [])} for i, pr in enumerate(p.projects)],
     }
+    resume_all = p.resume_text or json.dumps(payload)
+    _, owned, _ = keyword_coverage(jd, resume_all)  # posting keywords the candidate's resume genuinely backs
+    _, shown, _ = keyword_coverage(jd, json.dumps({"s": p.summary, "x": [e.bullets for e in p.experience]}))
+    to_surface = [k for k in owned if k not in shown][:12]
     prompt = (
         f"<candidate_facts>{json.dumps(payload, ensure_ascii=False)}</candidate_facts>\n"
+        f"<screener_keywords>The employer screens resumes by keyword match (ATS / AI screener). Terms from this "
+        f"posting that the candidate's resume already backs, most important first: {json.dumps(owned)}. "
+        f"Of these, not yet in the summary or bullets: {json.dumps(to_surface)}. Use the posting's exact spelling of "
+        f"each term. Work the missing ones into the summary (it may name any skill the candidate has), and into a "
+        f"bullet only where that bullet's own work truly involved it.</screener_keywords>\n"
         f"<job_posting>Company: {company}\nTitle: {title}\n{jd[:9000]}</job_posting>\n"
         "Lightly tailor this resume's wording for the role WITHOUT changing any facts. It is printed on one page "
         "that is already full, so: keep each bullet's length within about 5% of the original (same number of "
@@ -132,9 +176,9 @@ def tailor(p: Profile, company: str, title: str, jd: str, llm=None) -> Tailored:
         "and presented a system's architecture may fairly be called system design/architecture work; lead with the "
         "part of a bullet the posting cares most about; keep every number, metric, technology name and bolded phrase exactly; "
         "never add a technology, tool, employer, responsibility, scope or result that is not already stated. "
-        "Returning a bullet unchanged is the right answer when no keyword fits. skills_order: the given skills in "
-        "their given order. summary: the original summary with at most a few words changed, same length. "
-        "projects_order: the given order."
+        "Returning a bullet unchanged is the right answer when no keyword fits. skills_order: the given skills, "
+        "the ones this posting names first. summary: the original summary reworded to lead with this role's "
+        "keywords the candidate has, about the same length (within 10%). projects_order: the given order."
     )
     out = llm.call(prompt, max_tokens=6000, effort="medium", schema=TAILOR_SCHEMA)
     if not out:
@@ -184,7 +228,12 @@ def tailor(p: Profile, company: str, title: str, jd: str, llm=None) -> Tailored:
     order = [i for i in data.get("projects_order", []) if isinstance(i, int) and 0 <= i < len(p.projects)]
     order = list(dict.fromkeys(order)) + [i for i in range(len(p.projects)) if i not in order]
     projects = [p.projects[i] for i in order]
-    return Tailored(summary, skills, exps, projects, "llm", changes)
+    before, _, _ = keyword_coverage(jd, json.dumps({"s": p.summary, "k": p.skills, "x": [e.bullets for e in p.experience]}))
+    after, _, missing = keyword_coverage(jd, json.dumps({"s": summary, "k": skills, "x": [e["bullets"] for e in exps]}))
+    changes.append(f"posting keyword match {int(100 * before)}% -> {int(100 * after)}%")
+    t = Tailored(summary, skills, exps, projects, "llm", changes)
+    t.coverage = {"before": round(before, 2), "after": round(after, 2), "missing_not_in_resume": missing[:15]}
+    return t
 
 
 def _month(s: str) -> str:
@@ -280,6 +329,8 @@ def tailored_resume(p: Profile, app_id: str, company: str, title: str, jd: str, 
                 notes.append(f"reworded a {e.company} bullet")
             else:
                 notes.append(f"kept a {e.company} bullet (rewrite didn't fit its lines)")
+    if t.coverage:
+        notes.append(f"posting keyword match {int(100 * t.coverage['before'])}% -> {int(100 * t.coverage['after'])}%")
     t.changes = notes
     if not edits:
         t.method = "original"
@@ -288,7 +339,7 @@ def tailored_resume(p: Profile, app_id: str, company: str, title: str, jd: str, 
     path = data_dir() / "resumes" / "tailored" / f"{app_id}_{safe}.pdf"
     apply(layout, edits, path)
     (path.with_suffix(".json")).write_text(json.dumps(
-        {"method": "in-place", "base": src.name, "changes": t.changes,
+        {"method": "in-place", "base": src.name, "changes": t.changes, "keyword_match": t.coverage,
          "edits": [{"before": ed.block.text, "after": ed.text} for ed in edits]}, indent=1), encoding="utf-8")
     t.method = "in-place"
     return path, t
