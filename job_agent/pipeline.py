@@ -267,7 +267,14 @@ class Pipeline:
         if not self._qualify_lock.acquire(blocking=False):
             return {"qualified": 0, "note": "another qualify pass is running"}
         try:
-            return self._qualify(limit)
+            out = self._qualify(limit)
+            try:
+                n = self.skip_capped_companies()
+                if n:
+                    out["company_limit_skipped"] = n
+            except Exception as e:
+                log.warning("company limit sweep failed: %s", e)
+            return out
         finally:
             self._qualify_lock.release()
 
@@ -365,9 +372,11 @@ class Pipeline:
         return self.db.q(
             """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL
                AND (not_before IS NULL OR not_before <= ?)
-               AND lower(company) NOT IN (SELECT lower(company) FROM jobs WHERE status IN
+               AND lower(trim(company)) NOT IN (SELECT lower(trim(company)) FROM jobs WHERE status IN
                    ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at >= ?
-                   GROUP BY lower(company) HAVING count(*) >= ?)""" + gate + (
+                   GROUP BY lower(trim(company)) HAVING count(*) >= ?)
+               AND lower(trim(company)) NOT IN (SELECT lower(trim(company)) FROM jobs WHERE status IN
+                   ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') GROUP BY lower(trim(company)) HAVING count(*) >= ?)""" + gate + (
                 " AND COALESCE(ats,'') NOT IN (" + ",".join("?" * len(skip_ats)) + ")" if skip_ats else "") + """ ORDER BY
                CASE WHEN COALESCE(attempts, 0) > 0 THEN 1 ELSE 0 END,""" + tier_case(m.tiers) + """,
                CASE WHEN posted_at IS NULL THEN 2
@@ -377,7 +386,7 @@ class Pipeline:
                     WHEN json_extract(score_detail,'$.components.min_years') <= 2 THEN 1 ELSE 2 END,
                COALESCE(json_extract(score_detail,'$.area_rank'), geo_priority * 10, 99),
                COALESCE(match_score, 0) DESC, score DESC LIMIT ?""",
-            (iso(utcnow()), iso(utcnow() - timedelta(hours=24)), int(s.rate_limits.per_company_daily or 10 ** 6),
+            (iso(utcnow()), iso(utcnow() - timedelta(hours=24)), int(s.rate_limits.per_company_daily or 10 ** 6), int(s.rate_limits.per_company_total or 10 ** 6),
              *gargs, *skip_ats, iso(utcnow() - timedelta(hours=tiers[0])),
              iso(utcnow() - timedelta(hours=tiers[1])), iso(utcnow() - timedelta(hours=tiers[2])), limit))
 
@@ -455,6 +464,30 @@ class Pipeline:
             if r["n"] >= 5 and (r["b"] or 0) / r["n"] >= 0.5:
                 out.add(r["ats"])
         return out
+
+    def skip_repeat_roles(self) -> int:
+        """Queued jobs for a role already applied to at that company (re-posts, other locations) leave the queue."""
+        from .models import role_key
+        done = {role_key(r["company"], r["title"]) for r in self.db.q(
+            "SELECT company, title FROM jobs WHERE status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN')")}
+        n = 0
+        for r in self.db.q("SELECT id, company, title FROM jobs WHERE status='QUALIFIED'"):
+            if role_key(r["company"], r["title"]) in done:
+                self.db.update_job(r["id"], status=JobStatus.SKIPPED.value, blocker="same role already applied to")
+                n += 1
+        return n
+
+    def skip_capped_companies(self) -> int:
+        """Queued jobs at companies that already have the lifetime number of applications leave the queue."""
+        n = self.skip_repeat_roles()
+        cap = int(self.settings.rate_limits.per_company_total or 0)
+        if not cap:
+            return n
+        return n + self.db.xn(
+            "UPDATE jobs SET status='SKIPPED', blocker='company already has ' || ? || ' applications' "
+            "WHERE status IN ('QUALIFIED','DISCOVERED') AND lower(trim(company)) IN (SELECT lower(trim(company)) "
+            "FROM jobs WHERE status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') GROUP BY lower(trim(company)) "
+            "HAVING count(*) >= ?)", (cap, cap))
 
     def walled_ats(self, probe_hours: float = 3) -> set[str]:
         """Sites where most tries in the last 14 days hit a bot check: skipped, except for one test try
@@ -575,7 +608,14 @@ class Pipeline:
                 self.db.update_job(r["id"], status=JobStatus.SKIPPED.value, blocker="already applied")
                 return "next"
             if live:
-                per_co = self.db.one("SELECT count(*) FROM jobs WHERE lower(company)=lower(?) AND status IN "
+                total = self.db.one("SELECT count(*) FROM jobs WHERE lower(trim(company))=lower(trim(?)) AND status IN "
+                                    "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN')", (r["company"],))[0]
+                if s.rate_limits.per_company_total and total >= s.rate_limits.per_company_total:
+                    self.db.update_job(r["id"], status=JobStatus.SKIPPED.value,
+                                       blocker=f"already {total} applications to {r['company']} (limit {s.rate_limits.per_company_total})")
+                    bump("company_total_cap")
+                    return "next"
+                per_co = self.db.one("SELECT count(*) FROM jobs WHERE lower(trim(company))=lower(trim(?)) AND status IN "
                                      "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at>=?",
                                      (r["company"], iso(utcnow() - timedelta(hours=24))))[0]
                 if per_co >= s.rate_limits.per_company_daily:

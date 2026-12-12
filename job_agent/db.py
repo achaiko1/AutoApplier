@@ -327,9 +327,13 @@ class DB:
                          " AND j.status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN','IN_PROGRESS')", (ats_key,))
             if r:
                 return True
-        r = self.one("SELECT 1 FROM jobs WHERE lower(company)=lower(?) AND lower(title)=lower(?)"
-                     " AND status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN')", (company, title))
-        return r is not None
+        from .models import role_key
+        want = role_key(company, title)
+        for r in self.q("SELECT company, title FROM jobs WHERE lower(trim(company))=lower(trim(?))"
+                        " AND status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN')", (company,)):
+            if role_key(r["company"], r["title"]) == want:
+                return True  # never the same role twice, however it was re-posted
+        return False
 
     def possibly_submitted(self, job_id: int) -> bool:
         """A live attempt clicked submit and did not end in a state that proves it was NOT submitted
