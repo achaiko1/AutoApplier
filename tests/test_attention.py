@@ -68,9 +68,9 @@ def test_paused_site_does_not_stall_others(profile, monkeypatch):
     from job_agent.models import JobStatus, utcnow
     p, db = _pipe(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.SUBMITTED_CONFIRMED, "ok"), mx=1)
     db.set_state("attention_day", {"day": p._day(), "n": 1})  # today's allowance used
-    old = _job(db, "Old", ats="ashby")
-    db.x("UPDATE jobs SET status='BLOCKED' WHERE id=?", (old,))
-    for _ in range(6):
+    for k in range(6):  # six different jobs, each blocked on its first try
+        old = _job(db, f"Old{k}", ats="ashby")
+        db.x("UPDATE jobs SET status='BLOCKED' WHERE id=?", (old,))
         db.x("INSERT INTO attempts(job_id,mode,started_at,status,reason) VALUES(?,?,?,?,?)",
              (old, "live", iso(utcnow()), "BLOCKED", "CAPTCHA shown before submit"))
     for i in range(30):

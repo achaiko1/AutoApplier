@@ -274,3 +274,10 @@ def test_ack_and_coding_rules(profile):
     a = eng.resolve(Field(key="i", label="Please specifically be advised that interviews conducted during our recruitment "
                          "process may be recorded", type="radio", options=["I understand"], required=True), ctx)
     assert a.value == "I understand"
+
+
+def test_country_of_residence(profile):
+    from job_agent.profile.answers import AnswerEngine, Field
+    a = AnswerEngine(profile).resolve(Field(key="c", label="What country are you currently a resident of?", type="text",
+                                            required=True), CTX)
+    assert a.value and "unresolved" not in type(a).__name__.lower()

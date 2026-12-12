@@ -774,6 +774,7 @@ RULES: list[Rule] = [
             "rule:no_deadlines")),
     ("other_country_only", re.compile(r"\b(applicants?|candidates?|residents?) only\b"), _other_country_only),
     ("country_reside", re.compile(r"(what|which) country (do|are) you (currently )?(reside|live|located)|"
+                                  r"(what|which) country .{0,30}(resident|citizen of residence|based)|"
                                   r"country (of|you) (current )?(residence|reside|live)"), _text_fact("country")),
     ("state_resident", re.compile(r"(are you|currently) (a )?resident of|do you (currently )?(live|reside) in"),
      lambda p, f, c: _state_resident(p, f, c)),

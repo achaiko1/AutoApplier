@@ -465,12 +465,15 @@ class Pipeline:
         return len(rows)
 
     def bot_check_heavy_ats(self) -> set[str]:
-        """Platforms where at least half of the last 14 days' live tries ended at a bot check."""
+        """Platforms where at least half of the last 3 days' first tries ended at a bot check."""
         out = set()
+        # each job's FIRST try only: re-tries of jobs that were already blocked once would make a site look
+        # walled when fresh applications go through
         for r in self.db.q("SELECT COALESCE(j.ats,'') ats, count(*) n, sum(a.status='BLOCKED' AND "
                            "(a.reason LIKE '%CAPTCHA%' OR a.reason LIKE '%bot check%')) b FROM attempts a "
-                           "JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' AND a.started_at>=? GROUP BY 1",
-                           (iso(utcnow() - timedelta(days=14)),)):
+                           "JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' AND a.started_at>=? AND "
+                           "a.id=(SELECT min(id) FROM attempts WHERE job_id=a.job_id AND mode='live') GROUP BY 1",
+                           (iso(utcnow() - timedelta(days=3)),)):
             if r["n"] >= 5 and (r["b"] or 0) / r["n"] >= 0.5:
                 out.add(r["ats"])
         return out

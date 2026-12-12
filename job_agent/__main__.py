@@ -217,6 +217,17 @@ def cmd_diagnose() -> None:
         now_iso = now.isoformat(timespec="seconds")
         why = Counter()
         sample = []
+        try:  # sites resting after CAPTCHAs or errors (the browsers skip them for now)
+            from types import SimpleNamespace
+            from .db import DB as _DB2
+            from .pipeline import Pipeline as _P
+            _sh = SimpleNamespace(db=_DB2())
+            _sh.bot_check_heavy_ats = lambda: _P.bot_check_heavy_ats(_sh)
+            resting = _P.walled_ats(_sh) | _P.bot_check_burst_ats(_sh)
+        except Exception:
+            resting = set()
+        if resting:
+            print("  sites resting (CAPTCHAs or errors; one test try every 3 hours): " + ", ".join(sorted(resting)))
         for r in c.execute("SELECT id, company, title, ats, attempts, not_before, "
                            "json_extract(match_detail,'$.deep.score') ds, json_extract(match_detail,'$.deep.level') lvl "
                            "FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL AND "
@@ -235,6 +246,8 @@ def cmd_diagnose() -> None:
                 why[f"company already got {st.rate_limits.per_company_daily} today"] += 1
             elif r["lvl"] in ("mid", "senior"):
                 why["judged not entry level"] += 1
+            elif (r["ats"] or "") in resting:
+                why[f"site resting ({r['ats']})"] += 1
             else:
                 why["should start"] += 1
                 if len(sample) < 8:
