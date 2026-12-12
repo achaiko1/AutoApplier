@@ -1,7 +1,7 @@
 # Candidate profile: the ONLY source of answers the agent may give.
 # Copied to data/candidate_profile.yaml on first run (data/ is git-ignored).
 # null = not confirmed yet -> any required question that needs it goes to the review queue.
-# Eligibility facts below were confirmed by the candidate in the project brief.
+# Every eligibility fact below starts unconfirmed (null); confirm each one in the dashboard.
 
 first_name: ""
 last_name: ""
@@ -18,14 +18,14 @@ github: ""
 website: ""
 pronouns: ""
 
-us_citizen: true
-authorized_us: true
-sponsorship_now: false
-sponsorship_future: false
-willing_to_relocate_nyc: true
-open_to_onsite: true
-open_to_hybrid: true
-open_to_remote: true
+us_citizen: null
+authorized_us: null
+sponsorship_now: null
+sponsorship_future: null
+willing_to_relocate_nyc: null
+open_to_onsite: null
+open_to_hybrid: null
+open_to_remote: null
 over_18: null
 security_clearance: null      # never inferred from citizenship
 salary_expectation: null      # no minimum; null = leave optional salary fields blank
