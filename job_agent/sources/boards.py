@@ -337,9 +337,9 @@ class Jooble(Source):
     homepage = "https://jooble.org/api/about"
     requires_env = ("JOOBLE_API_KEY",)
     min_interval_minutes = 120
-    DAILY_CAP = 80  # free tier: 100 calls a day; keep a margin
-    PER_RUN = 7  # 12 runs a day x 7 = 84 > cap, so the cap ends the day's searching
-    notes = ("Free API key from jooble.org/api/about (100 calls/day; uses at most 80). Searches entry-level software "
+    DAILY_CAP = 98  # free tier: 100 calls a day; the user wants it used in full (2 spare so it never errors)
+    PER_RUN = 9  # 12 runs a day x 9 = 108 > cap, so the whole allowance gets used
+    notes = ("Free API key from jooble.org/api/about (100 calls/day; uses up to 98). Searches entry-level software "
              "roles in NYC first, then NJ and remote, rotating through the searches.")
     QUERIES = ["junior software engineer", "entry level software engineer", "new grad software engineer",
                "associate software engineer", "junior developer", "data engineer entry level",
