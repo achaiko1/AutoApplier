@@ -1,13 +1,43 @@
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+build/
+dist/
 .venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local secrets and credentials (never commit)
 .env
-/data/
-!/data/.gitkeep
-*.db
-*.db-wal
-*.db-shm
+.env.*
+!.env.example
 secrets/
 *.json.key
 service_account*.json
-.pytest_cache/
+credentials*.json
+token*.json
+client_secret*.json
+
+# Personal data: profile, resumes, database, exported bundles
+/data/
+!/data/.gitkeep
+candidate_profile.yaml
+job-agent-data*.zip
+resumes/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
