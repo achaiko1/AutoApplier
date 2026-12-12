@@ -35,6 +35,7 @@ NEXT = ["[data-automation-id=bottom-navigation-next-button]", "[data-automation-
         "button:has-text('Save and Continue')", "button:has-text('Next')"]
 DONE_TEXT = re.compile(r"application (was |has been )?submitted|thank you for (applying|your application)|"
                        r"successfully submitted|we.ve received your application|congratulations", re.I)
+ALREADY_TEXT = re.compile(r"you (have|.ve) already applied|already (submitted|applied) (an application )?for this", re.I)
 EXISTS_TEXT = re.compile(r"(account|user).{0,40}already exists|already (have|has) an account|email address is already", re.I)
 VERIFY_TEXT = re.compile(r"verify your (account|email)|verification email|check your (email|inbox)|"
                          r"sent (you )?an? (email|link)|activate your account", re.I)
@@ -318,7 +319,7 @@ class WorkdayFlow:
 
     # ------------------------------------------------------------------ wizard
     def _wizard(self) -> "ApplyResult":
-        last, same = "", 0
+        last, same, recovered = "", 0, 0
         for _ in range(14):
             if hasattr(self.w, "check_deadline"):
                 self.w.check_deadline()
@@ -341,10 +342,40 @@ class WorkdayFlow:
                 return self._review()
             if re.search(r"experience", step, re.I):
                 self._resume_and_history()
+            if not step:
+                hit = self._recover_blank()
+                if hit not in (True, False):
+                    return hit
+                if hit:
+                    last, same = "", 0
+                    continue
             self._fill_page(step)
             if not self._next():
+                if not step and recovered < 2:
+                    recovered += 1  # page still loading or an interstitial: give it time, then look again
+                    self._settle(5000)
+                    last, same = "", 0
+                    continue
                 return self._result(JobStatus.FAILED_RETRYABLE, f"Workday: no way forward on '{step}'")
         return self._result(JobStatus.NEEDS_REVIEW, "Workday wizard did not finish in 14 pages")
+
+    def _recover_blank(self):
+        """No wizard step shown: an 'Apply manually' chooser, a sign-in form, an 'already applied' notice, or
+        a page that has not rendered yet. Returns a result, True when something was clicked, or False."""
+        body = self._body()
+        if ALREADY_TEXT.search(body):
+            return self._result(JobStatus.DUPLICATE, "Workday says you already applied to this job")
+        if re.search(r"(job|posting) (is )?(no longer|not) (available|open)", body, re.I):
+            return self._result(JobStatus.CLOSED, "Workday posting no longer available")
+        for aid in ("applyManually", "adventureButton", "legalNoticeAcceptButton"):
+            if self._visible(aid):
+                self._click(self._aid(aid))
+                self._settle(2500)
+                return True
+        if self._visible("createAccountSubmitButton") or self._visible("signInSubmitButton"):
+            res = self._sign_in()
+            return res if res is not None else True
+        return False
 
     def _next(self) -> bool:
         for sel in NEXT:

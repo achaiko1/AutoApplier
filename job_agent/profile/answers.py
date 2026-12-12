@@ -748,6 +748,123 @@ def _name(part: str):
     return f
 
 
+NONE_OPT = re.compile(r"^\s*(none|n/?a|not applicable|no (license|certification)s?|i do not (hold|have)|"
+                      r"none of (the|these) (above|apply)|no\b)", re.I)
+CITY_OPT = re.compile(r"new york|nyc|manhattan|jersey|hoboken|newark|remote|chicago|austin|boston|seattle|"
+                      r"san francisco|los angeles|denver|atlanta|detroit|dallas|houston|miami|washington|london|"
+                      r"toronto|aarhus|(?-i:, ?[A-Z]{2}\b)", re.I)
+
+
+def _none_option(fld: Field) -> Optional[str]:
+    return next((o for o in fld.options if NONE_OPT.search(o)), None)
+
+
+def _city_choice(fld: Field) -> bool:
+    """A dropdown whose label is itself a city and whose options are cities ('Austin': Austin / Chicago / New York)."""
+    if len(fld.options) < 2:
+        return False
+    lab = norm_text(fld.label)
+    cities = [o for o in fld.options if CITY_OPT.search(o)]
+    return len(cities) >= max(2, len(fld.options) // 2) and (
+        any(norm_text(o) == lab for o in fld.options) or (len(lab) < 30 and CITY_OPT.search(fld.label) is not None))
+
+
+def _pick_city(p: Profile, fld: Field, ctx: JobContext):
+    res = _which_office(p, fld, ctx)
+    if isinstance(res, Answer):
+        return res
+    o = _none_option(fld)
+    return Answer(o, "rule:no_city_in_target_area") if o else res
+
+
+def _licenses(p: Profile, fld: Field, ctx: JobContext):
+    """'Licenses / certifications held' (Series 7, CPA...): the candidate holds none of the listed ones."""
+    if getattr(p, "finra_registered", None):
+        return Unresolved("licenses: candidate holds some")
+    if fld.type == "checkbox_group":
+        o = _none_option(fld)
+        return Answer([o] if o else [], "rule:no_licenses")
+    if fld.options:
+        o = _none_option(fld)
+        return Answer(o, "rule:no_licenses") if o else Unresolved("no 'none' option for licenses")
+    return Answer("None", "rule:no_licenses")
+
+
+def _has_degree(level: str):
+    rx = {"bachelor": r"bachelor|\bb\.?s\.?c?\b|\bb\.?a\b|\bb\.?eng|\bb\.?tech|master|\bm\.?s\b|ph\.?d",
+          "master": r"master|\bm\.?s\.?c?\b|\bm\.?eng|\bmba\b|ph\.?d"}[level]
+
+    def f(p: Profile, fld: Field, ctx: JobContext):
+        if not p.education:
+            return Unresolved("education missing from profile")
+        have = any(re.search(rx, e.degree or "", re.I) for e in p.education)
+        if level == "bachelor" and not have:
+            return Unresolved("degree level not clear from profile")
+        return Answer(have, "profile:education.degree")
+    return f
+
+
+def _school(p: Profile, fld: Field, ctx: JobContext):
+    res = _edu("school")(p, fld, ctx)
+    if isinstance(res, Answer) and fld.options and fld.type in ("select", "radio") and not choose_option(fld.options, res.value):
+        o = next((o for o in fld.options if re.search(r"^\s*other\b|not listed|none of", o, re.I)), None)
+        if o:
+            return Answer(o, "rule:school_not_listed")
+    return res
+
+
+def _currency(p: Profile, fld: Field, ctx: JobContext):
+    if fld.options:
+        o = next((o for o in fld.options if re.search(r"\busd\b|us dollar|u\.s\. dollar|^\s*\$", o, re.I)), None)
+        return Answer(o, "rule:currency_usd") if o else Unresolved("no USD option")
+    return Answer("USD", "rule:currency_usd")
+
+
+def _bonus(p: Profile, fld: Field, ctx: JobContext):
+    if fld.options:
+        o = next((o for o in fld.options if re.search(r"flexib|open|negotiab|no preference|n/?a|none", o, re.I)), None)
+        return Answer(o, "rule:bonus_flexible") if o else Unresolved("bonus options")
+    return Answer("Flexible / open to discussion", "rule:bonus_flexible")
+
+
+def _deferred_comp(p: Profile, fld: Field, ctx: JobContext):
+    if fld.options:
+        o = _none_option(fld) or next((o for o in fld.options if re.search(r"flexib|open|negotiab", o, re.I)), None)
+        return Answer(o, "rule:no_deferred_comp") if o else Unresolved("deferred compensation options")
+    return Answer("None", "rule:no_deferred_comp")
+
+
+def _skill_level(p: Profile, fld: Field, ctx: JobContext):
+    """'Kubernetes experience' / 'Go experience' with level options: the truthful level from the resume."""
+    m = re.match(r"^\s*(?:years of |level of )?([a-z0-9+#. ]{1,25}?)\s+(?:experience|proficiency)\s*(?:level)?\??\s*$",
+                 fld.label.lower())
+    if not m or not fld.options:
+        return Unresolved("skill level question")
+    skill = norm_text(m.group(1))
+    from .resume import SKILL_VOCAB
+    if skill not in {norm_text(v) for v in SKILL_VOCAB} | {"go", "golang"}:
+        return Unresolved("not a named technology")  # "work experience", "relevant experience"...
+    known = {norm_text(s) for s in (p.skills or [])}
+    if skill in known or re.search(r"(^|\W)" + re.escape(m.group(1).strip()) + r"(\W|$)", p.resume_text or "", re.I):
+        return Unresolved(f"has {skill}: level needs the candidate")
+    o = next((o for o in fld.options if re.search(r"^\s*(none|no experience|0\b|never|n/?a|not familiar|"
+                                                  r"no\b)", o, re.I)), None)
+    return Answer(o, "resume:not_listed") if o else Unresolved(f"no 'none' level for {skill}")
+
+
+def _skills_multi(p: Profile, fld: Field, ctx: JobContext):
+    """'Which of these tools have you used?' (AWS / Azure / Docker...): only the ones on the resume."""
+    if fld.type != "checkbox_group" and not (fld.type == "combobox" and len(fld.options) > 2):
+        return Unresolved("not a multi-select")
+    text = " ".join(p.skills or []) + " " + (p.resume_text or "")
+    picks = [o for o in fld.options if len(o.strip()) > 1 and re.search(
+        r"(^|\W)" + re.escape(o.strip()) + r"(\W|$)", text, re.I if len(o.strip()) > 3 else 0)]
+    if picks:
+        return Answer(picks, "resume:skills")
+    o = _none_option(fld)
+    return Answer([o], "resume:skills") if o else Unresolved("none of the listed tools on the resume")
+
+
 # Order matters: specific before generic. Patterns run on the normalized label.
 RULES: list[Rule] = [
     ("eeo", EEO_RX, _eeo),
@@ -863,6 +980,20 @@ RULES: list[Rule] = [
                           r"open to (working )?(in person|on ?site|hybrid|in (the )?office)|"
                           r"(work|report) (from|to|in) (the|our|one of our) offices?|days (a|per) week in|"
                           r"(willing|able|comfortable).{0,40}(on ?site|in (the )?office|in person|hybrid|commut)"), _onsite),
+    ("production_code", re.compile(r"(can|are) you (able to )?write production( level| grade| quality| ready)? code"),
+     lambda p, f, c: Answer(True, "resume:software_experience")),
+    ("licenses", re.compile(r"^(professional )?licen[cs]es?( (and|or) certifications?)?$|^certifications?( (and|or) licen[cs]es?)?$|"
+                            r"licen[cs]es? .{0,3}certifications?|(which|what) (licen[cs]es|certifications) do you (hold|have)"),
+     _licenses),
+    ("ai_policy", re.compile(r"\bai\b.{0,25}polic|polic.{0,25}\b(ai|artificial intelligence)\b|"
+                             r"(use of|using) (ai|artificial intelligence).{0,40}interview"), _ack_option),
+    ("duolingo", re.compile(r"duolingo"),
+     lambda p, f, c: Answer(None, "skip") if not f.required else Answer("N/A", "rule:no_duolingo")),
+    ("bachelor", re.compile(r"(do|did) you (hold|have|possess|earn|complete)( a| an)? (bachelor|undergraduate)"),
+     _has_degree("bachelor")),
+    ("currency", re.compile(r"currency"), _currency),
+    ("bonus", re.compile(r"(desired|expected|target) bonus|bonus (expectation|target|requirement)"), _bonus),
+    ("deferred_comp", re.compile(r"deferred comp"), _deferred_comp),
     ("salary", re.compile(r"salary|compensation|pay (expectation|requirement)|desired (pay|rate)|expected (pay|rate)"),
      lambda p, f, c: _salary(p, f, c)),
     ("history_date", re.compile(r"^(start|end|from|to|graduation)( date)?( month| year)$|^(start|end) (month|year)$|"
@@ -895,7 +1026,8 @@ RULES: list[Rule] = [
      lambda p, f, c: Answer(True, "profile:country") if norm_text(p.country) in ("united states", "usa", "us")
      else Unresolved("location country")),
     ("privacy_ack", re.compile(r"consent to .{0,80}(collect|stor|process)|privacy (policy|notice)|data (processing|protection)|gdpr|retain (my|your) (data|information)|"
-                               r"candidate privacy|personal (data|information).{0,40}(process|store|retain)|terms (and|&) conditions|"
+                               r"candidate privacy|personal (data|information).{0,40}(process|store|retain)|"
+                               r"(processing|use|handling) of (your |my )?personal (data|information)|terms (and|&) conditions|"
                                r"(have )?read (and|&) (consent|agree|accept|acknowledge)|read (our|the) job description"), _consent),
     ("accuracy_cert", re.compile(r"(certify|confirm|attest)(?!.{0,40}(education|degree|school)).{0,60}"
                                  r"(true|accurate|complete|correct)"), _accuracy_cert),
@@ -921,7 +1053,7 @@ RULES: list[Rule] = [
     ("website", re.compile(r"website|portfolio|personal (site|url|page)|other (url|link)|blog"),
      lambda p, f, c: Answer(p.website, "profile:website") if p.website
      else (Answer(p.github, "profile:github") if p.github else Unresolved("no website in profile"))),
-    ("street", re.compile(r"street|address line|mailing address|home address|^address$"),
+    ("street", re.compile(r"street|address line|mailing address|home address|^address$|(legal|residential|permanent|current) address$"),
      lambda p, f, c: Answer(p.street_address, "profile:street_address") if p.street_address
      else Unresolved("street address not stored in profile")),
     ("postal", re.compile(r"zip|postal"), _text_fact("postal_code", True)),
@@ -945,11 +1077,15 @@ RULES: list[Rule] = [
     ("seniority_level", re.compile(r"(seniority|experience|career) level"), _seniority_level),
     ("referral", re.compile(r"(were|was) you referred|referred (to this role )?by|referral( name| source)?$|"
                             r"employee referral"), lambda p, f, c: Answer(False if f.options else "No", "rule:no_referral")),
-    ("school", re.compile(r"school|university|college|institution"), _edu("school")),
+    ("school", re.compile(r"school|university|college|institution"), _school),
     ("degree", re.compile(r"^degree|highest (level of )?(education|degree)|degree (type|level)"), _edu("degree")),
     ("major", re.compile(r"major|discipline|field of study|area of study"), _edu("field")),
     ("grad_date", re.compile(r"graduat"), _grad_date),
     ("gpa", re.compile(r"\bgpa\b|grade point"), _edu("gpa")),
+    ("skill_level", re.compile(r"^(years of |level of )?[a-z0-9+#. ]{1,25} (experience|proficiency)( level)?$"), _skill_level),
+    ("skills_multi", re.compile(r"(which|what) (of (the|these) )?(tools|technologies|platforms|frameworks|programming languages|"
+                                r"cloud)|(tools|technologies|platforms) .{0,30}(used|worked with|familiar|experience)"),
+     _skills_multi),
     ("skill_exp", re.compile(r"(do you have|have you).{0,20}experience (with|in|using)"), _skill_experience),
 ]
 
@@ -976,13 +1112,19 @@ class AnswerEngine:
             # Inverted wording ("Are you NOT authorized...") flips the meaning of a stored yes/no fact.
             # Never guess: send it to the exception queue; the saved answer is reused next time.
             return self._optional(fld, Unresolved("negated question wording; needs a confirmed answer"))
+        if fld.options and _city_choice(fld):
+            res = _pick_city(self.p, fld, ctx)
+            if isinstance(res, Answer):
+                return self._fit(fld, res)
         for name, rx, fn in RULES:
             if rx.search(q) or (name == "eeo" and rx.search(fld.label)):
                 res = fn(self.p, fld, ctx)
                 if isinstance(res, Unresolved) and name in ("skill_exp", "history_company", "history_title", "history_date",
                                                             "grad_date", "high_school", "language_level", "years_experience",
                                                             "how_heard", "work_cities", "which_office", "advised_ack",
-                                                            "bare_ack", "coding_time", "pdf_note"):
+                                                            "bare_ack", "coding_time", "pdf_note", "skill_level",
+                                                            "skills_multi", "bonus", "deferred_comp", "currency",
+                                                            "licenses", "bachelor"):
                     break  # not a hard fact question: fall through to the fallbacks below
                 fit = self._fit(fld, res) if isinstance(res, Answer) else None
                 if (isinstance(fit, Unresolved) or isinstance(res, Unresolved)) and fld.options and fld.required \

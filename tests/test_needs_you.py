@@ -316,3 +316,30 @@ def test_questions_command_lists_open_questions(profile, capsys):
     assert main(["questions"]) == 0
     out = capsys.readouterr().out
     assert "favorite data structure" in out and "Heap / Trie" in out
+
+
+def test_city_choice_dropdowns_pick_new_york(profile):
+    assert res(profile, "Austin", "select", ["Austin", "Chicago", "New York"]).value == "New York"
+    assert res(profile, "San Francisco, CA", "select", ["San Francisco, CA", "New York, NY", "Seattle, WA"]).value \
+        == "New York, NY"
+    assert res(profile, "Detroit, MI", "select", ["Detroit, MI", "Dallas, TX", "None of the above"]).value \
+        == "None of the above"
+    # a yes/no question is not a city list
+    assert res(profile, "Are you located in NYC?", "select", ["Yes", "No"]).value == "Yes"
+
+
+def test_new_auto_answers(profile):
+    assert res(profile, "Can you write production level code?", "radio", ["Yes", "No"]).value == "Yes"
+    assert res(profile, "Licenses/Certifications", "checkbox_group", ["Series 7", "Series 63", "None"]).value == ["None"]
+    assert res(profile, "Processing of Personal Data", "radio", ["Acknowledge", "Decline"]).value == "Acknowledge"
+    assert res(profile, "AI Policy for Interviewers", "radio", ["Yes", "No"]).value == "Yes"
+    assert res(profile, "Do you hold a Bachelor's Degree?", "radio", ["Yes", "No"]).value == "Yes"
+    assert res(profile, "Salary currency", "select", ["EUR", "GBP", "USD"]).value == "USD"
+    assert res(profile, "Desired bonus").value
+    assert res(profile, "Deferred compensation").value == "None"
+    assert res(profile, "Kubernetes experience", "select", ["None", "1-2 years", "3+ years"]).value == "None"
+    assert isinstance(res(profile, "Python experience", "select", ["None", "1-2 years", "3+ years"]), Unresolved)
+    assert res(profile, "Which of these tools have you used?", "checkbox_group",
+               ["AWS", "Docker", "Python", "Git"]).value == ["Python", "Git"]
+    assert res(profile, "Please select your school:", "select", ["State College", "Other"]).value == "Other"
+    assert res(profile, "Duolingo username").value == "N/A"

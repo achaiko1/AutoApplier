@@ -21,8 +21,10 @@ from typing import Any, Callable, Optional
 
 from ..config import Profile, data_dir
 from ..models import JobStatus
-from ..profile.answers import Answer, AnswerEngine, Field, JobContext, Unresolved, norm_q
+from ..profile.answers import Answer, AnswerEngine, Field, JobContext, Unresolved, norm_q, norm_text
 from .pdf import text_to_pdf
+
+RACE_OR_EEO = re.compile(r"\brace\b|ethnic|hispanic|latin|gender|veteran|disabilit|sexual orientation|pronoun", re.I)
 
 log = logging.getLogger("job_agent.apply")
 EXTRACT_JS = (Path(__file__).parent / "extract.js").read_text(encoding="utf-8")
@@ -244,7 +246,7 @@ class BrowserWorker:
         from datetime import datetime, timezone
         self._job = {"mode": self.default_mode, "resume_src": "resume:original", "cover_src": None, "clause": "",
                      "started": datetime.now(timezone.utc), "company": ctx.company, "url": url,
-                     "job_id": job_id, "on_submit_click": on_submit_click}
+                     "job_id": job_id, "on_submit_click": on_submit_click, "ctx": ctx}
         saved = (self.engine.generator, self.engine.classifier, self.engine.chooser)
         self._deadline_min = 20 if "myworkdayjobs" in (url or "") else self.APP_TIMEOUT_MIN
         self._deadline = time.time() + 60 * self._deadline_min
@@ -488,6 +490,8 @@ class BrowserWorker:
                 if loc.count() and loc.is_visible():
                     btn = loc
                     break
+            if btn is None:
+                btn = self._find_submit(page)
             if btn is None:
                 return ApplyResult(JobStatus.FAILED_RETRYABLE, "submit button not found", fields=filled, screenshot=shot)
             if self._captcha_visible(page):
@@ -743,7 +747,9 @@ class BrowserWorker:
                     city, st = [x.strip() for x in str(value).split(",", 1)]
                     names = {st.lower(), US_STATES.get(st.upper(), "").lower()} - {""}
                     any_suggestions = False
-                    for query in (city, f"{city}, {st}", f"{city} {US_STATES.get(st.upper(), st)}"):
+                    zip_ = (self.profile.postal_code or "").strip()
+                    queries = [city, f"{city}, {st}", f"{city} {US_STATES.get(st.upper(), st)}"] + ([zip_] if zip_ else [])
+                    for query in queries:
                         loc.fill("")
                         loc.type(query, delay=40)  # place-search widgets react to key presses, not fill()
                         texts = []
@@ -759,7 +765,11 @@ class BrowserWorker:
                                 target = i
                                 break
                         if target is None:
-                            target = next((i for i, t in enumerate(texts) if city.lower() in t.lower()), None)
+                            target = next((i for i, t in enumerate(texts) if city.lower() in t.lower()
+                                           or (query == zip_ and zip_ in t)), None)
+                        if target is None and query == zip_ and len(texts) == 1 and \
+                                any(re.search(r"\b" + re.escape(n) + r"\b", texts[0].lower()) for n in names):
+                            target = 0  # the postal code resolved to one place in the right state
                         if target is not None:
                             break
                     if target is None and not any_suggestions:
@@ -809,6 +819,65 @@ class BrowserWorker:
                 break
         return None
 
+    def _find_submit(self, page, prof: Optional[AtsProfile] = None):
+        """The submit button, also when it sits below the fold or is worded 'Submit application' / 'Apply'."""
+        try:
+            page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+            page.wait_for_timeout(500)
+        except Exception:
+            pass
+        for sel in (prof.submit if prof else []):
+            loc = page.locator(sel).first
+            if loc.count() and loc.is_visible():
+                return loc
+        for role in ("button", "link"):
+            try:
+                loc = page.get_by_role(role, name=re.compile(r"^\s*(submit( (my )?application)?|apply( now)?|send application)\s*$",
+                                                             re.I)).last
+                if loc.count() and loc.is_visible() and loc.is_enabled():
+                    return loc
+            except Exception:
+                continue
+        try:
+            loc = page.locator("input[type=submit], button[type=submit]").last
+            if loc.count() and loc.is_visible():
+                return loc
+        except Exception:
+            pass
+        return None
+
+    def _repair_rejected(self, page, labels: list[str]) -> int:
+        """Fill the fields the form rejected (often a race / ethnicity menu that appeared after an earlier
+        answer, or a menu whose pick did not register) and report how many were set."""
+        ctx = self._job.get("ctx")
+        if ctx is None:
+            return 0
+        try:
+            fields = [Field(**{k: v for k, v in x.items() if k in Field.__dataclass_fields__})
+                      for x in page.evaluate(EXTRACT_JS)]
+        except Exception:
+            return 0
+        want = [norm_text(x) for x in labels if x]
+        fixed = 0
+        for f in fields:
+            lab = norm_text(f.label)
+            if f.type == "file" or not lab or not any(w and (w in lab or lab in w) for w in want):
+                continue
+            res = self.engine.resolve(f, ctx)
+            val = res.value if isinstance(res, Answer) else None
+            if val is None and f.options and RACE_OR_EEO.search(f.label):
+                val = next((o for o in f.options if re.search(r"decline|prefer not|do not wish|don.t wish|not to (say|disclose)",
+                                                              o, re.I)), None)
+            if val is None:
+                continue
+            try:
+                if self._fill(page, f, val):
+                    fixed += 1
+            except Exception:
+                continue
+        log.info("repaired %d rejected field(s) before resubmitting", fixed)
+        return fixed
+
     def _email_link(self, page) -> bool:
         """The portal asks to click a link in an email: open it (same site only) in this browser."""
         if not self.mailbox or not getattr(self.mailbox, "ok", False):
@@ -829,7 +898,7 @@ class BrowserWorker:
 
     def _verify(self, page, prof: AtsProfile, before_url: str, shot: str, filled, cover, resume_id) -> ApplyResult:
         deadline = time.time() + 25
-        code_tried = link_tried = False
+        code_tried = link_tried = repaired = False
         while time.time() < deadline:
             page.wait_for_timeout(1500)
             url = page.url
@@ -882,6 +951,14 @@ class BrowserWorker:
                     const err = e.getAttribute('aria-describedby') && document.getElementById(e.getAttribute('aria-describedby').split(' ')[0]);
                     return [(lab && lab.innerText) || e.getAttribute('aria-label') || e.name || id || 'field',
                             (err && err.innerText) || ''].map(s => (s || '').trim().slice(0, 160)); })""")
+                if not repaired and bad:
+                    repaired = True  # one repair pass: answer the rejected fields again, then submit once more
+                    if self._repair_rejected(page, [lab for lab, _ in bad]):
+                        btn = self._find_submit(page, prof)
+                        if btn is not None:
+                            btn.click()
+                            deadline = time.time() + 25
+                            continue
                 qs = [{"label": lab, "reason": "rejected on submit" + (f": {msg}" if msg else "")} for lab, msg in bad] or \
                      [{"label": "validation errors on submit", "reason": "see screenshot"}]
                 return ApplyResult(JobStatus.NEEDS_REVIEW, "form rejected input: " + "; ".join(q["label"] for q in qs)[:200],
