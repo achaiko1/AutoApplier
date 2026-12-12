@@ -483,7 +483,12 @@ def main(argv: list[str] | None = None) -> int:
         prof = p.store.profile()
         raw = a.value.strip()
         yes = raw.lower() in ("yes", "y", "true", "1")
-        if a.field.startswith("disclosure:"):  # e.g. disclosure:criminal_record no
+        if a.field.startswith("eeo:"):  # e.g. eeo:hispanic No ; eeo:race_fallback "White;East Asian"
+            k = a.field.split(":", 1)[1]
+            prof.eeo_answers[k] = [x.strip() for x in raw.split(";") if x.strip()] if k in ("race_fallback", "race_multi") \
+                else raw
+            prof.eeo_policy = "answers"
+        elif a.field.startswith("disclosure:"):  # e.g. disclosure:criminal_record no
             prof.disclosures[a.field.split(":", 1)[1]] = {"answer": yes if raw.lower() in ("yes", "y", "no", "n", "true",
                                                                                           "false") else raw,
                                                           "confirmed": True}

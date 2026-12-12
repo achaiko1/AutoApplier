@@ -369,3 +369,19 @@ def test_cooldown_and_fixes(profile):
     assert res(profile, "AWS", "checkbox_group", ["AWS", "Python", "Docker"]).value == ["Python"]
     q = profile.model_copy(update={"salary_expectation": "open"})
     assert res(q, "Annual salary expectations", "select", ["Under 80k", "Negotiable"]).value == "Negotiable"
+
+
+def test_start_date_and_eeo_answers(profile):
+    from datetime import date, timedelta
+    p = profile.model_copy(update={"earliest_start_date": "immediately", "eeo_policy": "answers",
+                                   "eeo_answers": {"race": "Two or More Races", "race_fallback": ["White", "East Asian"],
+                                                   "hispanic": "No", "disability": "Yes",
+                                                   "veteran": "I am not a protected veteran"}})
+    assert res(p, "Earliest start date", "date").value == (date.today() + timedelta(days=1)).isoformat()
+    assert res(p, "When can you start?").value
+    assert res(p, "Race", "select", ["White", "Asian", "Decline to self-identify"]).value == "White"
+    assert res(p, "Race", "select", ["Two or More Races", "White"]).value == "Two or More Races"
+    assert res(p, "Are you Hispanic/Latino?", "select", ["Yes", "No", "Decline"]).value == "No"
+    assert res(p, "Veteran Status", "select", ["I am a protected veteran", "I am not a protected veteran",
+                                                "Decline"]).value == "I am not a protected veteran"
+    assert res(p, "Gender", "select", ["Male", "Female", "Decline to self-identify"]).value == "Decline to self-identify"

@@ -888,6 +888,20 @@ def _no_masters(p: Profile, fld: Field):
     return Answer("Not applicable", "profile:education")
 
 
+def _start_date(p: Profile, fld: Field, ctx: JobContext):
+    """'Immediately' becomes the day after the application when the form wants a date (the candidate's rule)."""
+    v = (p.earliest_start_date or "").strip()
+    if v.lower() in ("immediately", "asap", "now", "immediate") and (
+            fld.type == "date" or re.search(r"date|mm|yyyy|when", fld.label, re.I)) and not fld.options:
+        from datetime import date, timedelta
+        d = date.today() + timedelta(days=1)
+        lab = norm_q(fld.label)
+        if fld.type == "date" or "yyyy mm" in lab:
+            return Answer(d.isoformat(), "profile:earliest_start_date")
+        return Answer(d.strftime("%m/%d/%Y"), "profile:earliest_start_date")
+    return _text_fact("earliest_start_date")(p, fld, ctx)
+
+
 def _recording(p: Profile, fld: Field, ctx: JobContext):
     if p.interview_recording_ok is None:
         return _ack_option(p, fld, ctx)  # a notice to acknowledge
@@ -1071,7 +1085,7 @@ RULES: list[Rule] = [
      lambda p, f, c: Answer(p.experience[0].title, "profile:experience") if f.section == "employment" and p.experience
      else Unresolved("title field outside an employment section")),
     ("start_date", re.compile(r"start date|when can you start|available to start|earliest.{0,20}start|notice period"),
-     lambda p, f, c: _text_fact("notice_period")(p, f, c) if "notice" in f.label.lower() else _text_fact("earliest_start_date")(p, f, c)),
+     lambda p, f, c: _text_fact("notice_period")(p, f, c) if "notice" in f.label.lower() else _start_date(p, f, c)),
     ("how_heard", re.compile(r"how (did )?you (initially |first |originally )?(hear|heard|find|found|learn|learned|come across)|where (did|have) you (hear|heard|find|found|see|learn|learned)|referral source"),
      _how_heard),
     ("language_level", re.compile(r"(proficien|fluen|level).{0,40}\b(english|spanish|russian|french|german|chinese|"
