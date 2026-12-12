@@ -365,6 +365,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test"); sub.add_parser("gmail-test")
     gl = sub.add_parser("google-login"); gl.add_argument("--no-gmail", action="store_true")
     sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("health"); sub.add_parser("finish-list")
+    sub.add_parser("questions")
     mp = sub.add_parser("metrics"); mp.add_argument("--hours", type=float, default=24)
     sub.add_parser("gmail-filters"); sub.add_parser("diagnose"); sub.add_parser("audit-blocked")
     rp = sub.add_parser("report"); rp.add_argument("--days", type=int, default=2)
@@ -432,6 +433,25 @@ def main(argv: list[str] | None = None) -> int:
         print(p.sync())
         print("Your tracker:", info["sheet_url"])
         print("Restart the agent so it picks this up:  Stop-ScheduledTask JobAgent; Start-ScheduledTask JobAgent")
+        return 0
+    if a.cmd == "questions":  # every distinct question that sent an application to Needs you, most frequent first
+        from collections import Counter as _C
+        from .profile.answers import norm_q as _nq
+        qs, label, opts = _C(), {}, {}
+        for r in p.db.q("SELECT a.questions FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE "
+                        "a.id=(SELECT max(id) FROM attempts WHERE job_id=j.id) AND j.status IN ('NEEDS_REVIEW','PARKED','FAILED')"):
+            for x in json.loads(r[0] or "[]"):
+                k = _nq(x.get("label") or "")
+                if not k or k in (p.store.profile().saved_answers or {}):
+                    continue
+                qs[k] += 1
+                label.setdefault(k, (x.get("label") or "")[:160])
+                if x.get("options"):
+                    opts.setdefault(k, x["options"][:8])
+        for i, (k, n) in enumerate(qs.most_common(40), 1):
+            print(f"{i}. ({n}x) {label[k]}" + (f"   options: {' / '.join(map(str, opts[k]))}" if k in opts else ""))
+        if not qs:
+            print("no open questions")
         return 0
     if a.cmd == "metrics":
         from .metrics import format_table, platform_metrics

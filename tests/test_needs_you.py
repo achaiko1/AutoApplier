@@ -295,3 +295,24 @@ def test_ai_experience_question_goes_to_generator(profile):
     a = eng.resolve(Field(key="a", label="In 1-2 sentences, how have you used agentic AI to improve an outcome?",
                           type="textarea", required=True), CTX)
     assert calls and a.value and "automation" in a.value
+
+
+def test_questions_command_lists_open_questions(profile, capsys):
+    import json
+    from job_agent.__main__ import main
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB
+    from job_agent.pipeline import Pipeline
+    store = ConfigStore()
+    store.save_profile(profile)
+    db = DB()
+    Pipeline(store=store, db=db)
+    db.x("INSERT INTO jobs(company, title, status, first_seen_at, updated_at, last_seen_at, url, source, source_job_id) "
+         "VALUES('Acme','SWE','NEEDS_REVIEW','x','x','x','https://x','t','q1')")
+    jid = db.one("SELECT max(id) FROM jobs")[0]
+    db.x("INSERT INTO attempts(job_id, mode, started_at, status, questions) VALUES(?,?,?,?,?)",
+         (jid, "live", "x", "NEEDS_REVIEW", json.dumps([{"label": "What is your favorite data structure?",
+                                                         "options": ["Heap", "Trie"]}])))
+    assert main(["questions"]) == 0
+    out = capsys.readouterr().out
+    assert "favorite data structure" in out and "Heap / Trie" in out

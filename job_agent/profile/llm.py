@@ -138,6 +138,8 @@ def _facts(p: Profile) -> str:
             "needs_sponsorship": p.sponsorship_now, "languages": p.languages, "high_school": p.high_school,
         }.items() if v not in (None, "", [])},
         "about_me": p.about_me,
+        # the candidate's own answers to earlier questions: reuse and adapt them to new wordings
+        "candidate_answers": dict(list((p.saved_answers or {}).items())[:60]),
     }, ensure_ascii=False)
 
 
