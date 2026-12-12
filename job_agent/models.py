@@ -98,6 +98,22 @@ def canonical_url(url: str) -> str:
 _CORP = re.compile(r"\b(inc|llc|ltd|corp|corporation|co|company|technologies|technology|labs|group|holdings)\b")
 
 
+_ROLE_NOISE = re.compile(
+    r"\b(remote|hybrid|on-?site|in[- ]office|us|usa|united states|new york( city)?|nyc|ny|manhattan|brooklyn|"
+    r"new jersey|nj|jersey city|hoboken|san francisco|sf|seattle|austin|boston|chicago|los angeles|la|"
+    r"[a-z]{2}-\d+|req(uisition)?\s*#?\s*\w*\d\w*|r\d{4,}|\d{4,}|job id\s*\w+)\b", re.I)
+
+
+def role_key(company: str, title: str) -> str:
+    """The same role, however it's posted: 'Software Engineer (NYC) - Remote' and 'Software Engineer, New York'
+    are one role; 'Software Engineer, Payments' and 'Software Engineer, Infra' are two."""
+    c = _CORP.sub("", norm_text(company)).replace(" ", "")
+    t = re.sub(r"[\(\[\{][^\)\]\}]*[\)\]\}]", " ", (title or "").lower())  # (NYC), [Remote], {2026}
+    t = _ROLE_NOISE.sub(" ", t)
+    t = norm_text(t)
+    return f"{c}|{t}"
+
+
 def fuzzy_key(company: str, title: str, location: str) -> str:
     c = _CORP.sub("", norm_text(company)).replace(" ", "")
     t = norm_text(title)
