@@ -55,7 +55,7 @@ class Http:
         if left > 0:
             # A shared API (Greenhouse, Lever, ...) asked for a short rest: wait it out instead of failing
             # every remaining board. A longer rest means skipping this request.
-            if left <= 120:
+            if left <= 130:  # (cooldowns are capped at 120 s; margin for float rounding)
                 time.sleep(left)
             else:
                 e = RateLimited(f"HTTP 429 (cooling down {host})", request=req, response=httpx.Response(429, request=req))
