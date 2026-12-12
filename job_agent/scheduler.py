@@ -66,6 +66,12 @@ class Scheduler:
         sent = db.one("SELECT count(*) FROM jobs WHERE status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') "
                       "AND applied_at>=?", (since,))[0]
         rep: dict = {"at": iso(utcnow()), "sent_last_30_min": sent, "found": [], "did": []}
+        try:
+            n = p.requeue_answerable()
+            if n:
+                rep["did"].append(f"{n} Needs-you job(s) now answerable: back in the queue")
+        except Exception as e:
+            db.log("watchdog", f"requeue check failed: {e}", "error")
         if sent or p.state() != "running" or p.killed():
             if p.state() != "running":
                 rep["found"].append(f"agent is {p.state()} (left as you set it)")

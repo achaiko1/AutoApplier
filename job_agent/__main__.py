@@ -244,6 +244,12 @@ def cmd_diagnose() -> None:
                 why[f"company already has {st.rate_limits.per_company_total} applications"] += 1
             elif st.rate_limits.per_company_daily and per_co >= st.rate_limits.per_company_daily:
                 why[f"company already got {st.rate_limits.per_company_daily} today"] += 1
+            elif (st.rate_limits.company_cooldown_after or 0) > 0 and c.execute(
+                    "SELECT count(*) FROM jobs WHERE lower(trim(company))=lower(trim(?)) AND status IN "
+                    "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at>=?",
+                    (r["company"], (now - dt.timedelta(days=st.rate_limits.company_cooldown_days or 7)).isoformat(
+                        timespec="seconds"))).fetchone()[0] >= st.rate_limits.company_cooldown_after:
+                why[f"company resting a week ({st.rate_limits.company_cooldown_after}+ sent)"] += 1
             elif r["lvl"] in ("mid", "senior"):
                 why["judged not entry level"] += 1
             elif (r["ats"] or "") in resting:
@@ -305,8 +311,9 @@ def cmd_diagnose() -> None:
         pass
     try:
         st = _json.loads((c.execute("SELECT value FROM state WHERE key='attention_day'").fetchone() or ["{}"])[0])
+        _lim = ConfigStore().settings().attention_daily_max
         print(f"\n== Handed to you ==\n  {st.get('n', 0)} on {st.get('day', '-')} (limit "
-              f"{ConfigStore().settings().attention_daily_max}); waiting for a later day: "
+              f"{_lim or 'none'}); waiting for a later day: "
               + str(c.execute("SELECT count(*) FROM jobs WHERE status='PARKED'").fetchone()[0]))
         for r in c.execute("SELECT parked_status, substr(blocker,1,60) b, count(*) n FROM jobs WHERE status='PARKED' "
                            "GROUP BY 1,2 ORDER BY n DESC LIMIT 12"):

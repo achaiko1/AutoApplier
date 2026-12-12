@@ -144,6 +144,8 @@ class RateLimits(BaseModel):
     per_company_daily: int = 0  # applications per company per day (0 = no limit; the user's choice 2026-12-12)
     adaptive_workers: bool = False  # True: test 4, 8 and 16 browsers an hour each, keep the one that sends most
     per_company_total: int = 0  # applications per company ever (0 = no lifetime limit; the same role is never repeated)
+    company_cooldown_after: int = 5  # this many sends to one company within company_cooldown_days ...
+    company_cooldown_days: int = 7  # ... rests that company until the window clears (0 = off; the user's rule 2026-12-12)
     discovery_requests_per_second: float = 4.0
 
 

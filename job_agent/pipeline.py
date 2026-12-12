@@ -386,7 +386,10 @@ class Pipeline:
                    ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at >= ?
                    GROUP BY lower(trim(company)) HAVING count(*) >= ?)
                AND lower(trim(company)) NOT IN (SELECT lower(trim(company)) FROM jobs WHERE status IN
-                   ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') GROUP BY lower(trim(company)) HAVING count(*) >= ?)""" + gate + (
+                   ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') GROUP BY lower(trim(company)) HAVING count(*) >= ?)
+               AND lower(trim(company)) NOT IN (SELECT lower(trim(company)) FROM jobs WHERE status IN
+                   ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at >= ?
+                   GROUP BY lower(trim(company)) HAVING count(*) >= ?)""" + gate + (
                 " AND COALESCE(ats,'') NOT IN (" + ",".join("?" * len(skip_ats)) + ")" if skip_ats else "") + """ ORDER BY
                CASE WHEN COALESCE(attempts, 0) > 0 THEN 1 ELSE 0 END,""" + tier_case(m.tiers) + """,
                CASE WHEN posted_at IS NULL THEN 2
@@ -397,8 +400,15 @@ class Pipeline:
                COALESCE(json_extract(score_detail,'$.area_rank'), geo_priority * 10, 99),
                COALESCE(match_score, 0) DESC, score DESC LIMIT ?""",
             (iso(utcnow()), iso(utcnow() - timedelta(hours=24)), int(s.rate_limits.per_company_daily or 10 ** 6), int(s.rate_limits.per_company_total or 10 ** 6),
+             iso(utcnow() - timedelta(days=self._cooldown()[1])), self._cooldown()[0],
              *gargs, *skip_ats, iso(utcnow() - timedelta(hours=tiers[0])),
              iso(utcnow() - timedelta(hours=tiers[1])), iso(utcnow() - timedelta(hours=tiers[2])), limit))
+
+    def _cooldown(self) -> tuple[int, int]:
+        """(sends, days): a company with this many sends within the last `days` rests until the window clears."""
+        rl = self.settings.rate_limits
+        n, d = int(rl.company_cooldown_after or 0), int(rl.company_cooldown_days or 0)
+        return (n, d) if n > 0 and d > 0 else (10 ** 6, 1)
 
     # ------------------------------------------------------------ the candidate's daily allowance
     CAPTCHA_NOTE = ("Not sent: {ats} showed a CAPTCHA (the agent never solves them). Tried again automatically "
@@ -712,6 +722,13 @@ class Pipeline:
                 if s.rate_limits.per_company_daily and per_co >= s.rate_limits.per_company_daily:
                     bump("company_daily_cap")
                     return "next"
+                cn, cd = self._cooldown()
+                recent = self.db.one("SELECT count(*) FROM jobs WHERE lower(trim(company))=lower(trim(?)) AND status IN "
+                                     "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at>=?",
+                                     (r["company"], iso(utcnow() - timedelta(days=cd))))[0]
+                if recent >= cn:
+                    bump("company_cooldown")
+                    return "next"  # stays queued; goes out once the company's week has passed
                 cap = yearly_cap(r["description"] or "")
                 if cap is not None:
                     this_year = self.db.one("SELECT count(*) FROM jobs WHERE lower(company)=lower(?) AND status IN "
@@ -1112,6 +1129,38 @@ class Pipeline:
         A job already tried 5 times stays where it is: more tries only repeat the same result."""
         return self.db.xn("UPDATE jobs SET status='QUALIFIED', parked_status=NULL WHERE COALESCE(attempts, 0) < 5 AND "
                           "(status='NEEDS_REVIEW' OR (status='PARKED' AND parked_status='NEEDS_REVIEW'))") or 0
+
+    def requeue_answerable(self) -> int:
+        """Retry Needs-you jobs whose open questions the current rules and saved answers now answer
+        (after an update or a new answer), without waiting for the candidate."""
+        from .profile.answers import AnswerEngine, Answer as _A, Field as _F, JobContext as _C
+        eng = AnswerEngine(self.store.profile())
+        ids = []
+        for r in self.db.q("SELECT j.id, j.company, j.title, j.location, a.questions FROM jobs j JOIN attempts a ON "
+                           "a.id=(SELECT max(id) FROM attempts WHERE job_id=j.id) WHERE COALESCE(j.attempts,0) < 5 AND "
+                           "(j.status='NEEDS_REVIEW' OR (j.status='PARKED' AND j.parked_status='NEEDS_REVIEW'))"):
+            try:
+                qs = json.loads(r["questions"] or "[]")
+            except Exception:
+                continue
+            if not qs:
+                continue
+            ctx = _C(company=r["company"] or "", title=r["title"] or "", location=r["location"] or "", description="")
+            ok = True
+            for q in qs:
+                if re.search(r"widget|rejected on submit|upload|cover letter|transcript|signature", q.get("reason") or "", re.I):
+                    continue  # a form problem, not a missing answer: the fixes for those ship in updates
+                f = _F(key=str(q.get("key") or "q"), label=q.get("label") or "", type=q.get("type") or "text",
+                       required=True, options=[str(o) for o in (q.get("options") or [])])
+                a = eng.resolve(f, ctx)
+                if not isinstance(a, _A) or a.value in (None, "", []):
+                    ok = False
+                    break
+            if ok:
+                ids.append(r["id"])
+        for i in ids:
+            self.db.update_job(i, status=JobStatus.QUALIFIED.value, parked_status=None)
+        return len(ids)
 
     def park_over_allowance(self) -> dict:
         """Keep the best items on the candidate's list up to today's allowance and park the rest. Bot checks that

@@ -453,3 +453,36 @@ def test_same_role_never_repeated(profile):
     assert db.already_applied("Acme", "Software Engineer (New York)", None)
     assert p.skip_repeat_roles() == 1
     assert db.one("SELECT status FROM jobs WHERE title='Software Engineer, Payments'")[0] == "QUALIFIED"
+
+
+def test_company_rests_a_week_after_five_sends(profile, monkeypatch):
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.db import iso, utcnow
+    from job_agent.models import JobStatus
+    p, db = _setup(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.DRY_RUN_OK, "ok"))
+    for i in range(5):
+        j = _job(db, "BusyCo")
+        db.x("UPDATE jobs SET status='SUBMITTED_CONFIRMED', applied_at=?, title=?, source_job_id=? WHERE id=?",
+             (iso(utcnow()), f"Role {i}", f"b{i}", j))
+    _job(db, "BusyCo")
+    _job(db, "OtherCo")
+    names = [r["company"] for r in p.queue(limit=10)]
+    assert "OtherCo" in names and "BusyCo" not in names
+    db.x("UPDATE jobs SET applied_at='2026-01-01T00:00:00+00:00' WHERE status='SUBMITTED_CONFIRMED'")
+    assert "BusyCo" in [r["company"] for r in p.queue(limit=10)]
+
+
+def test_needs_you_jobs_requeue_when_now_answerable(profile, monkeypatch):
+    import json
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.models import JobStatus
+    p, db = _setup(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.DRY_RUN_OK, "ok"))
+    a, b = _job(db, "AnsCo"), _job(db, "OpenCo")
+    for j, label in ((a, "Can you write production level code?"), (b, "What did you get when you cracked the code?")):
+        db.x("UPDATE jobs SET status='NEEDS_REVIEW', attempts=1 WHERE id=?", (j,))
+        db.x("INSERT INTO attempts(job_id, mode, started_at, status, questions) VALUES(?,?,?,?,?)",
+             (j, "live", "2026-12-12", "NEEDS_REVIEW",
+              json.dumps([{"label": label, "type": "radio" if j == a else "text", "options": ["Yes", "No"] if j == a else []}])))
+    assert p.requeue_answerable() == 1
+    assert db.one("SELECT status FROM jobs WHERE id=?", (a,))[0] == "QUALIFIED"
+    assert db.one("SELECT status FROM jobs WHERE id=?", (b,))[0] == "NEEDS_REVIEW"

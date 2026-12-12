@@ -363,6 +363,8 @@ sources:
       - software-dev
       - data
       - devops
+  reddit_hiring:
+    enabled: true
   hn_whoishiring:
     enabled: true
     options:

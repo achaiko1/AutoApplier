@@ -257,8 +257,12 @@ def _salary(p: Profile, fld: Field, ctx: JobContext):
         return Unresolved("salary history question")  # legally restricted in NY/NJ; never invented
     if p.salary_expectation:
         v = p.salary_expectation
-        return Answer(choose_option(fld.options, v), "profile:salary") if fld.options and choose_option(fld.options, v) \
-            else (Answer(v, "profile:salary") if not fld.options else Unresolved("salary option not found"))
+        if not fld.options:
+            return Answer(v, "profile:salary")
+        o = choose_option(fld.options, v)
+        if o:
+            return Answer(o, "profile:salary")
+        # the saved figure is not among the options: fall through to "open" / the posting range / the number
     if fld.options:
         o = next((x for x in fld.options if re.search(r"negotiable|flexible|open|discuss|prefer not", x, re.I)), None)
         if o:
@@ -816,7 +820,7 @@ def _has_degree(level: str):
 
 def _school(p: Profile, fld: Field, ctx: JobContext):
     res = _edu("school")(p, fld, ctx)
-    if isinstance(res, Answer) and fld.options and fld.type in ("select", "radio") and not choose_option(fld.options, res.value):
+    if isinstance(res, Answer) and fld.options and not choose_option(fld.options, res.value):
         o = next((o for o in fld.options if re.search(r"^\s*other\b|not listed|none of", o, re.I)), None)
         if o:
             return Answer(o, "rule:school_not_listed")
@@ -875,12 +879,21 @@ def _skills_multi(p: Profile, fld: Field, ctx: JobContext):
     return Answer([o], "resume:skills") if o else Unresolved("none of the listed tools on the resume")
 
 
+def _no_masters(p: Profile, fld: Field):
+    if any(re.search(r"master|\bm\.?s\.?c?\b|\bmba\b|\bm\.?eng", e.degree or "", re.I) for e in p.education):
+        return Unresolved("master's result needs the candidate")
+    if fld.options:
+        o = next((o for o in fld.options if re.search(r"n/?a|not applicable|none|no master|did not|don.t have", o, re.I)), None)
+        return Answer(o, "profile:education") if o else Unresolved("no 'not applicable' option")
+    return Answer("Not applicable", "profile:education")
+
+
 def _recording(p: Profile, fld: Field, ctx: JobContext):
     if p.interview_recording_ok is None:
-        return Unresolved("interview recording preference")
+        return _ack_option(p, fld, ctx)  # a notice to acknowledge
     ok = p.interview_recording_ok
     if fld.options:
-        rx = r"opt ?in|^\s*yes|consent|agree|accept|allow|i understand|acknowledg" if ok else r"opt ?out|^\s*no|decline|do not"
+        rx = r"opt.?in|^\s*yes|consent|agree|accept|allow|i understand|acknowledg" if ok else r"opt.?out|^\s*no|decline|do not"
         o = next((o for o in fld.options if re.search(rx, o, re.I)), None)
         return Answer(o, "profile:interview_recording_ok") if o else Unresolved("recording options")
     return Answer(ok, "profile:interview_recording_ok")
@@ -888,7 +901,8 @@ def _recording(p: Profile, fld: Field, ctx: JobContext):
 
 def _legal_name_ok(p: Profile, fld: Field, ctx: JobContext):
     if not p.legal_name_confirmed:
-        return Unresolved("legal name not confirmed")
+        return Unresolved("legal name not confirmed") if (fld.options or fld.type == "checkbox") else \
+            Answer(p.full_name, "profile:full_name")
     if fld.options or fld.type == "checkbox":
         return Answer(True, "profile:legal_name_confirmed")
     return Answer(p.full_name, "profile:full_name")
@@ -898,6 +912,8 @@ def _hs_rank(p: Profile, fld: Field, ctx: JobContext):
     if not p.high_school_rank:
         return Unresolved("high school rank")
     if not fld.options:
+        if fld.type == "textarea" or re.search(r"rationale|evidence|explain|describe", fld.label, re.I):
+            return Answer(f"I graduated in the {p.high_school_rank} of my high school class.", "profile:high_school_rank")
         return Answer(p.high_school_rank, "profile:high_school_rank")
     m = re.search(r"\d+", p.high_school_rank)
     if m:
@@ -911,7 +927,7 @@ def _hs_rank(p: Profile, fld: Field, ctx: JobContext):
 # Order matters: specific before generic. Patterns run on the normalized label.
 RULES: list[Rule] = [
     ("eeo", EEO_RX, _eeo),
-    ("legal_name_ok", re.compile(r"(is|confirm|verify).{0,30}(this|the|your)( above)?( name)?.{0,20}(full )?legal name|"
+    ("legal_name_ok", re.compile(r"(confirm|verify|^is this|^is the name|^is your name).{0,60}legal name|"
                                  r"legal name.{0,30}(correct|confirm|match|accurate)"), _legal_name_ok),
     ("min_years", re.compile(r"(do you have|have you had|you possess).{0,30}(at least|minimum of|\d+\s*\+|more than|over)"
                              r".{0,12}\d*.{0,6}(years|yrs)"), _min_years),
@@ -991,7 +1007,7 @@ RULES: list[Rule] = [
      _coding_time),
     ("pdf_note", re.compile(r"only (submit|upload) a pdf|pdf (version|format) of your (resume|cv)|"
                             r"submitting \.?docx?\b"), _ack_option),
-    ("interview_recording", re.compile(r"record.{0,40}interview|interview.{0,40}record"), _recording),
+    ("interview_recording", re.compile(r"record.{0,90}interview|interview.{0,90}record"), _recording),
     ("advised_ack", re.compile(r"^(please )?(specifically )?(be advised|please note|note that)|"
                                r"interviews? .{0,60}(recorded|monitored)"), _ack_option),
     ("previous_employee", re.compile(r"(previously|ever|currently|formerly) (been )?(employed|worked) (by|for|at)|"
@@ -1037,6 +1053,8 @@ RULES: list[Rule] = [
                              r"(use of|using) (ai|artificial intelligence).{0,40}interview"), _ack_option),
     ("duolingo", re.compile(r"duolingo"),
      lambda p, f, c: Answer(None, "skip") if not f.required else Answer("N/A", "rule:no_duolingo")),
+    ("masters", re.compile(r"master.{0,3}s? (degree )?(qualification|classification|grade|result|award)"),
+     lambda p, f, c: _no_masters(p, f)),
     ("bachelor", re.compile(r"(do|did) you (hold|have|possess|earn|complete)( a| an)? (bachelor|undergraduate)"),
      _has_degree("bachelor")),
     ("currency", re.compile(r"currency"), _currency),
@@ -1160,6 +1178,10 @@ class AnswerEngine:
             # Inverted wording ("Are you NOT authorized...") flips the meaning of a stored yes/no fact.
             # Never guess: send it to the exception queue; the saved answer is reused next time.
             return self._optional(fld, Unresolved("negated question wording; needs a confirmed answer"))
+        if fld.type == "checkbox_group" and fld.options and any(norm_text(o) == q for o in fld.options):
+            res = _skills_multi(self.p, fld, ctx)  # a tool checklist whose label was read as its first option
+            if isinstance(res, Answer):
+                return res
         if fld.options and _city_choice(fld):
             res = _pick_city(self.p, fld, ctx)
             if isinstance(res, Answer):
@@ -1301,8 +1323,8 @@ class AnswerEngine:
             if not opt and isinstance(v, bool):
                 # yes/no meaning, worded options: "I understand", "Acknowledged", "No, I decline"...
                 rx = (r"^\s*(yes|y)\b|i (understand|acknowledge|agree|accept|confirm|consent)|acknowledg|"
-                      r"\bagree\b|understood|\bconfirm|\bi have read|^\s*ok(ay)?\b") if v else \
-                     r"^\s*(no|n)\b|decline|do not|don't|disagree"
+                      r"\bagree\b|understood|\bconfirm|\bi have read|^\s*ok(ay)?\b|^\s*opt.?in\b") if v else \
+                     r"^\s*(no|n)\b|decline|do not|don't|disagree|^\s*opt.?out\b"
                 opt = next((o for o in fld.options if re.search(rx, o, re.I)), None)
                 if not opt and v and len(fld.options) == 1:
                     opt = fld.options[0]  # a single option to tick is the acknowledgement itself

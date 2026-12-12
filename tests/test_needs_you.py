@@ -355,3 +355,17 @@ def test_confirmed_preferences(profile):
     assert res(p, "Expected salary", "number").value
     assert res(p, "Expected salary", "select", ["$60,000 - $80,000", "$90,000 - $110,000"]).value == "$90,000 - $110,000"
     assert isinstance(res(profile, "Interview recording", "radio", ["Opt in", "Opt out"]), Unresolved)
+
+
+def test_cooldown_and_fixes(profile):
+    p = profile.model_copy(update={"interview_recording_ok": True, "legal_name_confirmed": True})
+    assert res(p, "Please specifically be advised that interviews conducted during our recruitment process may be "
+                  "recorded for quality purposes", "radio", ["Opt-In", "Opt-Out"]).value == "Opt-In"
+    assert res(profile, "What is your full legal name?").value == profile.full_name
+    assert res(p, "Please confirm that your name is your legal name as per your identification documents",
+               "radio", ["Yes", "No"]).value == "Yes"
+    assert res(profile, "What Masters degree qualification were you awarded?", "select",
+               ["Distinction", "Merit", "Pass", "Not applicable"]).value == "Not applicable"
+    assert res(profile, "AWS", "checkbox_group", ["AWS", "Python", "Docker"]).value == ["Python"]
+    q = profile.model_copy(update={"salary_expectation": "open"})
+    assert res(q, "Annual salary expectations", "select", ["Under 80k", "Negotiable"]).value == "Negotiable"

@@ -212,3 +212,60 @@ class Adzuna(Source):
                             extra={"lat": j.get("latitude"), "lon": j.get("longitude")})
                     if len(res) < 50:
                         break
+
+
+_ATOM = "{http://www.w3.org/2005/Atom}"
+
+
+def reddit_ats_links(xml: str) -> list[tuple[str, str]]:
+    """(post title, ATS link) pairs from a Reddit Atom feed. Post bodies come HTML-escaped inside <content>."""
+    import html as _html
+    from xml.etree import ElementTree
+    try:
+        root = ElementTree.fromstring(xml.encode("utf-8"))
+    except Exception:
+        return []
+    out = []
+    for e in root.iter(_ATOM + "entry"):
+        title = (e.findtext(_ATOM + "title") or "").strip()
+        body = _html.unescape(e.findtext(_ATOM + "content") or "")
+        for u in find_ats_urls(body.replace("&amp;", "&")):
+            out.append((title, u))
+    return out
+
+
+@register
+class RedditHiring(Source):
+    id = "reddit_hiring"
+    name = "Reddit hiring threads"
+    kind = "feed"
+    category = "tech"
+    homepage = "https://www.reddit.com/r/csMajors"
+    notes = ("Public RSS of new-grad / hiring posts in career subreddits. Employer job-board links found in posts "
+             "are added to the employer registry, so their postings get scanned and matched like any other board. "
+             "Blind is not read: it needs a login.")
+    min_interval_minutes = 180
+    SUBS = ["csMajors", "cscareerquestions", "NYCjobs", "newgrad", "remotejs", "cscareerquestionsEU"]
+    QUERY = "greenhouse OR lever OR ashby OR workday OR \"new grad\" OR hiring OR referral"
+
+    def fetch(self) -> Iterator[RawJob]:
+        from urllib.parse import quote
+        headers = {"User-Agent": "job-agent/1.0 (personal job search; reads public RSS a few times a day)"}
+        seen: set[str] = set()
+        for sub in self.options.get("subreddits") or self.SUBS:
+            url = (f"https://www.reddit.com/r/{sub}/search.rss?q={quote(self.QUERY)}&restrict_sr=1&sort=new&t=month"
+                   f"&limit=100")
+            try:
+                xml = self.ctx.http.get_text(url, headers=headers)
+            except Exception as e:
+                log.warning("Reddit r/%s failed: %s", sub, e)
+                continue
+            for title, u in reddit_ats_links(xml):
+                p = parse_ats_url(u)
+                if not p or not p[1] or (p[0], p[1]) in seen:
+                    continue
+                seen.add((p[0], p[1]))
+                name = p[1].split("/")[0].replace("-", " ").title()
+                self.ctx.on_ats_found(p[0], p[1], name)
+        return
+        yield  # a generator: postings come from the boards it registers
