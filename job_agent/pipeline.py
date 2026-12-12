@@ -81,6 +81,14 @@ def apply_area_order(st: Settings) -> None:
     loc.remote.rank = REMOTE_RANK
 
 
+def _metric(db, platform, what, n=1) -> None:
+    try:
+        from .metrics import count
+        count(db, platform or "other", what, n)
+    except Exception:
+        log.debug("metric count failed", exc_info=True)
+
+
 def update_pending() -> bool:
     """The auto-updater asks for a pause: finish the applications in progress, start no new ones."""
     f = data_dir() / "update.drain"
@@ -249,6 +257,8 @@ class Pipeline:
             last_runs[sid] = started
             self.db.set_state("source_last_run", last_runs)
             summary[sid] = {"found": n, "new": new, **({"error": err[:200]} if err else {}), **ctx.stats.get(sid, {})}
+            if ctx.stats.get(sid, {}).get("rate_limited"):
+                _metric(self.db, sid, "rate_limited", int(ctx.stats[sid]["rate_limited"]))
             msg = f"{sid}: {n} postings, {new} new" + (f" (error: {err[:120]})" if err else "")
             if new and qualify_each:
                 # qualify as each source finishes, so the queue fills during a long first scan
@@ -474,6 +484,7 @@ class Pipeline:
         for r in self.db.q("SELECT id, company, title FROM jobs WHERE status='QUALIFIED'"):
             if role_key(r["company"], r["title"]) in done:
                 self.db.update_job(r["id"], status=JobStatus.SKIPPED.value, blocker="same role already applied to")
+                _metric(self.db, None, "duplicates_prevented")
                 n += 1
         return n
 
@@ -488,6 +499,67 @@ class Pipeline:
             "WHERE status IN ('QUALIFIED','DISCOVERED') AND lower(trim(company)) IN (SELECT lower(trim(company)) "
             "FROM jobs WHERE status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') GROUP BY lower(trim(company)) "
             "HAVING count(*) >= ?)", (cap, cap))
+
+    BENCH = (4, 8, 16)
+    BENCH_MINUTES = 60
+    BENCH_HOLD_HOURS = 12
+
+    def worker_target(self) -> int:
+        """How many browsers may apply right now. With adaptive_workers on, each of 4, 8 and 16 browsers runs
+        for an hour; then the count that confirmed the most applications per hour (fewer CAPTCHAs breaking a
+        tie) is kept for 12 hours, and the test repeats."""
+        mx = max(1, int(self.settings.rate_limits.parallel_workers or 1))
+        if not getattr(self.settings.rate_limits, "adaptive_workers", False):
+            return mx
+        c = getattr(self, "_wt_cache", None)
+        if c and time.time() - c[0] < 60:
+            return c[1]
+        try:
+            target = self._bench_step(mx)
+        except Exception as e:
+            log.warning("browser-count test failed: %s", e)
+            target = mx
+        self._wt_cache = (time.time(), target)
+        return target
+
+    def _bench_window(self, start: str, end: str) -> dict:
+        r = self.db.one("SELECT count(*) n, sum(a.status='SUBMITTED_CONFIRMED') sent, sum(a.status='BLOCKED' AND "
+                        "(a.reason LIKE '%CAPTCHA%' OR a.reason LIKE '%bot check%')) cap FROM attempts a "
+                        "WHERE a.mode='live' AND a.started_at>=? AND a.started_at<?", (start, end))
+        return {"tries": r["n"] or 0, "sent": r["sent"] or 0, "captcha": r["cap"] or 0}
+
+    def _bench_step(self, mx: int) -> int:
+        options = [n for n in self.BENCH if n <= mx] or [mx]
+        if mx not in options:
+            options.append(mx)
+        b = self.db.get_state("worker_bench", {}) or {}
+        now = utcnow()
+        since = parse_iso(b.get("since"))
+        if b.get("chosen"):
+            if since and now - since < timedelta(hours=self.BENCH_HOLD_HOURS):
+                return min(int(b["chosen"]), mx)
+            b = {}  # time to test again
+        if not b or not since:
+            b = {"current": options[0], "since": iso(now), "results": {}}
+            self.db.set_state("worker_bench", b)
+            return options[0]
+        if now - since >= timedelta(minutes=self.BENCH_MINUTES):
+            res = self._bench_window(b["since"], iso(now))
+            hours = (now - since).total_seconds() / 3600
+            res["sent_per_hour"] = round(res["sent"] / hours, 2)
+            b["results"][str(b["current"])] = res
+            left = [n for n in options if str(n) not in b["results"]]
+            if left:
+                b.update(current=left[0], since=iso(now))
+            else:
+                best = max(options, key=lambda n: (b["results"][str(n)]["sent_per_hour"],
+                                                   -b["results"][str(n)]["captcha"], -n))
+                b.update(chosen=best, current=best, since=iso(now))
+                self.db.log("apply", "browser-count test: " + ", ".join(
+                    f"{n} browsers {b['results'][str(n)]['sent_per_hour']}/h sent, {b['results'][str(n)]['captcha']} CAPTCHAs"
+                    for n in options) + f". Using {best} for the next {self.BENCH_HOLD_HOURS} hours")
+            self.db.set_state("worker_bench", b)
+        return min(int(b["current"]), mx)
 
     def walled_ats(self, probe_hours: float = 3) -> set[str]:
         """Sites where most tries in the last 14 days hit a bot check: skipped, except for one test try
@@ -588,6 +660,7 @@ class Pipeline:
             r = cur
             if not self.db.claim(r, threading.current_thread().name):
                 bump("claimed_elsewhere")  # the same posting is open in another browser right now
+                _metric(self.db, r["ats"], "duplicates_prevented")
                 return "next"
             claimed.append(r["id"])
             if llm.waiting():  # subscription/budget limit hit mid-run: pause until reset
@@ -606,6 +679,7 @@ class Pipeline:
             if self.db.already_applied(r["company"], r["title"],
                                        f"ats:{r['ats']}:{(r['ats_company'] or '').lower()}:{r['ats_job_id']}"):
                 self.db.update_job(r["id"], status=JobStatus.SKIPPED.value, blocker="already applied")
+                _metric(self.db, r["ats"], "duplicates_prevented")
                 return "next"
             if live:
                 total = self.db.one("SELECT count(*) FROM jobs WHERE lower(trim(company))=lower(trim(?)) AND status IN "
@@ -845,6 +919,15 @@ class Pipeline:
                 log.warning("apply worker %s restarting after a crash (restart %d)", n, life + 1)
 
         def _run_worker(n: int) -> bool:
+            if n >= self.worker_target():
+                # parked by the browser-count test: wait without a browser until it is this one's turn
+                while n >= self.worker_target():
+                    if stop.is_set() or not keep_going() or stop_check() or update_pending():
+                        return True
+                    time.sleep(20)
+            return _run_worker_live(n)
+
+        def _run_worker_live(n: int) -> bool:
             """A browser opens only when there is a job for it, and closes after 3 idle minutes, so an
             empty queue costs no browser windows, memory or CPU."""
             llm_w = llm if n == 0 else LLM()
@@ -862,6 +945,9 @@ class Pipeline:
 
             try:
                 while True:
+                    if n >= self.worker_target():
+                        close()
+                        return _run_worker(n)  # wait (no browser) until the count allows this one again
                     r = take()
                     if r is None:
                         return True
