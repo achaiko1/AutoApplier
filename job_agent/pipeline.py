@@ -450,6 +450,23 @@ class Pipeline:
                 out.add(r["ats"])
         return out
 
+    def bot_check_burst_ats(self, minutes: int = 60) -> set[str]:
+        """Platforms where most of the last hour's live tries hit a bot check. More tries right away only
+        hit the same check, so those sites rest and the browsers work on other sites meanwhile."""
+        out = set()
+        rows = self.db.q("SELECT COALESCE(j.ats,'') ats, a.status, a.reason FROM attempts a JOIN jobs j ON j.id=a.job_id "
+                         "WHERE a.mode='live' AND a.finished_at IS NOT NULL AND a.started_at>=? ORDER BY a.id DESC",
+                         (iso(utcnow() - timedelta(minutes=minutes)),))
+        last: dict[str, list[bool]] = {}
+        for r in rows:
+            seen = last.setdefault(r["ats"], [])
+            if len(seen) < 6:
+                seen.append(r["status"] == "BLOCKED" and bool(re.search(r"captcha|bot check", r["reason"] or "", re.I)))
+        for ats, hits in last.items():
+            if ats and len(hits) >= 4 and sum(hits) >= 4:
+                out.add(ats)
+        return out
+
     def _low_completion_case(self) -> str:
         """1 for platforms where most recent tries ended blocked or unanswered (measured, last 14 days),
         so channels that finish on their own go first; 0 otherwise."""
@@ -711,6 +728,12 @@ class Pipeline:
                     gated.clear()
                     if live and self.attention_full():
                         gated.update(self.bot_check_heavy_ats())
+                    if live:
+                        burst = self.bot_check_burst_ats()
+                        if burst - gated:
+                            self.db.log("apply", "resting " + ", ".join(sorted(burst - gated)) +
+                                        " for now: most tries in the last hour hit a bot check")
+                        gated.update(burst)
                     if gated:  # drop paused sites from the run so they can't fill it up and stall the rest
                         pending[:] = [x for x in pending if (x["ats"] or "") not in gated]
                         if not pending and keep_going():
