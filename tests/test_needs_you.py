@@ -385,3 +385,9 @@ def test_start_date_and_eeo_answers(profile):
     assert res(p, "Veteran Status", "select", ["I am a protected veteran", "I am not a protected veteran",
                                                 "Decline"]).value == "I am not a protected veteran"
     assert res(p, "Gender", "select", ["Male", "Female", "Decline to self-identify"]).value == "Decline to self-identify"
+
+
+def test_gender_answer_not_used_for_transgender_question(profile):
+    p = profile.model_copy(update={"eeo_policy": "answers", "eeo_answers": {"gender": "Male"}})
+    assert res(p, "Gender", "select", ["Male", "Female", "Decline"]).value == "Male"
+    assert res(p, "Do you identify as transgender?", "select", ["Yes", "No", "Decline to answer"]).value == "Decline to answer"

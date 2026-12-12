@@ -473,6 +473,8 @@ def _eeo(p: Profile, fld: Field, ctx: JobContext):
                 continue
             if k.lower() == "disability" and re.search(r"accommodat|veteran", lab):
                 continue  # "do you need an accommodation" is a different question
+            if k.lower() == "gender" and re.search(r"transgender|identity differ|sex assigned", lab):
+                continue  # a different question from gender itself: declined unless answered separately
             if k.lower() in lab:
                 return Answer(v, "profile:eeo_answers", sensitive=True)
     if re.search(r"pronoun", lab):
