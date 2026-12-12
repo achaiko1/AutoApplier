@@ -94,7 +94,7 @@ def parse_list(text: str) -> list[dict]:
 @register
 class NewGradLists(Source):
     id = "newgrad_lists"
-    name = "New-grad GitHub lists (SimplifyJobs, SpeedyApply)"
+    name = "New-grad GitHub lists (SimplifyJobs, SpeedyApply, vanshb03, Jobright)"
     kind = "feed"
     category = "new grad"
     homepage = "https://github.com/SimplifyJobs/New-Grad-Positions"
@@ -104,6 +104,9 @@ class NewGradLists(Source):
         "https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/README.md",
         "https://raw.githubusercontent.com/speedyapply/2026-SWE-College-Jobs/main/NEW_GRAD_USA.md",
         "https://raw.githubusercontent.com/speedyapply/2026-AI-College-Jobs/main/NEW_GRAD_USA.md",
+        "https://raw.githubusercontent.com/vanshb03/New-Grad-2026/dev/README.md",
+        "https://raw.githubusercontent.com/jobright-ai/2026-Software-Engineer-New-Grad/master/README.md",
+        "https://raw.githubusercontent.com/jobright-ai/2026-Data-Analysis-New-Grad/master/README.md",
     ]
 
     def fetch(self) -> Iterator[RawJob]:
@@ -293,6 +296,36 @@ class Jobicy(Source):
                 location="Remote (US)", description=html_to_text(body), url=j.get("url") or "",
                 posted_at=parse_iso(j.get("pubDate")), workplace_type="remote", employment_type=str(j.get("jobType"))),
                 body)
+
+
+@register
+class Arbeitnow(Source):
+    id = "arbeitnow"
+    name = "Arbeitnow"
+    kind = "api"
+    category = "general"
+    homepage = "https://www.arbeitnow.com/api/job-board-api"
+    notes = "Free public job-board API (remote and on-site; the location filter keeps only your areas)."
+
+    def fetch(self) -> Iterator[RawJob]:
+        for page in range(1, int(self.options.get("max_pages", 5)) + 1):
+            data = self.ctx.http.get_json("https://www.arbeitnow.com/api/job-board-api", params={"page": page})
+            jobs = data.get("data") or []
+            for j in jobs:
+                title = html.unescape(j.get("title") or "")
+                if not self.ctx.title_filter(title):
+                    continue
+                body = j.get("description") or ""
+                remote = bool(j.get("remote"))
+                ts = j.get("created_at")
+                yield _attach_ats(RawJob(
+                    source=self.id, source_job_id=str(j.get("slug") or j.get("url")), company=j.get("company_name") or "",
+                    title=title, location=j.get("location") or ("Remote" if remote else ""),
+                    description=html_to_text(body), url=j.get("url") or "",
+                    posted_at=datetime.fromtimestamp(ts, tz=timezone.utc) if isinstance(ts, (int, float)) else None,
+                    workplace_type="remote" if remote else None), body)
+            if not (data.get("links") or {}).get("next"):
+                return
 
 
 @register
