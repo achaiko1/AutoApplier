@@ -343,3 +343,15 @@ def test_new_auto_answers(profile):
                ["AWS", "Docker", "Python", "Git"]).value == ["Python", "Git"]
     assert res(profile, "Please select your school:", "select", ["State College", "Other"]).value == "Other"
     assert res(profile, "Duolingo username").value == "N/A"
+
+
+def test_confirmed_preferences(profile):
+    p = profile.model_copy(update={"interview_recording_ok": True, "legal_name_confirmed": True,
+                                   "high_school_rank": "top 10%", "salary_number": "100000"})
+    assert res(p, "Interview recording", "radio", ["Opt in", "Opt out"]).value == "Opt in"
+    assert res(p, "Is this your full legal name?", "radio", ["Yes", "No"]).value == "Yes"
+    assert res(p, "How did you perform in your native language at high school?", "select",
+               ["Top 5%", "Top 10%", "Top 25%", "Other"]).value == "Top 10%"
+    assert res(p, "Expected salary", "number").value
+    assert res(p, "Expected salary", "select", ["$60,000 - $80,000", "$90,000 - $110,000"]).value == "$90,000 - $110,000"
+    assert isinstance(res(profile, "Interview recording", "radio", ["Opt in", "Opt out"]), Unresolved)

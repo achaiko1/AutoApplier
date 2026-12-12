@@ -276,6 +276,10 @@ class Profile(BaseModel):
     over_18: Optional[bool] = None
     security_clearance: Optional[str] = None  # never inferred
     salary_expectation: Optional[str] = None  # None -> leave optional blank / review
+    salary_number: Optional[str] = None  # used only when a form insists on a number and the posting gives none
+    interview_recording_ok: Optional[bool] = None
+    legal_name_confirmed: Optional[bool] = None  # the profile name is the full legal name
+    high_school_rank: Optional[str] = None  # e.g. "top 10%"
     earliest_start_date: Optional[str] = None
     notice_period: Optional[str] = None
     professional_experience_years: Optional[float] = None  # confirmed; used for 'at least N years?' knockouts

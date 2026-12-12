@@ -367,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("health"); sub.add_parser("finish-list")
     sub.add_parser("questions")
     an = sub.add_parser("answer"); an.add_argument("label"); an.add_argument("value")
+    ps = sub.add_parser("profile-set"); ps.add_argument("field"); ps.add_argument("value")
     mp = sub.add_parser("metrics"); mp.add_argument("--hours", type=float, default=24)
     sub.add_parser("gmail-filters"); sub.add_parser("diagnose"); sub.add_parser("audit-blocked")
     rp = sub.add_parser("report"); rp.add_argument("--days", type=int, default=2)
@@ -453,6 +454,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{i}. ({n}x) {label[k]}" + (f"   options: {' / '.join(map(str, opts[k]))}" if k in opts else ""))
         if not qs:
             print("no open questions")
+        return 0
+    if a.cmd == "profile-set":  # set one confirmed profile fact locally (never in the repo), then retry held jobs
+        ok_fields = {"street_address", "postal_code", "city", "state", "salary_expectation", "salary_number",
+                     "interview_recording_ok", "legal_name_confirmed", "high_school_rank"}
+        if a.field not in ok_fields:
+            print("field must be one of: " + ", ".join(sorted(ok_fields)))
+            return 2
+        prof = p.store.profile()
+        v = a.value
+        if a.field in ("interview_recording_ok", "legal_name_confirmed"):
+            v = v.strip().lower() in ("yes", "y", "true", "1")
+        setattr(prof, a.field, v)
+        p.store.save_profile(prof)
+        print(f"set {a.field}; {p.requeue_reviews()} application(s) back in the queue")
         return 0
     if a.cmd == "answer":  # save one answer locally (never in the repo) and retry the jobs waiting on questions
         from .profile.answers import norm_q as _nq

@@ -269,12 +269,22 @@ def _salary(p: Profile, fld: Field, ctx: JobContext):
             o = choose_option(fld.options, f"${low:,}")
             if o:
                 return Answer(o, "rule:salary_posting_range")
+        if p.salary_number:
+            n = int(re.sub(r"\D", "", p.salary_number) or 0)
+            for o in fld.options:  # the band that contains the number ("$90,000 - $110,000", "100k-120k")
+                nums = [int(x.replace(",", "")) * (1000 if k else 1)
+                        for x, k in re.findall(r"(\d[\d,]*)\s*([kK])?", o) if x.replace(",", "")]
+                nums = [x for x in nums if x >= 1000]
+                if len(nums) >= 2 and min(nums) <= n <= max(nums):
+                    return Answer(o, "profile:salary_number")
         return Unresolved("no open or matching salary option")
     if fld.type == "number":
         rng = re.findall(r"\$\s?(\d{2,3}(?:,\d{3})+|\d{2,3}\s?[kK])", ctx.description or "")
         if rng:
             low = int(re.sub(r"\D", "", rng[0])) * (1000 if rng[0].strip().lower().endswith("k") else 1)
             return Answer(str(low), "rule:salary_posting_range")
+        if p.salary_number:
+            return Answer(re.sub(r"\D", "", p.salary_number), "profile:salary_number")
         return Unresolved("numeric salary and no range in the posting")
     return Answer("Flexible - open to the range budgeted for this role", "rule:salary_open")
 
@@ -865,9 +875,44 @@ def _skills_multi(p: Profile, fld: Field, ctx: JobContext):
     return Answer([o], "resume:skills") if o else Unresolved("none of the listed tools on the resume")
 
 
+def _recording(p: Profile, fld: Field, ctx: JobContext):
+    if p.interview_recording_ok is None:
+        return Unresolved("interview recording preference")
+    ok = p.interview_recording_ok
+    if fld.options:
+        rx = r"opt ?in|^\s*yes|consent|agree|accept|allow|i understand|acknowledg" if ok else r"opt ?out|^\s*no|decline|do not"
+        o = next((o for o in fld.options if re.search(rx, o, re.I)), None)
+        return Answer(o, "profile:interview_recording_ok") if o else Unresolved("recording options")
+    return Answer(ok, "profile:interview_recording_ok")
+
+
+def _legal_name_ok(p: Profile, fld: Field, ctx: JobContext):
+    if not p.legal_name_confirmed:
+        return Unresolved("legal name not confirmed")
+    if fld.options or fld.type == "checkbox":
+        return Answer(True, "profile:legal_name_confirmed")
+    return Answer(p.full_name, "profile:full_name")
+
+
+def _hs_rank(p: Profile, fld: Field, ctx: JobContext):
+    if not p.high_school_rank:
+        return Unresolved("high school rank")
+    if not fld.options:
+        return Answer(p.high_school_rank, "profile:high_school_rank")
+    m = re.search(r"\d+", p.high_school_rank)
+    if m:
+        o = next((o for o in fld.options if re.search(r"(top|first)\D{0,4}" + m.group(0) + r"\b", o, re.I)), None)
+        if o:
+            return Answer(o, "profile:high_school_rank")
+    o = choose_option(fld.options, p.high_school_rank)
+    return Answer(o, "profile:high_school_rank") if o else Unresolved("high school rank options")
+
+
 # Order matters: specific before generic. Patterns run on the normalized label.
 RULES: list[Rule] = [
     ("eeo", EEO_RX, _eeo),
+    ("legal_name_ok", re.compile(r"(is|confirm|verify).{0,30}(this|the|your)( above)?( name)?.{0,20}(full )?legal name|"
+                                 r"legal name.{0,30}(correct|confirm|match|accurate)"), _legal_name_ok),
     ("min_years", re.compile(r"(do you have|have you had|you possess).{0,30}(at least|minimum of|\d+\s*\+|more than|over)"
                              r".{0,12}\d*.{0,6}(years|yrs)"), _min_years),
     ("years_experience", re.compile(r"how many years|years of (relevant |professional |post college |industry |full time )*"
@@ -935,6 +980,8 @@ RULES: list[Rule] = [
      lambda p, f, c: Answer(False if f.options else "No", "rule:no_offer_deadline")),
     ("start_year", re.compile(r"year .{0,20}(begin|start) (full ?time|working|employment)|"
                               r"(begin|start) full ?time .{0,20}year"), _start_year),
+    ("hs_rank", re.compile(r"high school.{0,80}(rank|perform|percentile|top|standing|grades?)|"
+                           r"(rank|perform|percentile|standing|grades?).{0,80}high school"), _hs_rank),
     ("high_school", re.compile(r"high school"), _high_school),
     ("region", re.compile(r"^(please )?(select|choose)? ?(the |your )?region|region (you are|you re) (currently )?(located|based)"),
      _region),
@@ -944,6 +991,7 @@ RULES: list[Rule] = [
      _coding_time),
     ("pdf_note", re.compile(r"only (submit|upload) a pdf|pdf (version|format) of your (resume|cv)|"
                             r"submitting \.?docx?\b"), _ack_option),
+    ("interview_recording", re.compile(r"record.{0,40}interview|interview.{0,40}record"), _recording),
     ("advised_ack", re.compile(r"^(please )?(specifically )?(be advised|please note|note that)|"
                                r"interviews? .{0,60}(recorded|monitored)"), _ack_option),
     ("previous_employee", re.compile(r"(previously|ever|currently|formerly) (been )?(employed|worked) (by|for|at)|"
