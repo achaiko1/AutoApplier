@@ -391,3 +391,9 @@ def test_gender_answer_not_used_for_transgender_question(profile):
     p = profile.model_copy(update={"eeo_policy": "answers", "eeo_answers": {"gender": "Male"}})
     assert res(p, "Gender", "select", ["Male", "Female", "Decline"]).value == "Male"
     assert res(p, "Do you identify as transgender?", "select", ["Yes", "No", "Decline to answer"]).value == "Decline to answer"
+
+
+def test_transgender_answer(profile):
+    p = profile.model_copy(update={"eeo_policy": "answers", "eeo_answers": {"gender": "Male", "transgender": "No"}})
+    assert res(p, "Do you identify as transgender?", "select", ["Yes", "No", "Decline to answer"]).value == "No"
+    assert res(p, "Gender", "select", ["Male", "Female", "Decline"]).value == "Male"
