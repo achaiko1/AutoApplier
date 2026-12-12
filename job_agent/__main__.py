@@ -254,6 +254,20 @@ def cmd_diagnose() -> None:
         print("\n== Questions holding Needs you ==")
         for lab, n in qs.most_common(25):
             print(f"  {n} x {lab}   [{why[lab][:60]}]")
+    try:
+        from .db import DB as _DB
+        from .metrics import format_table, platform_metrics
+        _st = ConfigStore().settings()
+        print("\n== By platform (last 24 hours) ==")
+        print(format_table(platform_metrics(_DB(), 24, _st.rate_limits.parallel_workers)))
+        _b = _j.loads(c.execute("SELECT value FROM state WHERE key='worker_bench'").fetchone()[0] or "{}") \
+            if c.execute("SELECT 1 FROM state WHERE key='worker_bench'").fetchone() else {}
+        if _b:
+            print(f"  browser-count test: now {_b.get('current')} browsers"
+                  + (f" (chosen: {_b['chosen']})" if _b.get("chosen") else " (testing 4, 8, 16: an hour each)") +
+                  "".join(f"; {n}: {v['sent_per_hour']}/h sent, {v['captcha']} CAPTCHAs" for n, v in _b.get("results", {}).items()))
+    except Exception as e:
+        print(f"  platform numbers unavailable: {e}")
     print("\n== Last 15 agent events ==")
     for r in c.execute("SELECT ts, level, kind, message FROM events ORDER BY id DESC LIMIT 15"):
         print(f"  {ago(r['ts'])} [{r['level']}/{r['kind']}] {(r['message'] or '')[:150]}")
@@ -337,7 +351,9 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--live", action="store_true"); run.add_argument("--limit", type=int, default=5)
     sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test"); sub.add_parser("gmail-test")
     gl = sub.add_parser("google-login"); gl.add_argument("--no-gmail", action="store_true")
-    sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("health"); sub.add_parser("finish-list"); sub.add_parser("gmail-filters"); sub.add_parser("diagnose"); sub.add_parser("audit-blocked")
+    sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("health"); sub.add_parser("finish-list")
+    mp = sub.add_parser("metrics"); mp.add_argument("--hours", type=float, default=24)
+    sub.add_parser("gmail-filters"); sub.add_parser("diagnose"); sub.add_parser("audit-blocked")
     rp = sub.add_parser("report"); rp.add_argument("--days", type=int, default=2)
     for c in ("start", "pause", "stop"):
         sub.add_parser(c)
@@ -403,6 +419,15 @@ def main(argv: list[str] | None = None) -> int:
         print(p.sync())
         print("Your tracker:", info["sheet_url"])
         print("Restart the agent so it picks this up:  Stop-ScheduledTask JobAgent; Start-ScheduledTask JobAgent")
+        return 0
+    if a.cmd == "metrics":
+        from .metrics import format_table, platform_metrics
+        print(format_table(platform_metrics(p.db, a.hours, p.settings.rate_limits.parallel_workers)))
+        b = p.db.get_state("worker_bench", {}) or {}
+        if b:
+            print(f"  browser-count test: now {b.get('current')} browsers"
+                  + (f" (chosen: {b['chosen']})" if b.get("chosen") else "") +
+                  "".join(f"; {n}: {v['sent_per_hour']}/h, {v['captcha']} CAPTCHAs" for n, v in b.get("results", {}).items()))
         return 0
     if a.cmd == "finish-list":  # bot-check jobs to finish by hand, as a page of links
         path = finish_list(p)
