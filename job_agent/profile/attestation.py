@@ -209,8 +209,16 @@ def employer_policy(company: str, ats_company: str = "") -> Constraints:
     return Constraints()
 
 
+EXPERIENCE_Q = re.compile(r"\bhow (have|did|do) you (use|used|using|leverag|appl|appli|built|build)|"
+                          r"describe (a time|an example|your experience|how you)|tell us (about|how)|"
+                          r"give (us )?an example|in (one|two|three|1|2|3)( to | ?. ?)?(two|three|2|3)? sentences|"
+                          r"what (is|was) (a|an|the) (project|outcome|example)")
+
+
 def is_attestation_field(label: str, description: str = "") -> bool:
     n = norm_text(f"{label} {description}")
+    if EXPERIENCE_Q.search(n):
+        return False  # a question about the candidate's experience (e.g. with AI tools), not a statement to sign
     return bool(TOPIC.search(n) and (re.search(r"\b(policy|guidelines?|confirm|certify|attest|acknowledge|agree|understand|"
                                                  r"read|did you|have you|were)\b", n)))
 

@@ -190,12 +190,12 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
         return {"jobs": out, "questions": common}
 
     def _uncertain_cutoff() -> str:
-        """Sent without a confirmation page: shown for 2 days while the receipt email may still confirm it;
-        after that it counts as sent and leaves the list."""
+        """Sent without a confirmation page: counted as sent; the receipt email confirms it when one arrives.
+        It is shown for 6 hours only, then leaves the list."""
         from datetime import timedelta
         from ..db import iso
         from ..models import utcnow
-        return iso(utcnow() - timedelta(days=2))
+        return iso(utcnow() - timedelta(hours=6))
 
     def _account_brief(account_id) -> dict | None:
         if not account_id:

@@ -1488,6 +1488,9 @@ class Pipeline:
             self.store.save_settings(st)
             self.db.set_state("worker_bench", {})
             self.db.set_state("fixed_16_1212", True)
+        if not self.db.get_state("reviews_1212b", False):
+            # country of residence and "how have you used AI" questions are answered now: retry what waited on you
+            self.db.set_state("reviews_1212b", {"requeued": self.requeue_reviews()})
         if not self.db.get_state("ai_calls_60", False):
             st = self.store.settings()  # long forms ran out of AI calls (15) and sent the rest to Needs you
             if st.api_budget.max_llm_calls_per_application < 60:

@@ -281,3 +281,17 @@ def test_country_of_residence(profile):
     a = AnswerEngine(profile).resolve(Field(key="c", label="What country are you currently a resident of?", type="text",
                                             required=True), CTX)
     assert a.value and "unresolved" not in type(a).__name__.lower()
+
+
+def test_ai_experience_question_goes_to_generator(profile):
+    from job_agent.profile.answers import AnswerEngine, Field
+    calls = []
+
+    def gen(fld, ctx, prof):
+        calls.append(fld.label)
+        return "I built an automation pipeline with LLM agents that cut manual work."
+
+    eng = AnswerEngine(profile, generator=gen)
+    a = eng.resolve(Field(key="a", label="In 1-2 sentences, how have you used agentic AI to improve an outcome?",
+                          type="textarea", required=True), CTX)
+    assert calls and a.value and "automation" in a.value
