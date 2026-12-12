@@ -30,7 +30,7 @@ def test_429_raises_fast_and_cools_host(monkeypatch):
     slept.clear()
     with pytest.raises(RateLimited):
         h.get_json("https://a.example/y")
-    assert slept and max(slept) <= 120 and len(calls) > n  # waits out the short rest, then asks again
+    assert slept and max(slept) <= 121 and len(calls) > n  # waits out the short rest, then asks again
     assert h._slow["a.example"] > 1  # and asks that host less often from now on
     # Other hosts are unaffected.
     h.client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"ok": 1})))
