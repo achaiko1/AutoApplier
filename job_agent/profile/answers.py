@@ -108,8 +108,8 @@ def choose_option(options: list[str], value: Any) -> Optional[str]:
         no = norm_text(o)
         if sval and (sval in no or (no in sval and len(no) >= 0.7 * len(sval))):
             return o
-    # Fuzzy: best overlap of distinctive words ("Rutgers University - New Brunswick" ->
-    # "Rutgers, The State University of New Jersey - New Brunswick"; "Bachelor of Science" -> "Bachelor's Degree").
+    # Fuzzy: best overlap of distinctive words ("State University - Main Campus" ->
+    # "The State University of Example - Main Campus"; "Bachelor of Science" -> "Bachelor's Degree").
     want = {w for w in sval.split() if w not in GENERIC_WORDS and len(w) > 1}
     if not want:
         return None
