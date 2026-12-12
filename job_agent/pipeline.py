@@ -1375,6 +1375,11 @@ class Pipeline:
             st.rate_limits.per_company_total = 0
             self.store.save_settings(st)
             self.db.set_state("per_company_off_1212", True)
+        if not self.db.get_state("gentle_sites_1212", False):
+            st = self.store.settings()  # fewer, more spaced submissions on the sites that showed CAPTCHAs
+            st.verification.per_ats_overrides = {**(st.verification.per_ats_overrides or {}), "ashby": 1, "lever": 1}
+            self.store.save_settings(st)
+            self.db.set_state("gentle_sites_1212", True)
         if not self.db.get_state("ai_calls_60", False):
             st = self.store.settings()  # long forms ran out of AI calls (15) and sent the rest to Needs you
             if st.api_budget.max_llm_calls_per_application < 60:
