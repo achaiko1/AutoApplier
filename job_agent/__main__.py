@@ -366,6 +366,7 @@ def main(argv: list[str] | None = None) -> int:
     gl = sub.add_parser("google-login"); gl.add_argument("--no-gmail", action="store_true")
     sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("health"); sub.add_parser("finish-list")
     sub.add_parser("questions")
+    an = sub.add_parser("answer"); an.add_argument("label"); an.add_argument("value")
     mp = sub.add_parser("metrics"); mp.add_argument("--hours", type=float, default=24)
     sub.add_parser("gmail-filters"); sub.add_parser("diagnose"); sub.add_parser("audit-blocked")
     rp = sub.add_parser("report"); rp.add_argument("--days", type=int, default=2)
@@ -452,6 +453,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{i}. ({n}x) {label[k]}" + (f"   options: {' / '.join(map(str, opts[k]))}" if k in opts else ""))
         if not qs:
             print("no open questions")
+        return 0
+    if a.cmd == "answer":  # save one answer locally (never in the repo) and retry the jobs waiting on questions
+        from .profile.answers import norm_q as _nq
+        prof = p.store.profile()
+        k = _nq(a.label)
+        if k in ("street address", "legal address", "home address", "address"):
+            prof.street_address = a.value
+        elif k in ("salary", "salary expectation", "desired salary"):
+            prof.salary_expectation = a.value
+        prof.saved_answers[k] = a.value
+        p.store.save_profile(prof)
+        print(f"saved '{k}'; {p.requeue_reviews()} application(s) back in the queue")
         return 0
     if a.cmd == "metrics":
         from .metrics import format_table, platform_metrics
