@@ -729,6 +729,7 @@ class BrowserWorker:
                     # and pick the suggestion with the same city and state.
                     city, st = [x.strip() for x in str(value).split(",", 1)]
                     names = {st.lower(), US_STATES.get(st.upper(), "").lower()} - {""}
+                    any_suggestions = False
                     for query in (city, f"{city}, {st}", f"{city} {US_STATES.get(st.upper(), st)}"):
                         loc.fill("")
                         loc.type(query, delay=40)  # place-search widgets react to key presses, not fill()
@@ -738,6 +739,7 @@ class BrowserWorker:
                             texts = opts.all_inner_texts()
                             if texts:
                                 break
+                        any_suggestions = any_suggestions or bool(texts)
                         for i, t in enumerate(texts):
                             tl = t.lower()
                             if city.lower() in tl and any(re.search(r"\b" + re.escape(n) + r"\b", tl) for n in names):
@@ -747,6 +749,13 @@ class BrowserWorker:
                             target = next((i for i, t in enumerate(texts) if city.lower() in t.lower()), None)
                         if target is not None:
                             break
+                    if target is None and not any_suggestions:
+                        # no suggestion list at all: it is a plain text box with a combobox role. Type the
+                        # location as written and move on.
+                        loc.fill("")
+                        loc.type(str(value), delay=20)
+                        page.keyboard.press("Tab")
+                        return True
                 if target is None:
                     page.keyboard.press("Escape")
                     return False

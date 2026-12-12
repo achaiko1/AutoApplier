@@ -259,3 +259,18 @@ def test_race_fallback_order_and_refused_choice(profile):
     r = AnswerEngine(p).resolve(Field(key="q", label=lab, type="select", required=True,
                                       options=["Two or More Races", "Gamma", "Beta"]), ctx)
     assert r.value == "Gamma"
+
+
+def test_ack_and_coding_rules(profile):
+    from job_agent.profile.answers import AnswerEngine, Field, JobContext
+    eng = AnswerEngine(profile)
+    ctx = CTX
+    a = eng.resolve(Field(key="c", label="What percentage of time do you generally enjoy spending coding?", type="select",
+                         options=["0-25%", "25-50%", "50-75%", "75-100%"], required=True), ctx)
+    assert a.value == "75-100%"
+    a = eng.resolve(Field(key="p", label="Please only submit a PDF version of your resume above.", type="checkbox",
+                         required=True), ctx)
+    assert a.value is True
+    a = eng.resolve(Field(key="i", label="Please specifically be advised that interviews conducted during our recruitment "
+                         "process may be recorded", type="radio", options=["I understand"], required=True), ctx)
+    assert a.value == "I understand"

@@ -313,7 +313,11 @@ def _region(p: Profile, fld: Field, ctx: JobContext):
 def _ack_option(p: Profile, fld: Field, ctx: JobContext):
     if fld.type == "checkbox":
         return Answer(True, "rule:acknowledgement")
+    if not fld.options and fld.type in ("text", "textarea"):
+        return Answer("Acknowledged", "rule:acknowledgement")
     o = next((o for o in fld.options if re.search(r"acknowledg|understand|agree|^yes|i accept|confirm", o, re.I)), None)
+    if not o and len(fld.options) == 1:
+        o = fld.options[0]
     return Answer(o, "rule:acknowledgement") if o else Unresolved("acknowledgement without a matching option")
 
 
@@ -581,6 +585,17 @@ def _skill_experience(p: Profile, fld: Field, ctx: JobContext):
     return Unresolved(f"no resume evidence for '{skill}'")
 
 
+def _coding_time(p: Profile, fld: Field, ctx: JobContext):
+    """'What percentage of your time do you enjoy coding?' The candidate codes a lot, also in free time."""
+    if fld.options:
+        def top(o):
+            nums = [int(x) for x in re.findall(r"\d+", o)]
+            return max(nums) if nums else (100 if re.search(r"all|most|always", o, re.I) else -1)
+        best = max(fld.options, key=top)
+        return Answer(best, "rule:coding_time") if top(best) >= 0 else Unresolved("no option fits")
+    return Answer("80-90%", "rule:coding_time")
+
+
 def _lang_split(entry: str) -> tuple[str, str]:
     """'Russian (Fluent)' -> ('Russian', 'Fluent')."""
     m = re.match(r"\s*([^(:\-]+?)\s*(?:[(:\-]\s*([^)]*)\)?)?\s*$", entry)
@@ -807,6 +822,10 @@ RULES: list[Rule] = [
      _region),
     ("bare_ack", re.compile(r"^(i )?(acknowledge|confirm)( ?/? ?(acknowledge|confirm))?$|^acknowledg(e|ement)$"),
      _ack_option),
+    ("coding_time", re.compile(r"(percent(age)?|how much) (of )?(your )?time .{0,40}cod(e|ing)|enjoy .{0,30}coding"),
+     _coding_time),
+    ("pdf_note", re.compile(r"only (submit|upload) a pdf|pdf (version|format) of your (resume|cv)|"
+                            r"submitting \.?docx?\b"), _ack_option),
     ("advised_ack", re.compile(r"^(please )?(specifically )?(be advised|please note|note that)|"
                                r"interviews? .{0,60}(recorded|monitored)"), _ack_option),
     ("previous_employee", re.compile(r"(previously|ever|currently|formerly) (been )?(employed|worked) (by|for|at)|"
@@ -962,7 +981,7 @@ class AnswerEngine:
                 if isinstance(res, Unresolved) and name in ("skill_exp", "history_company", "history_title", "history_date",
                                                             "grad_date", "high_school", "language_level", "years_experience",
                                                             "how_heard", "work_cities", "which_office", "advised_ack",
-                                                            "bare_ack"):
+                                                            "bare_ack", "coding_time", "pdf_note"):
                     break  # not a hard fact question: fall through to the fallbacks below
                 fit = self._fit(fld, res) if isinstance(res, Answer) else None
                 if (isinstance(fit, Unresolved) or isinstance(res, Unresolved)) and fld.options and fld.required \
@@ -1088,6 +1107,14 @@ class AnswerEngine:
             if not opt and fld.type == "combobox" and len(fld.options) >= 15 and isinstance(v, str):
                 # long searchable list (schools, cities): only the first page was captured; type to search
                 return Answer(v, ans.source, ans.sensitive)
+            if not opt and isinstance(v, bool):
+                # yes/no meaning, worded options: "I understand", "Acknowledged", "No, I decline"...
+                rx = (r"^\s*(yes|y)\b|i (understand|acknowledge|agree|accept|confirm|consent)|acknowledg|"
+                      r"\bagree\b|understood|\bconfirm|\bi have read|^\s*ok(ay)?\b") if v else \
+                     r"^\s*(no|n)\b|decline|do not|don't|disagree"
+                opt = next((o for o in fld.options if re.search(rx, o, re.I)), None)
+                if not opt and v and len(fld.options) == 1:
+                    opt = fld.options[0]  # a single option to tick is the acknowledgement itself
             if not opt:
                 return self._optional(fld, Unresolved(f"no option matches '{v}'"))
             return Answer(opt, ans.source, ans.sensitive)

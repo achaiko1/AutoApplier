@@ -382,6 +382,8 @@ class Pipeline:
              iso(utcnow() - timedelta(hours=tiers[1])), iso(utcnow() - timedelta(hours=tiers[2])), limit))
 
     # ------------------------------------------------------------ the candidate's daily allowance
+    CAPTCHA_NOTE = ("Not sent: {ats} showed a CAPTCHA (the agent never solves them). Tried again automatically "
+                    "when that site lets applications through")
     PILE = ("NEEDS_REVIEW", "BLOCKED", "CANDIDATE_ACTION")  # SUBMISSION_UNCERTAIN may be sent: never parked
     TRANSIENT = re.compile(r"could not fill|form rejected input|unresolved conditional|cover letter required but",
                            re.I)
@@ -413,6 +415,9 @@ class Pipeline:
                 and (job["ats"] or "") not in self._heavy_cached()):  # a site that nearly always checks: no retry
             return JobStatus.QUALIFIED, {"not_before": iso(utcnow() + timedelta(hours=v.retry_after_hours)),
                                          "blocker": f"bot check (try {tries}); tried again later"}
+        if status == JobStatus.BLOCKED and re.search(r"captcha|bot check", why, re.I):
+            # nothing the candidate is asked to do: not sent, and retried by itself if the site opens up
+            return JobStatus.SKIPPED, {"blocker": self.CAPTCHA_NOTE.format(ats=job["ats"] or "this site")}
         if status == JobStatus.NEEDS_REVIEW and self.TRANSIENT.search(why) and tries < 2:
             return JobStatus.QUALIFIED, {"not_before": iso(utcnow() + timedelta(hours=1)),
                                          "blocker": f"{why[:150]} (tried again later)"}
@@ -670,6 +675,11 @@ class Pipeline:
                        application_mode=res.mode, provenance=res.provenance, intervention=res.intervention)
             if status in (JobStatus.SUBMITTED_CONFIRMED, JobStatus.SUBMISSION_UNCERTAIN):
                 upd.update(applied_at=iso(utcnow()), confirmation=res.confirmation)
+                if status == JobStatus.SUBMITTED_CONFIRMED and r["ats"]:
+                    n = self.db.xn("UPDATE jobs SET status='QUALIFIED', blocker=NULL, not_before=NULL "
+                                   "WHERE status='SKIPPED' AND ats=? AND blocker LIKE 'Not sent: % CAPTCHA%'", (r["ats"],))
+                    if n:
+                        self.db.log("apply", f"{r['ats']} is letting applications through again: re-queued {n}")
                 with lock:
                     last_host[r["ats"] or ""] = time.time()
                     self.db.set_state("last_submit_by_host", dict(last_host))
@@ -1304,6 +1314,21 @@ class Pipeline:
                 st.rate_limits.parallel_workers = 16
                 self.store.save_settings(st)
             self.db.set_state("browsers_16", True)
+        if not self.db.get_state("captcha_retire_1212", False):
+            # CAPTCHA-blocked applications left the candidate's list: walled sites are retried once they open
+            # up; others get one more try now
+            walled = self.bot_check_heavy_ats()
+            moved = requeued = 0
+            for r in self.db.q("SELECT id, ats FROM jobs WHERE status='BLOCKED' AND "
+                               "(blocker LIKE '%CAPTCHA%' OR blocker LIKE '%bot check%')"):
+                if (r["ats"] or "") in walled:
+                    self.db.update_job(r["id"], status=JobStatus.SKIPPED.value,
+                                       blocker=self.CAPTCHA_NOTE.format(ats=r["ats"]))
+                    moved += 1
+                else:
+                    self.db.update_job(r["id"], status=JobStatus.QUALIFIED.value, not_before=None)
+                    requeued += 1
+            self.db.set_state("captcha_retire_1212", {"skipped": moved, "requeued": requeued})
         if not self.db.get_state("ai_calls_60", False):
             st = self.store.settings()  # long forms ran out of AI calls (15) and sent the rest to Needs you
             if st.api_budget.max_llm_calls_per_application < 60:
