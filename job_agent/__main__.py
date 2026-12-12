@@ -325,6 +325,8 @@ def cmd_diagnose() -> None:
     try:
         from .usage import serp_cap, today as _t
         print(f"  SerpApi searches today: {_t()['day'].get('serp', 0)} of {serp_cap(ConfigStore().settings().api_budget)}")
+        from .usage import api_used as _au
+        print(f"  Jooble calls today: {_au('jooble')} of 80 (free tier 100); Adzuna calls today: {_au('adzuna')} of 75")
     except Exception:
         pass
     for r in c.execute("SELECT s.source, s.started_at, s.found, s.new, s.error FROM source_runs s JOIN "

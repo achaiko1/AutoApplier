@@ -182,15 +182,25 @@ class Adzuna(Source):
     category = "general"
     homepage = "https://developer.adzuna.com"
     requires_env = ("ADZUNA_APP_ID", "ADZUNA_APP_KEY")
-    notes = "Official search API (free key). Redirect links resolved to employer ATS when possible."
+    notes = ("Official search API (free key; free tier about 250 calls/day and 2,500/month, so it uses at most 75 a "
+             "day). Redirect links resolved to employer ATS when possible.")
+    min_interval_minutes = 120
+    DAILY_CAP = 75
+    PER_RUN = 7
 
     def fetch(self) -> Iterator[RawJob]:
+        from ..usage import api_take, rotate
         aid, key = os.environ["ADZUNA_APP_ID"], os.environ["ADZUNA_APP_KEY"]
         queries = self.options.get("queries", ["software engineer", "software developer", "junior developer",
                                                "machine learning engineer", "data engineer", "quantitative developer"])
-        for q in queries:
-            for where in self.options.get("where", ["New York", "New Jersey"]):
+        wheres = self.options.get("where", ["New York", "New Jersey"])
+        combos = [(q, w) for w in wheres for q in queries]  # New York searches first
+        for q, where in rotate("adzuna", combos, self.PER_RUN):
+            if True:
                 for page in (1, 2):
+                    if not api_take("adzuna", int(self.options.get("daily_cap", self.DAILY_CAP))):
+                        log.info("Adzuna: today's call allowance is used")
+                        return
                     data = self.ctx.http.get_json(
                         "https://api.adzuna.com/v1/api/jobs/us/search/%d" % page,
                         params={"app_id": aid, "app_key": key, "what": q, "where": where, "max_days_old": 7,

@@ -110,3 +110,35 @@ def set_value(key: str, value) -> None:
         u = _load()
         u[key] = value
         _path().write_text(json.dumps(u, indent=1), encoding="utf-8")
+
+
+def api_take(name: str, daily_cap: int) -> bool:
+    """Count one call to a free-tier API; False once today's allowance is used (resets at midnight ET)."""
+    day, _ = _keys()
+    with _lock:
+        u = _load()
+        k = f"api:{name}:{day}"
+        if int(u.get(k, 0)) >= daily_cap:
+            return False
+        u[k] = int(u.get(k, 0)) + 1
+        for old in [x for x in u if x.startswith(f"api:{name}:") and x != k]:
+            u.pop(old, None)
+        _path().write_text(json.dumps(u, indent=1), encoding="utf-8")
+        return True
+
+
+def api_used(name: str) -> int:
+    day, _ = _keys()
+    return int(_load().get(f"api:{name}:{day}", 0))
+
+
+def rotate(name: str, items: list, n: int) -> list:
+    """The next n items of a list, continuing where the last run stopped, so every search gets its turn."""
+    if not items:
+        return []
+    with _lock:
+        u = _load()
+        start = int(u.get(f"rot:{name}", 0)) % len(items)
+        u[f"rot:{name}"] = (start + n) % len(items)
+        _path().write_text(json.dumps(u, indent=1), encoding="utf-8")
+    return [items[(start + i) % len(items)] for i in range(min(n, len(items)))]

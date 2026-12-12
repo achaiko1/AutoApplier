@@ -336,17 +336,29 @@ class Jooble(Source):
     category = "general"
     homepage = "https://jooble.org/api/about"
     requires_env = ("JOOBLE_API_KEY",)
-    min_interval_minutes = 60
-    notes = "Free API key from jooble.org/api/about. Searches entry-level software roles in NYC, NJ and remote."
+    min_interval_minutes = 120
+    DAILY_CAP = 80  # free tier: 100 calls a day; keep a margin
+    PER_RUN = 7  # 12 runs a day x 7 = 84 > cap, so the cap ends the day's searching
+    notes = ("Free API key from jooble.org/api/about (100 calls/day; uses at most 80). Searches entry-level software "
+             "roles in NYC first, then NJ and remote, rotating through the searches.")
     QUERIES = ["junior software engineer", "entry level software engineer", "new grad software engineer",
                "associate software engineer", "junior developer", "data engineer entry level",
                "machine learning engineer entry level"]
     PLACES = ["New York, NY", "Jersey City, NJ", "Remote"]
 
     def fetch(self) -> Iterator[RawJob]:
+        from ..usage import api_take, rotate
         key = os.environ["JOOBLE_API_KEY"]
-        for q in self.options.get("queries") or self.QUERIES:
-            for place in self.PLACES:
+        queries = self.options.get("queries") or self.QUERIES
+        # New York searches first: two of every three calls go to NYC
+        combos = [(q, "New York, NY") for q in queries] + [(q, pl) for pl in self.PLACES[1:] for q in queries]
+        nyc, rest = combos[:len(queries)], combos[len(queries):]
+        picks = rotate("jooble_nyc", nyc, (self.PER_RUN * 2 + 2) // 3) + rotate("jooble_rest", rest, self.PER_RUN // 3)
+        for q, place in picks:
+            if not api_take("jooble", int(self.options.get("daily_cap", self.DAILY_CAP))):
+                log.info("Jooble: today's call allowance is used")
+                return
+            if True:
                 data = self.ctx.http.post_json(f"https://jooble.org/api/{key}",
                                                json={"keywords": q, "location": place, "page": "1"})
                 for j in data.get("jobs") or []:
