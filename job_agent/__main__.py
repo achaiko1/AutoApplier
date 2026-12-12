@@ -227,6 +227,10 @@ def cmd_diagnose() -> None:
                                (r["company"], (now - dt.timedelta(hours=24)).isoformat(timespec="seconds"))).fetchone()[0]
             if r["not_before"] and r["not_before"] > now_iso:
                 why["retry later (after a bot check or form error)"] += 1
+            elif c.execute("SELECT count(*) FROM jobs WHERE lower(trim(company))=lower(trim(?)) AND status IN "
+                           "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN')", (r["company"],)).fetchone()[0] \
+                    >= (getattr(st.rate_limits, "per_company_total", 0) or 10 ** 6):
+                why[f"company already has {st.rate_limits.per_company_total} applications"] += 1
             elif per_co >= st.rate_limits.per_company_daily:
                 why[f"company already got {st.rate_limits.per_company_daily} today"] += 1
             elif r["lvl"] in ("mid", "senior"):

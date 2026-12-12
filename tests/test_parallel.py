@@ -430,3 +430,26 @@ def test_no_browser_opens_while_the_queue_is_empty(profile, monkeypatch):
 
     p.run_applications(20, live=False, keep_going=keep)
     assert opened["n"] == 0
+
+
+def test_same_role_never_repeated(profile):
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB
+    from job_agent.models import role_key
+    from job_agent.pipeline import Pipeline
+
+    assert role_key("Acme Inc", "Software Engineer (NYC)") == role_key("Acme", "Software Engineer - New York, NY")
+    assert role_key("Acme", "Software Engineer, Payments") != role_key("Acme", "Software Engineer, Infrastructure")
+    store = ConfigStore()
+    store.save_profile(profile)
+    db = DB()
+    p = Pipeline(store=store, db=db)
+    for i, (t, st) in enumerate([("Software Engineer (NYC)", "SUBMITTED_CONFIRMED"),
+                                 ("Software Engineer - Remote", "QUALIFIED"),
+                                 ("Software Engineer, Payments", "QUALIFIED")]):
+        db.x("INSERT INTO jobs(company, title, status, first_seen_at, updated_at, last_seen_at, url, source, source_job_id, "
+             "applied_at) VALUES('Acme',?,?,'2026-12-01','2026-12-01','2026-12-01','https://x','t',?,'2026-12-01')",
+             (t, st, f"r{i}"))
+    assert db.already_applied("Acme", "Software Engineer (New York)", None)
+    assert p.skip_repeat_roles() == 1
+    assert db.one("SELECT status FROM jobs WHERE title='Software Engineer, Payments'")[0] == "QUALIFIED"

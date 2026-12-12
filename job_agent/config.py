@@ -141,6 +141,7 @@ class RateLimits(BaseModel):
     per_host_min_seconds: float = 45.0  # between submissions on the same ATS host
     parallel_workers: int = 4  # browsers applying at once, each to a different company
     per_company_daily: int = 3  # applications per company per day (the user's choice)
+    per_company_total: int = 0  # applications per company ever (0 = no lifetime limit; the same role is never repeated)
     discovery_requests_per_second: float = 4.0
 
 
