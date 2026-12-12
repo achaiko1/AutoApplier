@@ -380,7 +380,7 @@ class Pipeline:
         else:
             gate, gargs = " AND (match_score IS NULL OR match_score >= ?)", (m.fallback_quick_min,)
         return self.db.q(
-            """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL
+            """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL AND COALESCE(attempts, 0) < 5
                AND (not_before IS NULL OR not_before <= ?)
                AND lower(trim(company)) NOT IN (SELECT lower(trim(company)) FROM jobs WHERE status IN
                    ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at >= ?
@@ -494,6 +494,8 @@ class Pipeline:
     def skip_capped_companies(self) -> int:
         """Queued jobs at companies that already have the lifetime number of applications leave the queue."""
         n = self.skip_repeat_roles()
+        n += self.db.xn("UPDATE jobs SET status='FAILED', blocker='tried 5 times without getting through' "
+                        "WHERE status='QUALIFIED' AND COALESCE(attempts, 0) >= 5") or 0
         cap = int(self.settings.rate_limits.per_company_total or 0)
         if not cap:
             return n
@@ -1106,9 +1108,10 @@ class Pipeline:
         return tuple(norm_q(q.get("label", "")) for q in qs if "rejected on submit" in str(q.get("reason", "")))
 
     def requeue_reviews(self) -> int:
-        """After the candidate answers review questions, retry those applications."""
-        return self.db.xn("UPDATE jobs SET status='QUALIFIED', parked_status=NULL WHERE status='NEEDS_REVIEW' OR "
-                          "(status='PARKED' AND parked_status='NEEDS_REVIEW')") or 0
+        """After the candidate answers review questions (or new rules answer them), retry those applications.
+        A job already tried 5 times stays where it is: more tries only repeat the same result."""
+        return self.db.xn("UPDATE jobs SET status='QUALIFIED', parked_status=NULL WHERE COALESCE(attempts, 0) < 5 AND "
+                          "(status='NEEDS_REVIEW' OR (status='PARKED' AND parked_status='NEEDS_REVIEW'))") or 0
 
     def park_over_allowance(self) -> dict:
         """Keep the best items on the candidate's list up to today's allowance and park the rest. Bot checks that
