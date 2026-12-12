@@ -169,7 +169,9 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
         out, questions = [], {}
         for r in p.db.q("SELECT j.id, j.company, j.title, j.location, j.status, j.blocker, j.apply_url, a.questions, a.screenshot "
                         "FROM jobs j LEFT JOIN attempts a ON a.id = (SELECT max(id) FROM attempts WHERE job_id=j.id) "
-                        "WHERE j.status IN ('NEEDS_REVIEW','SUBMISSION_UNCERTAIN') ORDER BY j.updated_at DESC LIMIT 300"):
+                        "WHERE j.status IN ('NEEDS_REVIEW','SUBMISSION_UNCERTAIN') "
+                        "AND NOT (j.status='SUBMISSION_UNCERTAIN' AND COALESCE(j.applied_at,'') < ?) "
+                        "ORDER BY j.updated_at DESC LIMIT 300", (_uncertain_cutoff(),)):
             qs = json.loads(r["questions"] or "[]")
             out.append(dict(r) | {"questions": qs})
             for q in qs:
@@ -180,6 +182,14 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
                     e["count"] += 1
         common = sorted(questions.values(), key=lambda x: -x["count"])
         return {"jobs": out, "questions": common}
+
+    def _uncertain_cutoff() -> str:
+        """Sent without a confirmation page: shown for 2 days while the receipt email may still confirm it;
+        after that it counts as sent and leaves the list."""
+        from datetime import timedelta
+        from ..db import iso
+        from ..models import utcnow
+        return iso(utcnow() - timedelta(days=2))
 
     def _account_brief(account_id) -> dict | None:
         if not account_id:
@@ -197,7 +207,8 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
         for r in p.db.q("SELECT j.*, a.questions AS a_questions, a.screenshot AS a_screenshot FROM jobs j "
                         "LEFT JOIN attempts a ON a.id = (SELECT max(id) FROM attempts WHERE job_id=j.id) "
                         "WHERE j.status IN ('CANDIDATE_ACTION','NEEDS_REVIEW','BLOCKED','SUBMISSION_UNCERTAIN') "
-                        "ORDER BY j.updated_at DESC LIMIT 500"):
+                        "AND NOT (j.status='SUBMISSION_UNCERTAIN' AND COALESCE(j.applied_at,'') < ?) "
+                        "ORDER BY j.updated_at DESC LIMIT 500", (_uncertain_cutoff(),)):
             iv = json.loads(r["intervention"] or "null") or {}
             kind = iv.get("kind") or {"CANDIDATE_ACTION": "submit_personally", "BLOCKED": "blocked",
                                       "SUBMISSION_UNCERTAIN": "verify_submission"}.get(r["status"], "question")

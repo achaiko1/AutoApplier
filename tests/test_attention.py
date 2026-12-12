@@ -39,7 +39,8 @@ def test_bot_check_retried_later_not_shown(profile, monkeypatch):
     assert all(x["id"] != j for x in p.queue(50))  # waits until its retry time
     db.x("UPDATE jobs SET not_before='2000-01-01' WHERE id=?", (j,))
     p.run_applications(5, live=True)
-    assert db.job(j)["status"] == "BLOCKED" and p.attention_used() == 1  # second check: now it's yours
+    r = db.job(j)  # second check: not sent, kept off the candidate's list, retried when the site opens up
+    assert r["status"] == "SKIPPED" and "CAPTCHA" in r["blocker"] and p.attention_used() == 0
 
 
 def test_transient_fill_error_retried_once(profile, monkeypatch):
