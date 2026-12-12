@@ -339,6 +339,11 @@ class Pipeline:
                         continue
                     self.db.x("INSERT OR IGNORE INTO dedupe_keys(key,job_id) VALUES(?,?)", (key, r["id"]))
                     upd.update(ats=ats, ats_company=slug, ats_job_id=jid)
+                    if ats in ("greenhouse", "lever", "ashby", "smartrecruiters") and slug:
+                        try:  # scan the whole board from now on: the employer likely has more matching roles
+                            self.store.add_company(ats, slug, r["company"] or slug, note="found through a job-search listing")
+                        except Exception:
+                            pass
             gh_slug = upd.get("ats_company") or r["ats_company"]
             gh_id = upd.get("ats_job_id") or r["ats_job_id"]
             if ats == "greenhouse" and gh_slug and gh_id:

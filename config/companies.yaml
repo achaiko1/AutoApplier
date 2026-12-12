@@ -447,6 +447,1139 @@ greenhouse:
   name: Kickstarter PBC
 - slug: glossier
   name: Glossier
+# added 2026-12-12: boards linked from public new-grad/intern lists, verified with US engineering roles
+- slug: prolificacademicltd
+  name: "Prolific Academic Ltd"
+- slug: speechify
+  name: "Speechify"
+- slug: mozilla
+  name: "Mozilla"
+- slug: doordashusa
+  name: "DoorDash USA"
+- slug: spacex
+  name: "SpaceX"
+- slug: fanaticsfbg
+  name: "Fanatics Betting & Gaming"
+- slug: guidepointsecurity
+  name: "GuidePoint Security"
+- slug: langanengineeringandenvironmentalservicesllc
+  name: "Langan Engineering & Environmental Services"
+- slug: axon
+  name: "Axon"
+- slug: addepar1
+  name: "Addepar"
+- slug: purestorage
+  name: "Everpure"
+- slug: voyagertechnologiesinc
+  name: "Voyager Technologies, Inc."
+- slug: celonis
+  name: "Celonis"
+- slug: icapitalnetwork
+  name: "iCapital"
+- slug: planetlabs
+  name: "Planet"
+- slug: clear
+  name: "CLEAR - Corporate"
+- slug: pathward
+  name: "Pathward, N.A. "
+- slug: judihealth
+  name: "Judi Health"
+- slug: betatechnologiesinc
+  name: "BETA Technologies"
+- slug: vailexa
+  name: "Vailexa "
+- slug: natera
+  name: "Natera"
+- slug: stubhubinc
+  name: "StubHub"
+- slug: torcrobotics
+  name: "Torc Robotics"
+- slug: beyondtrust
+  name: "BeyondTrust"
+- slug: garnerhealth
+  name: "Garner Health"
+- slug: andurilindustries
+  name: "Anduril Industries"
+- slug: rackner
+  name: "Rackner"
+- slug: penninteractive
+  name: "Penn Interactive"
+- slug: zetaglobal
+  name: "Zeta Global"
+- slug: nice
+  name: "NICE"
+- slug: snorkelai
+  name: "Snorkel AI"
+- slug: evolutioniq
+  name: "EvolutionIQ"
+- slug: quberesearchandtechnologies
+  name: "Qube Research & Technologies"
+- slug: pdtpartners
+  name: "PDT Partners"
+- slug: syskahennessy
+  name: "Syska Hennessy Group"
+- slug: orbisoperations
+  name: "Orbis "
+- slug: veeamsoftware
+  name: "Veeam Software"
+- slug: gleanwork
+  name: "Glean"
+- slug: engine
+  name: "Engine"
+- slug: globalizationpartners
+  name: "G-P"
+- slug: nimblegravity
+  name: "Nimble Gravity"
+- slug: i360technologiesinc
+  name: "i360technologies, Inc."
+- slug: defenseunicorns
+  name: "Defense Unicorns"
+- slug: pingidentity
+  name: "Ping Identity"
+- slug: armada
+  name: "Armada"
+- slug: vestwell
+  name: "Vestwell"
+- slug: scm
+  name: "Stevens Capital Management LP"
+- slug: striveworks
+  name: "Striveworks"
+- slug: tanium
+  name: "Tanium"
+- slug: krollbondratingagency
+  name: "KBRA"
+- slug: bugcrowd
+  name: "Bugcrowd"
+- slug: koboldmetals
+  name: "KoBold Metals"
+- slug: legendcareers
+  name: "Legend Biotech US"
+- slug: sevenresearch
+  name: "Seven Research"
+- slug: stackav
+  name: "Stack AV"
+- slug: k2spacecorporation
+  name: "K2 Space "
+- slug: muonspace
+  name: "Muon Space"
+- slug: artefactnoram
+  name: "Artefact North America"
+- slug: censys
+  name: "Censys"
+- slug: dominodatalab
+  name: "Domino"
+- slug: sonyinteractiveentertainmentglobal
+  name: "PlayStation Global"
+- slug: kairospower
+  name: "Kairos Power"
+- slug: leolabsinc
+  name: "LeoLabs, Inc."
+- slug: peregrinetechnologies
+  name: "Peregrine Technologies"
+- slug: dmcengineering_campus
+  name: "DMC Engineering - Campus Recruiting "
+- slug: eqtcorporation
+  name: "EQT Corporation"
+- slug: fairlife
+  name: "fairlife"
+- slug: artefactlinkedin
+  name: "LinkedIn Job Wrapping"
+- slug: arizeai
+  name: "Arize AI"
+- slug: enigmaio
+  name: "Enigma"
+- slug: podium81
+  name: "Podium"
+- slug: sparksoftcorporation
+  name: "Sparksoft Corporation"
+- slug: dlrgroup
+  name: "DLR Group"
+- slug: sitimecorporation
+  name: "SiTime Corporation"
+- slug: secretariatadvisorsllc
+  name: "Secretariat "
+- slug: air
+  name: "Air"
+- slug: rvohealth
+  name: "RVO Health"
+- slug: horizonindustrieslimited
+  name: "Horizon Industries"
+- slug: pallet
+  name: "Pallet"
+- slug: acuitymd
+  name: "AcuityMD"
+- slug: betterhelpcom
+  name: "BetterHelp"
+- slug: courierhealth
+  name: "Courier Health"
+- slug: earlycareers-px
+  name: "PhysicsX Internships"
+- slug: epickids
+  name: "Epic Kids Inc."
+- slug: geniussports
+  name: "Genius Sports"
+- slug: instalilyai
+  name: "INSTALILY.AI"
+- slug: successacademycharterschool
+  name: "Success Academy Charter Schools"
+- slug: tebra
+  name: "Tebra"
+- slug: rebuildmanufacturing
+  name: "RE:BUILD"
+- slug: woolpert
+  name: "Woolpert"
+- slug: mthreerecruitingportal
+  name: "mthree Recruiting Portal"
+- slug: boxinc
+  name: "Box"
+- slug: okx
+  name: "OKX"
+- slug: 9thwayinsignia
+  name: "9th Way Insignia"
+- slug: geotab
+  name: "Geotab"
+- slug: rise8
+  name: "Rise8"
+- slug: tribalscale
+  name: "TribalScale"
+- slug: authenticinsurance
+  name: "Authentic"
+- slug: fartherfinance
+  name: "Farther"
+- slug: lovelytics
+  name: "Lovelytics"
+- slug: mettel
+  name: "MetTel"
+- slug: picoquantitativetrading
+  name: "Pico"
+- slug: axq
+  name: "AXQ Capital"
+- slug: cision
+  name: "Cision"
+- slug: ddome
+  name: "DataDome"
+- slug: eulerity
+  name: "Eulerity"
+- slug: familyoffice
+  name: "Soros Fund Management"
+- slug: harborglobal
+  name: "Harbor"
+- slug: headlandstechnologiesllc
+  name: "Headlands Technologies LLC"
+- slug: innodatainc
+  name: "Innodata Inc."
+- slug: mitratech
+  name: "Mitratech"
+- slug: myriad360
+  name: "Myriad360"
+- slug: octaura
+  name: "Octaura"
+- slug: opensesame
+  name: "OpenSesame"
+- slug: paretocaptiveservicesllc
+  name: "ParetoHealth"
+- slug: viamrobotics
+  name: "Viam"
+- slug: wilsonelser
+  name: "Wilson Elser - Business & Legal Professionals"
+- slug: wurljobs
+  name: "Wurl"
+- slug: cssmerge
+  name: "ATOMS Careers page"
+- slug: charlesriverassociates
+  name: "Charles River Associates"
+- slug: latitude
+  name: "Latitude AI"
+- slug: fanaticscollectibles
+  name: "Fanatics Collectibles"
+- slug: biohub
+  name: "Biohub"
+- slug: capitaltg
+  name: "Capital Technology Group"
+- slug: getbuilt
+  name: "Built Technologies"
+- slug: assystinc
+  name: "ASSYST, Inc."
+- slug: rotheramarketsllc
+  name: "Rothera"
+- slug: scoutspace
+  name: "Scout Space"
+- slug: technergetics
+  name: "Technergetics"
+- slug: arcesiumllc
+  name: "Arcesium LLC"
+- slug: dbeconorthamerica
+  name: "DB E.C.O. North America"
+- slug: evio
+  name: "Evio"
+- slug: federato
+  name: "Federato"
+- slug: jumio
+  name: "Jumio"
+- slug: keyfactorinc
+  name: "Keyfactor, Inc."
+- slug: solutions
+  name: "Cadence Solutions"
+- slug: walleyecapital-external-fulltime
+  name: "Walleye Capital Full Time"
+- slug: wikimedia
+  name: "Wikimedia Foundation"
+- slug: wpp
+  name: "WPP"
+- slug: xantium
+  name: "Xantium "
+- slug: systemstechnologyresearch
+  name: "STR"
+- slug: vialogic
+  name: "Via Logic LLC"
+- slug: hudl
+  name: "Hudl"
+- slug: later
+  name: "Later"
+- slug: tatari
+  name: "Tatari"
+- slug: tubitv
+  name: "Tubi"
+- slug: energysolutions
+  name: "Energy Solutions - USA"
+- slug: grahamcapitalmanagement
+  name: "Graham Capital Management, L.P."
+- slug: glydways
+  name: "Glydways"
+- slug: artefact
+  name: "Artefact"
+- slug: iconiqhandshake
+  name: "ICONIQ Handshake"
+- slug: attainpartners
+  name: "Attain Partners"
+- slug: barkleyokrp
+  name: "BarkleyOKRP"
+- slug: genscript
+  name: "GenScript"
+- slug: 10alabs
+  name: "10a Labs"
+- slug: 3redpartners
+  name: "3Red Partners"
+- slug: datacor
+  name: "Datacor"
+- slug: edgewoodpartnersinsurancecenter
+  name: "EPIC Brokers"
+- slug: faropoint
+  name: "Faropoint"
+- slug: galaxydigitalservices
+  name: "Galaxy"
+- slug: growthloop
+  name: "GrowthLoop"
+- slug: heraldapi
+  name: "Herald"
+- slug: honehealth
+  name: "Hone Health"
+- slug: impiricus
+  name: "Impiricus"
+- slug: knowbe4
+  name: "KnowBe4"
+- slug: localitymediallcdbafirstdue
+  name: "First Due"
+- slug: missiononemedia
+  name: "MissionOne Media"
+- slug: moxxidigital
+  name: "Moxxi Digital"
+- slug: phaidra
+  name: "Phaidra"
+- slug: radixuniversity
+  name: "Radix Trading University Job Board"
+- slug: realchemistry
+  name: "Real Chemistry"
+- slug: signifyd95
+  name: "Signifyd"
+- slug: sitrepsllc
+  name: "Sitreps"
+- slug: synack
+  name: "Synack"
+- slug: altentechnologyusa
+  name: "ALTEN Technology USA"
+- slug: ionq
+  name: "IonQ"
+- slug: quantumspacellc
+  name: "Quantum Space"
+- slug: astronicscorporation
+  name: "Astronics "
+- slug: industrialelectricmanufacturing
+  name: "Industrial Electric Mfg. "
+- slug: faradayfuture
+  name: "Faraday Future"
+- slug: raft
+  name: "Raft Company Website"
+- slug: attotude
+  name: "AttoTude"
+- slug: impact
+  name: "impact.com"
+- slug: ridgeline
+  name: "Ridgeline"
+- slug: pmg
+  name: "PMG"
+- slug: cadwell
+  name: "Cadwell"
+- slug: nationalpublicradioinc
+  name: "NPR"
+- slug: 66degrees
+  name: "66degrees"
+- slug: chicagotradingcampus
+  name: "CTC Campus - Website"
+- slug: constantcontact
+  name: "Constant Contact"
+- slug: patientpoint
+  name: "PatientPoint"
+- slug: srsacquiom
+  name: "SRS Acquiom"
+- slug: ujet
+  name: "UJET"
+- slug: americaninstitutesforresearch
+  name: "American Institutes for Research"
+- slug: civisanalytics
+  name: "Civis Analytics"
+- slug: clenera
+  name: "Clēnera, LLC"
+- slug: dlhcorporation
+  name: "DLH "
+- slug: duolingounirecruitment
+  name: "Duolingo University Recruitment"
+- slug: energyhub
+  name: "EnergyHub"
+- slug: engineersgate
+  name: "Engineers Gate"
+- slug: financialtimes33
+  name: "Financial Times"
+- slug: generalatlantic
+  name: "General Atlantic "
+- slug: humansignal
+  name: "HumanSignal"
+- slug: interwellhealth
+  name: "Interwell Health"
+- slug: mangroup
+  name: "Man Group"
+- slug: mw-tech-grad
+  name: "Marshall Wace - Graduate & Associate roles"
+- slug: nyisointernships
+  name: "NYISO Internship Program"
+- slug: offerup
+  name: "OfferUp"
+- slug: oneimaging
+  name: "OneImaging"
+- slug: opentable
+  name: "OpenTable"
+- slug: perfectserve
+  name: "PerfectServe"
+- slug: precisionaq
+  name: "Precision AQ"
+- slug: renaissancelearning-nam
+  name: "Renaissance Learning North America"
+- slug: startree
+  name: "StarTree"
+- slug: scoutmotors
+  name: "Scout Motors"
+- slug: atoms
+  name: "Atoms"
+- slug: capco
+  name: "Capco"
+- slug: terrapowerllc
+  name: "TerraPower LLC."
+- slug: aevexaerospace
+  name: "AEVEX"
+- slug: intersystems
+  name: "InterSystems"
+- slug: coherehealth
+  name: "Cohere Health"
+- slug: datasystemsanalystsinc
+  name: "Data Systems Analysts, Inc."
+- slug: cariadinc
+  name: "CARIAD, Inc."
+- slug: gofundme
+  name: "GoFundMe"
+- slug: moloco
+  name: "Moloco"
+- slug: thebrattlegroup
+  name: "The Brattle Group"
+- slug: ultimagenomics
+  name: "Ultima Genomics"
+- slug: aechelontechnology
+  name: "Aechelon Technology"
+- slug: nationallifeinsurancecompany
+  name: "National Life Insurance Company"
+- slug: yesenergy
+  name: "Yes Energy"
+- slug: stratacareers
+  name: "Strata Decision Technology"
+- slug: advancedtechnologyservices
+  name: "Advanced Technology Services"
+- slug: redapt
+  name: "Redapt"
+- slug: starmountaincapital
+  name: "Star Mountain Capital"
+- slug: babelstreet
+  name: "Babel Street"
+- slug: bertramcapitalmanagement
+  name: "Bertram Capital Management"
+- slug: gardacp
+  name: "Garda Capital Partners"
+- slug: reltio
+  name: "Reltio"
+- slug: acog
+  name: "American College of Obstetricians and Gynecologists"
+- slug: anaplan
+  name: "Anaplan"
+- slug: brave
+  name: "Brave"
+- slug: brunswickgroup
+  name: "Brunswick Group"
+- slug: commvault
+  name: "Commvault"
+- slug: patientpointinviteonly
+  name: "PatientPoint - Invite Only"
+- slug: think-cell
+  name: "think-cell"
+- slug: accuweather
+  name: "AccuWeather Careers"
+- slug: arcanaanalytics
+  name: "Arcana Analytics"
+- slug: bridgewater89
+  name: "Bridgewater Associates"
+- slug: ctccampusboard
+  name: "CTC Campus - External, Not Advertised"
+- slug: forwardnetworks
+  name: "Forward "
+- slug: fschumacherco
+  name: "F. Schumacher & Co."
+- slug: jobsatphamily
+  name: "Phamily"
+- slug: lumosfiber
+  name: "Lumos"
+- slug: netcraft
+  name: "Netcraft"
+- slug: ooma
+  name: "Ooma"
+- slug: philliesbaseballoperations
+  name: "Philadelphia Phillies - Baseball Operations"
+- slug: tpgcareers
+  name: "TPG Careers Page "
+- slug: 5364856uhdfnvbkldfnbhrpkdfgbdvtyhro
+  name: "Davidson Kempner for LinkedIn"
+- slug: affirmedrxpbc
+  name: "AffirmedRx, PBC"
+- slug: avante
+  name: "Avante"
+- slug: bpcs
+  name: "Blueprint Technologies"
+- slug: businessolverinvitationonly
+  name: "Businessolver - Invitation Only Job Board"
+- slug: capitalontap
+  name: "Capital on Tap"
+- slug: capstoneinvestmentadvisors
+  name: "Capstone Investment Advisors"
+- slug: cobaltio
+  name: "Cobalt"
+- slug: concentric
+  name: "Concentric"
+- slug: crystaldynamics
+  name: "Crystal Dynamics"
+- slug: dept
+  name: "DEPT®"
+- slug: focalsystems
+  name: "Focal Systems"
+- slug: gravitonresearchcapital
+  name: "Graviton Research Capital LLP"
+- slug: gsacapital
+  name: "GSA"
+- slug: horacemannservicecorporation
+  name: "Horace Mann "
+- slug: kasa
+  name: "Kasa"
+- slug: koalafi
+  name: "Koalafi"
+- slug: labelbox
+  name: "Labelbox"
+- slug: merqube
+  name: "MerQube Inc"
+- slug: method
+  name: "Method, a GlobalLogic company"
+- slug: miopartners
+  name: "MIO Partners"
+- slug: morph
+  name: "Morph"
+- slug: networkbio
+  name: "Network Bio"
+- slug: pharomanagement
+  name: "Pharo Management"
+- slug: phoenixcontact
+  name: "Phoenix Contact"
+- slug: sage49
+  name: "Sage"
+- slug: sofitechsolutions
+  name: "SoFi Tech Solutions"
+- slug: thgingenuity
+  name: "THG Ingenuity"
+- slug: tpcengineeringholdingsllc
+  name: "Trexon"
+- slug: trinityparktalent
+  name: "Trinity Park Talent Opportunities"
+- slug: unlimitedtechnology
+  name: "Unlimited Technology"
+- slug: verainstituteofjustice
+  name: "Vera Institute of Justice"
+- slug: welbehealth
+  name: "WelbeHealth"
+- slug: accenturefederalservices
+  name: "Accenture Federal Services"
+- slug: rocketlab
+  name: "Rocket Lab Corporation"
+- slug: relativity
+  name: "Relativity Space"
+- slug: grvty
+  name: "GRVTY"
+- slug: trueanomalyinc
+  name: "True Anomaly"
+- slug: castelioncorporation
+  name: "Castelion Corporation"
+- slug: machindustries
+  name: "Mach Industries"
+- slug: lucidmotors
+  name: "Lucid Motors"
+- slug: vast
+  name: "Vast"
+- slug: xometry
+  name: "Xometry"
+- slug: chaosindustries
+  name: "CHAOS Industries"
+- slug: divergent
+  name: "Divergent"
+- slug: graphcore
+  name: "Graphcore"
+- slug: vardaspace
+  name: "Varda Space Industries"
+- slug: freedomconsulting
+  name: "Freedom Technology Solutions Group"
+- slug: asteralabs
+  name: "Astera Labs"
+- slug: generalmatter
+  name: "General Matter"
+- slug: freeformfuturecorp
+  name: "Freeform"
+- slug: redwoodmaterials
+  name: "Redwood Materials"
+- slug: queracomputinginc
+  name: "QuEra Computing, Inc."
+- slug: lilasciences
+  name: "Lila Sciences"
+- slug: neuralink
+  name: "Neuralink"
+- slug: lightmatter
+  name: "Lightmatter"
+- slug: nerostechnologies
+  name: "Neros Technologies"
+- slug: tenstorrent
+  name: "Tenstorrent"
+- slug: samsungsemiconductor
+  name: "Samsung Semiconductor"
+- slug: apptronik
+  name: "Apptronik"
+- slug: sharkninjaoperatingllc
+  name: "SharkNinja"
+- slug: archer56
+  name: "Archer"
+- slug: figureai
+  name: "Figure"
+- slug: asteraearlycareer2027
+  name: "Astera Labs Early Career - North America 2027"
+- slug: stratolaunch
+  name: "Stratolaunch"
+- slug: zone5technologies
+  name: "Zone 5 Technologies"
+- slug: inversionspace
+  name: "Inversion"
+- slug: harbingermotors
+  name: "Harbinger Motors Inc."
+- slug: toshibaglobalcommercesolutions
+  name: "Toshiba Global Commerce Solutions - External"
+- slug: blueskyinnovators
+  name: "Blue Sky Innovators"
+- slug: pacificfusion
+  name: "Pacific Fusion"
+- slug: morsecorp
+  name: "MORSE Corp"
+- slug: star-catcher
+  name: "Star Catcher"
+- slug: trace3
+  name: "Trace3"
+- slug: lgelectronics
+  name: "LG Electronics"
+- slug: skildai-careers
+  name: "Skild AI"
+- slug: amperesand
+  name: "Amperesand"
+- slug: flagshippioneeringinc
+  name: "Flagship Pioneering, Inc."
+- slug: clarityinnovates
+  name: "Clarity Innovations"
+- slug: kodiak
+  name: "Kodiak"
+- slug: skhynixamerica
+  name: "SK hynix America"
+- slug: textnowinc
+  name: "TextNow, Inc."
+- slug: bandwidth
+  name: "Bandwidth"
+- slug: nimblerobotics
+  name: "Nimble Robotics"
+- slug: tensordyne
+  name: "Tensordyne"
+- slug: arcboatcompany
+  name: "Arc Boat Company"
+- slug: fervoenergy
+  name: "Fervo Energy"
+- slug: hpiq
+  name: "HP IQ"
+- slug: silananotechnologies
+  name: "Sila"
+- slug: usconec
+  name: "US Conec, Ltd."
+- slug: botauto
+  name: "Bot Auto"
+- slug: newsbreak
+  name: "NewsBreak"
+- slug: ambiqmicroinc
+  name: "Ambiq Micro, Inc."
+- slug: morsecorpcoop
+  name: "MORSE Corp Co-op Opportunities "
+- slug: simplisafe
+  name: "SimpliSafe"
+- slug: uberfreight
+  name: "Uber Freight"
+- slug: idme
+  name: "IDMe"
+- slug: katalyst
+  name: "Katalyst Space Technologies"
+- slug: metron
+  name: "Metron"
+- slug: quince
+  name: "Quince"
+- slug: roboforce
+  name: "RoboForce"
+- slug: aegworldwide
+  name: "AEG Worldwide"
+- slug: clearwayjobs
+  name: "Clearway Energy"
+- slug: darkwolfsolutions
+  name: "Dark Wolf Solutions"
+- slug: mcadams
+  name: "McAdams"
+- slug: momentenergy
+  name: "Moment Energy"
+- slug: parallel
+  name: "Parallel Systems"
+- slug: 2k
+  name: "2K"
+- slug: everlaw
+  name: "Everlaw"
+- slug: hyannisportresearch
+  name: "HPR"
+- slug: monsterenergy
+  name: "Monster Energy"
+- slug: oldcastlebuildingenvelope
+  name: "Oldcastle BuildingEnvelope"
+- slug: doordashcanada
+  name: "DoorDash Canada"
+- slug: lunarenergy
+  name: "Lunar Energy"
+- slug: minitab
+  name: "Minitab "
+- slug: trovebrands
+  name: "Trove Brands"
+- slug: 8451
+  name: "84.51° "
+- slug: astranis
+  name: "Astranis"
+- slug: didi
+  name: "DiDi Labs"
+- slug: hasbro
+  name: "Hasbro"
+- slug: nisc
+  name: "National Information Solutions Cooperative (NISC)"
+- slug: otter
+  name: "Otter"
+- slug: perpay
+  name: "Perpay - Career's Page"
+- slug: proconex
+  name: "Proconex"
+- slug: crypticvector
+  name: "Cryptic Vector"
+- slug: efficientcomputer
+  name: "Efficient Computer"
+- slug: hp
+  name: "HP"
+- slug: quantiq
+  name: "Quantiq"
+- slug: relaypro
+  name: "Relay"
+- slug: smartsheetjobads
+  name: "Smartsheet Job Ads"
+- slug: amendconsulting
+  name: "AMEND Consulting"
+- slug: atomicmachines
+  name: "Atomic Machines"
+- slug: avidxchangeinc
+  name: "AvidXchange, Inc."
+- slug: boomilp
+  name: "Boomi "
+- slug: bti36021
+  name: "BTI360 Website"
+- slug: enova
+  name: "Enova International"
+- slug: gitai
+  name: "GITAI"
+- slug: lexingtonmedical
+  name: "Lexington Medical, Inc."
+- slug: selffinancial
+  name: "Self Financial"
+- slug: studentprogram
+  name: "Student Program Job Board"
+- slug: taketwo
+  name: "Take-Two Interactive Software, Inc."
+- slug: applovin
+  name: "AppLovin"
+- slug: arcinstitute
+  name: "Arc Institute"
+- slug: baidu
+  name: "Baidu USA"
+- slug: catapultsports
+  name: "Catapult Sports"
+- slug: compeerfinancial
+  name: "Compeer Financial"
+- slug: fashionnova
+  name: "Fashion Nova"
+- slug: fourhands
+  name: "Four Hands"
+- slug: maybellquantum
+  name: "Maybell Quantum Industries"
+- slug: mcmastercarr
+  name: "McMaster-Carr"
+- slug: rhombuspower
+  name: "Rhombus Power, Inc."
+- slug: rocketems
+  name: "Rocket EMS"
+- slug: thenuclearcompany
+  name: "The Nuclear Company"
+- slug: truveta
+  name: "Truveta"
+- slug: voloridgeinvestmentmanagement
+  name: "Voloridge Investment Management"
+- slug: whitewatermidstream
+  name: "WhiteWater Midstream"
+- slug: xairatherapeutics
+  name: "Xaira Therapeutics"
+- slug: albedo
+  name: "Albedo"
+- slug: cellsignalingtechnology79
+  name: "Cell Signaling Technology"
+- slug: customcomputerspecialists
+  name: "Custom Computer Specialists"
+- slug: ecjobb
+  name: "CarGurus Early Careers"
+- slug: hellbenderinc
+  name: "HELLBENDER Inc."
+- slug: ispottv
+  name: "iSpot"
+- slug: laskoproducts
+  name: "Lasko Products"
+- slug: otrcapital1
+  name: "OTR Solutions "
+- slug: rfsmart
+  name: "RF-SMART"
+- slug: scopely
+  name: "Scopely"
+- slug: spacexglobal
+  name: "SpaceX_Global"
+- slug: studentinternships
+  name: "ISO New England, Inc Student Internships"
+- slug: teletrackingtechnologiesinc
+  name: "TeleTracking Technologies, Inc."
+- slug: thealleninstitute
+  name: "The Allen Institute for Artificial Intelligence"
+- slug: xpengmotors
+  name: "XPENG"
+- slug: aidashinc
+  name: "AiDASH, Inc."
+- slug: aircapture
+  name: "Aircapture"
+- slug: allcareers
+  name: "Cortica - Neurodevelopmental"
+- slug: billiontoone
+  name: "BillionToOne"
+- slug: elevationscreditunion
+  name: "Elevations Credit Union"
+- slug: heartflowinc
+  name: "Heartflow"
+- slug: infinitumelectric
+  name: "Infinitum"
+- slug: inflectionai
+  name: "Inflection AI"
+- slug: ivalua
+  name: "Ivalua"
+- slug: lucidsoftware
+  name: "Lucid Software"
+- slug: metoxinternationalinc
+  name: "MetOx International, Inc."
+- slug: northmarq
+  name: "Northmarq"
+- slug: profluent
+  name: "Profluent"
+- slug: quick-release
+  name: "Quick Release"
+- slug: argmax
+  name: "Argmax"
+- slug: blend
+  name: "Blend"
+- slug: bottomlinetechnologies
+  name: "Bottomline"
+- slug: canonical
+  name: "Canonical"
+- slug: cartesiansystems
+  name: "Cartesian Systems"
+- slug: caseguard
+  name: "CaseGuard"
+- slug: covar
+  name: "CoVar"
+- slug: davinciderivatives
+  name: "Da Vinci"
+- slug: devtechnology
+  name: "Dev Technology"
+- slug: echodyneinternships
+  name: "Internships at Echodyne"
+- slug: edmentum
+  name: "Edmentum"
+- slug: foundenergy
+  name: "Found Industries"
+- slug: fspco-op012325
+  name: "Flagship Pioneering Co-Op Program"
+- slug: gelbergroup
+  name: "Gelber Group"
+- slug: globalwebindex
+  name: "GWI"
+- slug: idmeuniversityrecruiting
+  name: "IDMe University Recruiting"
+- slug: insurify
+  name: "Insurify"
+- slug: lodestarspace
+  name: "Lodestar"
+- slug: ncinoinc
+  name: "nCino, Inc."
+- slug: pendartechnologies
+  name: "Pendar Technologies"
+- slug: rendezvousrobotics
+  name: "Rendezvous Robotics"
+- slug: riversidenaturalfoodsltd
+  name: "Riverside Natural Foods Ltd."
+- slug: ruggedrobotics
+  name: "Rugged Robotics"
+- slug: smartlyio
+  name: "Smartly"
+- slug: stateaffairs
+  name: "State Affairs"
+- slug: tenstorrentuniversity
+  name: "Tenstorrent University Jobs"
+- slug: testnisc
+  name: "NISC"
+- slug: undercontrolroboticsinc
+  name: "Noble Machines, Inc"
+- slug: usafacts
+  name: "USAFacts"
+- slug: vertexservicepartners
+  name: "Vertex Service Partners"
+- slug: wppmedia
+  name: "WPP Media"
+- slug: xebiausa
+  name: "North America"
+- slug: abacusinsights
+  name: "Abacus Insights"
+- slug: atek
+  name: "A-TEK Inc."
+- slug: axiomaticai
+  name: "Axiomatic_AI"
+- slug: c3ascend
+  name: "C3 AI Ascend Internship Program: Summer 2027"
+- slug: cambridgeconsultantslimited
+  name: "Cambridge Consultants"
+- slug: cmt
+  name: "CMTelematics"
+- slug: cpisecurity
+  name: "CPI Security"
+- slug: dhigroupinc
+  name: "DHI Group, Inc."
+- slug: duettoresearch
+  name: "Duetto Research"
+- slug: elwoodtechnologies
+  name: "Elwood Technologies"
+- slug: evolver
+  name: "Evolver"
+- slug: gcmgrosvenor
+  name: "GCM Grosvenor"
+- slug: geocgi
+  name: "Geospatial Consulting Group International (geocgi)"
+- slug: goldenpetbrands
+  name: "Golden Pet Brands"
+- slug: gotion
+  name: "Gotion, Inc."
+- slug: graphcore-early-careers
+  name: "Graphcore Early Careers"
+- slug: hexarmor
+  name: "HexArmor"
+- slug: map
+  name: "MAP"
+- slug: nanopathinc
+  name: "Nanopath "
+- slug: nozominetworks
+  name: "Nozomi Networks"
+- slug: openeye
+  name: "OpenEye"
+- slug: personalisinc
+  name: "Personalis, Inc"
+- slug: polyai
+  name: "PolyAI"
+- slug: samsungresearchamericainternship
+  name: "Samsung Research America Internship"
+- slug: sharpelectronics
+  name: "Sharp Electronics"
+- slug: sirenopt
+  name: "SirenOpt"
+- slug: superapp
+  name: "SuperApp"
+- slug: vegaamericas
+  name: "VEGA Americas"
+- slug: vestmark
+  name: "Vestmark, Inc."
+- slug: 10beauty
+  name: "10Beauty"
+- slug: aisi
+  name: "AI Security Institute"
+- slug: alarmcom
+  name: "Alarm.com"
+- slug: alphafmcroles
+  name: "Alpha Financial Markets Consulting"
+- slug: alphataraxia
+  name: "Alphataraxia"
+- slug: altaresourcetechnologiesinc
+  name: "Alta Resource Technologies, Inc."
+- slug: attentionarc
+  name: "Attention Arc"
+- slug: audaxgroup
+  name: "Audax Group"
+- slug: baringa
+  name: "Baringa"
+- slug: bgeinc
+  name: "BGE, Inc"
+- slug: bwaltpostings
+  name: "Bridgewater Associates LP"
+- slug: clinicalarchitecture
+  name: "Clinical Architecture"
+- slug: clockworksystems
+  name: "Clockwork.io"
+- slug: co-op_intern
+  name: "AtriCure Co-op/Intern"
+- slug: commerceiq
+  name: "CommerceIQ"
+- slug: comstock
+  name: "Comstock"
+- slug: consumerreports
+  name: "Consumer Reports"
+- slug: cooksys
+  name: "Cook Systems"
+- slug: cortland
+  name: "Cortland"
+- slug: deliveroo
+  name: "Deliveroo "
+- slug: dillards
+  name: "Dillards"
+- slug: eikontherapeutics
+  name: "Eikon Therapeutics"
+- slug: exoduspoint
+  name: "ExodusPoint"
+- slug: freestonecapitalmanagement
+  name: "Freestone Capital Management"
+- slug: goodfire
+  name: "Goodfire"
+- slug: grassrootsanalytics
+  name: "Grassroots Analytics"
+- slug: greenhouse
+  name: "Greenhouse"
+- slug: homesolutions
+  name: "Home Solutions"
+- slug: hrwallingford
+  name: "HR Wallingford"
+- slug: indeedflex
+  name: "Indeed Flex"
+- slug: integratedbiosciencesinc
+  name: "Integrated Biosciences, Inc."
+- slug: internrecruiting
+  name: "Vestmark Internship Program"
+- slug: intrinsicrobotics
+  name: "Intrinsic"
+- slug: itslogisticsllc
+  name: "ITS Logistics, LLC"
+- slug: kensingtontours
+  name: "Kensington"
+- slug: lumbermens
+  name: "Lumbermen's"
+- slug: mill
+  name: "Mill"
+- slug: newtonresearch
+  name: "Newton Research"
+- slug: nex
+  name: "Nex"
+- slug: nuancelabs
+  name: "Nuance Labs"
+- slug: omnicomhealth
+  name: "Omnicom Health"
+- slug: onapsis
+  name: "Onapsis"
+- slug: optiverprivate
+  name: "Optiver Private Jobs"
+- slug: patterndata
+  name: "Pattern Data"
+- slug: racapitalmanagementllc
+  name: "RA Capital Management, LLC"
+- slug: rocketlawyer
+  name: "Rocket Lawyer"
+- slug: scmaea
+  name: "SCM"
+- slug: silvus
+  name: "Silvus Technologies"
+- slug: smartsheetur
+  name: "Smartsheet (University)"
+- slug: solidpower
+  name: "Solid Power"
+- slug: southernpovertylawcenter
+  name: "Southern Poverty Law Center"
+- slug: stackline
+  name: "Stackline"
+- slug: taxreliefadvocates
+  name: "Tax Relief Advocates"
+- slug: tenet3
+  name: "Tenet3"
+- slug: tenon
+  name: "Tenon"
+- slug: testlio
+  name: "Testlio"
+- slug: uvimco
+  name: "UVIMCO"
+- slug: vipvermontinformationprocessing2
+  name: "Vermont Information Processing"
+- slug: wonderschool
+  name: "Wonderschool"
+- slug: workshop
+  name: "Workshop"
+- slug: workstream
+  name: "Workstream"
+- slug: world4822stri986des
+  name: "WorldStrides"
 lever:
 # added 2026-12-12: Y Combinator companies hiring, verified with NYC/NJ/remote engineering roles
 - slug: bolster
