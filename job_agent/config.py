@@ -100,7 +100,8 @@ class VerificationSettings(BaseModel):
     max_tries: int = 2  # a check that shows twice on a form nearly always shows again
     per_ats_concurrent: int = 2  # bursts on one ATS make checks more likely
     # sites that rarely show checks and host each company separately can take more browsers
-    per_ats_overrides: dict[str, int] = Field(default_factory=lambda: {"greenhouse": 4, "workday": 4})
+    per_ats_overrides: dict[str, int] = Field(default_factory=lambda: {"greenhouse": 4, "workday": 4,
+                                                                       "ashby": 1, "lever": 1})
 
 
 class TitleSettings(BaseModel):
