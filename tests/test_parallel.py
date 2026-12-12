@@ -486,3 +486,14 @@ def test_needs_you_jobs_requeue_when_now_answerable(profile, monkeypatch):
     assert p.requeue_answerable() == 1
     assert db.one("SELECT status FROM jobs WHERE id=?", (a,))[0] == "QUALIFIED"
     assert db.one("SELECT status FROM jobs WHERE id=?", (b,))[0] == "NEEDS_REVIEW"
+
+
+def test_site_maintenance_is_not_a_try(profile, monkeypatch):
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.models import JobStatus
+    p, db = _setup(profile, monkeypatch,
+                   lambda **k: ApplyResult(JobStatus.FAILED_RETRYABLE, "Workday site under maintenance; tried again in 3 hours"))
+    a, b = _job(db, "WdA", ats="workday"), _job(db, "WdB", ats="workday")
+    p.run_applications(1, live=False)
+    rows = db.q("SELECT status, attempts, not_before FROM jobs WHERE id IN (?,?)", (a, b))
+    assert all(r["status"] == "QUALIFIED" and r["not_before"] and not r["attempts"] for r in rows)

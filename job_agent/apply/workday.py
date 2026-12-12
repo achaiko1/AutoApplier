@@ -35,6 +35,8 @@ NEXT = ["[data-automation-id=bottom-navigation-next-button]", "[data-automation-
         "button:has-text('Save and Continue')", "button:has-text('Next')"]
 DONE_TEXT = re.compile(r"application (was |has been )?submitted|thank you for (applying|your application)|"
                        r"successfully submitted|we.ve received your application|congratulations", re.I)
+MAINT_TEXT = re.compile(r"(scheduled|undergoing|down for) (system )?maintenance|workday is currently unavailable|"
+                        r"service (is )?(temporarily )?unavailable", re.I)
 ALREADY_TEXT = re.compile(r"you (have|.ve) already applied|already (submitted|applied) (an application )?for this", re.I)
 EXISTS_TEXT = re.compile(r"(account|user).{0,40}already exists|already (have|has) an account|email address is already", re.I)
 VERIFY_TEXT = re.compile(r"verify your (account|email)|verification email|check your (email|inbox)|"
@@ -181,6 +183,8 @@ class WorkdayFlow:
         if self._visible("legalNoticeAcceptButton"):
             self._click(self._aid("legalNoticeAcceptButton"))
         body = self._body()
+        if "maintenance" in p.url or MAINT_TEXT.search(body[:3000]):
+            return self._result(JobStatus.FAILED_RETRYABLE, "Workday site under maintenance; tried again in 3 hours")
         if re.search(r"(job|posting) (is )?(no longer|not) (available|open)|page (you.re looking for )?(doesn.t|does not) exist", body, re.I):
             return self._result(JobStatus.CLOSED, "Workday posting no longer available")
         if "/apply" not in p.url:
@@ -363,6 +367,8 @@ class WorkdayFlow:
         """No wizard step shown: an 'Apply manually' chooser, a sign-in form, an 'already applied' notice, or
         a page that has not rendered yet. Returns a result, True when something was clicked, or False."""
         body = self._body()
+        if "maintenance" in self.page.url or MAINT_TEXT.search(body[:3000]):
+            return self._result(JobStatus.FAILED_RETRYABLE, "Workday site under maintenance; tried again in 3 hours")
         if ALREADY_TEXT.search(body):
             return self._result(JobStatus.DUPLICATE, "Workday says you already applied to this job")
         if re.search(r"(job|posting) (is )?(no longer|not) (available|open)", body, re.I):

@@ -807,6 +807,15 @@ class Pipeline:
             self.db.finish_attempt(aid, res.status, res.reason, res.questions, res.fields, res.confirmation,
                                    res.screenshot)
             status = res.status
+            if re.search(r"under maintenance", res.reason or "", re.I):
+                # the whole site is down for its maintenance window: not a real try. Every job on it waits 3 hours.
+                later = iso(utcnow() + timedelta(hours=3))
+                self.db.x("UPDATE jobs SET status='QUALIFIED', attempts=MAX(COALESCE(attempts,1)-1,0), not_before=?, "
+                          "blocker=? WHERE id=?", (later, res.reason, r["id"]))
+                self.db.x("UPDATE jobs SET not_before=? WHERE status='QUALIFIED' AND ats=? AND "
+                          "(not_before IS NULL OR not_before < ?)", (later, r["ats"], later))
+                bump("site_maintenance")
+                return "next"
             if status == JobStatus.NEEDS_REVIEW and llm.waiting():
                 # the open question may only have failed because Claude hit its limit: retry after reset
                 self.db.update_job(r["id"], status=JobStatus.QUALIFIED.value, blocker="waiting for Claude limit reset")
