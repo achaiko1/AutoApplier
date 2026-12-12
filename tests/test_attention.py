@@ -121,3 +121,25 @@ def test_capped_companies_leave_the_queue(profile, monkeypatch):
     db.x("UPDATE jobs SET company='Busy' WHERE id=?", (k,))
     free = _job(db, "Free")
     assert [r["id"] for r in p.queue(10)] == [free]
+
+
+def test_bot_check_burst_rests_that_site(profile):
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB, iso
+    from job_agent.models import utcnow
+    from job_agent.pipeline import Pipeline
+
+    store = ConfigStore()
+    store.save_profile(profile)
+    db = DB()
+    p = Pipeline(store=store, db=db)
+    now = iso(utcnow())
+    for i, (ats, st, why) in enumerate([("ashby", "BLOCKED", "CAPTCHA challenge after submit")] * 5 +
+                                       [("greenhouse", "SUBMITTED_CONFIRMED", "")] * 3 +
+                                       [("greenhouse", "BLOCKED", "CAPTCHA challenge after submit")]):
+        db.x("INSERT INTO jobs(company, title, status, first_seen_at, updated_at, last_seen_at, url, source, source_job_id, ats) "
+             "VALUES(?,?,'QUALIFIED',?,?,?,'https://x','t',?,?)", (f"C{i}", "SWE", now, now, now, f"b{i}", ats))
+        jid = db.one("SELECT max(id) FROM jobs")[0]
+        db.x("INSERT INTO attempts(job_id, mode, started_at, finished_at, status, reason) VALUES(?,?,?,?,?,?)",
+             (jid, "live", now, now, st, why))
+    assert p.bot_check_burst_ats() == {"ashby"}
