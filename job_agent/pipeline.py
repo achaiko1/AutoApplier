@@ -618,7 +618,7 @@ class Pipeline:
                 per_co = self.db.one("SELECT count(*) FROM jobs WHERE lower(trim(company))=lower(trim(?)) AND status IN "
                                      "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at>=?",
                                      (r["company"], iso(utcnow() - timedelta(hours=24))))[0]
-                if per_co >= s.rate_limits.per_company_daily:
+                if s.rate_limits.per_company_daily and per_co >= s.rate_limits.per_company_daily:
                     bump("company_daily_cap")
                     return "next"
                 cap = yearly_cap(r["description"] or "")
@@ -1369,6 +1369,12 @@ class Pipeline:
                     self.db.update_job(r["id"], status=JobStatus.QUALIFIED.value, not_before=None)
                     requeued += 1
             self.db.set_state("captcha_retire_1212", {"skipped": moved, "requeued": requeued})
+        if not self.db.get_state("per_company_off_1212", False):
+            st = self.store.settings()  # the user (2026-12-12): no per-company limit; never the same role twice
+            st.rate_limits.per_company_daily = 0
+            st.rate_limits.per_company_total = 0
+            self.store.save_settings(st)
+            self.db.set_state("per_company_off_1212", True)
         if not self.db.get_state("ai_calls_60", False):
             st = self.store.settings()  # long forms ran out of AI calls (15) and sent the rest to Needs you
             if st.api_budget.max_llm_calls_per_application < 60:

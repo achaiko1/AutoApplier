@@ -231,7 +231,7 @@ def cmd_diagnose() -> None:
                            "('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN')", (r["company"],)).fetchone()[0] \
                     >= (getattr(st.rate_limits, "per_company_total", 0) or 10 ** 6):
                 why[f"company already has {st.rate_limits.per_company_total} applications"] += 1
-            elif per_co >= st.rate_limits.per_company_daily:
+            elif st.rate_limits.per_company_daily and per_co >= st.rate_limits.per_company_daily:
                 why[f"company already got {st.rate_limits.per_company_daily} today"] += 1
             elif r["lvl"] in ("mid", "senior"):
                 why["judged not entry level"] += 1
