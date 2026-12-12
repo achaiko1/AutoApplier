@@ -162,3 +162,30 @@ def test_finish_list_page(profile):
          (now, now, now))
     page = finish_list(pl).read_text(encoding="utf-8")
     assert "Acme" in page and "https://jobs.ashbyhq.com/acme/1" in page
+
+
+def test_walled_site_skipped_with_occasional_probe(profile):
+    from datetime import timedelta
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB, iso
+    from job_agent.models import utcnow
+    from job_agent.pipeline import Pipeline
+
+    store = ConfigStore()
+    store.save_profile(profile)
+    db = DB()
+    p = Pipeline(store=store, db=db)
+
+    def add(i, when):
+        t = iso(when)
+        db.x("INSERT INTO jobs(company, title, status, first_seen_at, updated_at, last_seen_at, url, source, source_job_id, ats) "
+             "VALUES(?,?,'BLOCKED',?,?,?,'https://x','t',?,'ashby')", (f"W{i}", "SWE", t, t, t, f"w{i}"))
+        jid = db.one("SELECT max(id) FROM jobs")[0]
+        db.x("INSERT INTO attempts(job_id, mode, started_at, finished_at, status, reason) VALUES(?,?,?,?,?,?)",
+             (jid, "live", t, t, "BLOCKED", "CAPTCHA challenge after submit"))
+
+    for i in range(6):
+        add(i, utcnow() - timedelta(hours=5))
+    assert p.walled_ats() == set()  # nothing tried for 3+ hours: one test try is allowed
+    add(9, utcnow())
+    assert p.walled_ats() == {"ashby"}

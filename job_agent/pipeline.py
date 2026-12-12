@@ -451,6 +451,21 @@ class Pipeline:
                 out.add(r["ats"])
         return out
 
+    def walled_ats(self, probe_hours: float = 3) -> set[str]:
+        """Sites where most tries in the last 14 days hit a bot check: skipped, except for one test try
+        every few hours to notice when they let applications through again."""
+        heavy = self.bot_check_heavy_ats()
+        if not heavy:
+            return set()
+        out = set()
+        since = iso(utcnow() - timedelta(hours=probe_hours))
+        for ats in heavy:
+            recent = self.db.one("SELECT count(*) FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' "
+                                 "AND COALESCE(j.ats,'')=? AND a.started_at>=?", (ats, since))[0]
+            if recent:
+                out.add(ats)
+        return out
+
     def _heavy_cached(self) -> set[str]:
         now = time.time()
         c = getattr(self, "_heavy_cache", None)
@@ -741,7 +756,7 @@ class Pipeline:
                     if live and self.attention_full():
                         gated.update(self.bot_check_heavy_ats())
                     if live:
-                        burst = self.bot_check_burst_ats()
+                        burst = self.bot_check_burst_ats() | self.walled_ats()
                         if burst - gated:
                             self.db.log("apply", "resting " + ", ".join(sorted(burst - gated)) +
                                         " for now: most tries in the last hour hit a bot check")
