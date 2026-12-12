@@ -3,6 +3,47 @@
 # Boards found later (HN links, resolver) are appended automatically.
 # Add a board:   - {slug: <board-slug>, name: <Company>}    Disable: enabled: false
 greenhouse:
+# added 2026-12-12: Y Combinator companies hiring, verified with NYC/NJ/remote engineering roles
+- slug: agency
+  name: "Agency"
+- slug: axle
+  name: "Axle"
+- slug: bitmovin
+  name: "Bitmovin"
+- slug: burnt
+  name: "burnt"
+- slug: coast
+  name: "Coast"
+- slug: flex
+  name: "Flex"
+- slug: goatgroup
+  name: "GOAT Group"
+- slug: humaninterest
+  name: "Human Interest"
+- slug: legalist
+  name: "Legalist"
+- slug: maymobility
+  name: "May Mobility"
+- slug: modernhealth
+  name: "Modern Health"
+- slug: novacredit
+  name: "Nova Credit"
+- slug: pairteam
+  name: "Pair Team"
+- slug: pelago
+  name: "Pelago"
+- slug: postscript
+  name: "Postscript"
+- slug: prolific
+  name: "Prolific"
+- slug: radar
+  name: "RADAR"
+- slug: recall
+  name: "Recall.ai"
+- slug: recidiviz
+  name: "Recidiviz"
+- slug: swayable
+  name: "Swayable"
 - slug: codeandtheory
   name: "Code and Theory"
 - slug: convene
@@ -407,6 +448,19 @@ greenhouse:
 - slug: glossier
   name: Glossier
 lever:
+# added 2026-12-12: Y Combinator companies hiring, verified with NYC/NJ/remote engineering roles
+- slug: bolster
+  name: "Bolster"
+- slug: mashgin
+  name: "Mashgin"
+- slug: netomi
+  name: "Netomi"
+- slug: smartcuts
+  name: "Smartcuts"
+- slug: unusual
+  name: "Unusual"
+- slug: zippi
+  name: "Zippi"
 - slug: arcadia
   name: "Arcadia"
 - slug: enveda
@@ -457,6 +511,341 @@ lever:
 - slug: olo
   name: Olo
 ashby:
+# added 2026-12-12: Y Combinator companies hiring, verified with NYC/NJ/remote engineering roles
+- slug: accord
+  name: "Accord"
+- slug: agentmail
+  name: "AgentMail"
+- slug: aios
+  name: "AIOS"
+- slug: aiprise
+  name: "AiPrise"
+- slug: aleph
+  name: "Aleph"
+- slug: anima
+  name: "Anima"
+- slug: arketa
+  name: "Arketa"
+- slug: arq
+  name: "ARQ"
+- slug: artosai
+  name: "Artos"
+- slug: assembly
+  name: "Assembly"
+- slug: atob
+  name: "AtoB"
+- slug: atomic
+  name: "Atomic"
+- slug: auctor
+  name: "Auctor"
+- slug: authzed
+  name: "authzed"
+- slug: autumn
+  name: "Autumn"
+- slug: avallon
+  name: "Avallon AI"
+- slug: avoca
+  name: "Avoca"
+- slug: beparallel
+  name: "Parallel"
+- slug: beyondreachlabs
+  name: "Beyond Reach Labs"
+- slug: blacksmith
+  name: "Blacksmith"
+- slug: blee
+  name: "Blee"
+- slug: blissway
+  name: "Blissway"
+- slug: bree
+  name: "Bree"
+- slug: brettonai
+  name: "Bretton AI"
+- slug: cambio
+  name: "Cambio"
+- slug: cambly
+  name: "Cambly"
+- slug: candidhealth
+  name: "Candid Health"
+- slug: captivateiq
+  name: "CaptivateIQ"
+- slug: castle
+  name: "Castle"
+- slug: chestnut
+  name: "Chestnut"
+- slug: cinder
+  name: "Cinder"
+- slug: circuithub
+  name: "CircuitHub"
+- slug: claim-health
+  name: "Claim Health"
+- slug: clarion
+  name: "Clarion"
+- slug: classdojo
+  name: "ClassDojo"
+- slug: clipboard
+  name: "Clipboard"
+- slug: codes-health
+  name: "Codes Health"
+- slug: cointracker
+  name: "CoinTracker"
+- slug: commodityai
+  name: "CommodityAI"
+- slug: concourse
+  name: "Concourse"
+- slug: confido
+  name: "Confido"
+- slug: conveo
+  name: "Conveo"
+- slug: craniometrix
+  name: "Craniometrix"
+- slug: credal
+  name: "Credal.ai"
+- slug: crowdvolt
+  name: "CrowdVolt"
+- slug: curri
+  name: "Curri"
+- slug: datafold
+  name: "Datafold"
+- slug: diligencesquared
+  name: "DiligenceSquared"
+- slug: diode
+  name: "Diode Computers, Inc."
+- slug: dispatch
+  name: "Dispatch"
+- slug: ditto
+  name: "Ditto"
+- slug: double
+  name: "Double"
+- slug: duffel
+  name: "Duffel"
+- slug: dyneti
+  name: "Dyneti Technologies"
+- slug: electricair
+  name: "Electric Air"
+- slug: eloquentai
+  name: "Eloquent AI"
+- slug: enode
+  name: "Enode"
+- slug: fieldguide
+  name: "Fieldguide"
+- slug: finni-health
+  name: "Finni Health"
+- slug: finny
+  name: "FINNY AI"
+- slug: firecrawl
+  name: "Firecrawl"
+- slug: firstwork
+  name: "FirstWork"
+- slug: flex
+  name: "Flex"
+- slug: flutterflow
+  name: "FlutterFlow"
+- slug: formance
+  name: "Formance"
+- slug: fortuna-health
+  name: "Fortuna Health"
+- slug: fours
+  name: "Fours"
+- slug: freshpaint
+  name: "Freshpaint"
+- slug: garage
+  name: "Garage"
+- slug: gecko-robotics
+  name: "Gecko Robotics"
+- slug: gigs
+  name: "Gigs"
+- slug: glimpse
+  name: "Glimpse"
+- slug: govdash
+  name: "GovDash"
+- slug: greenboard
+  name: "Greenboard"
+- slug: homebase
+  name: "Homebase"
+- slug: infisical
+  name: "Infisical"
+- slug: inkeep
+  name: "Inkeep"
+- slug: interfere
+  name: "Interfere"
+- slug: invert
+  name: "Invert"
+- slug: invopop
+  name: "Invopop"
+- slug: junction
+  name: "Junction"
+- slug: kivo-health
+  name: "Kivo Health"
+- slug: knowtex
+  name: "Knowtex"
+- slug: kodex
+  name: "Kodex"
+- slug: latent
+  name: "Latent"
+- slug: legora
+  name: "Legora"
+- slug: litellm
+  name: "LiteLLM"
+- slug: litmus
+  name: "Litmus"
+- slug: lucis
+  name: "Lucis"
+- slug: luminai
+  name: "Luminai"
+- slug: magic
+  name: "Magic"
+- slug: metal
+  name: "Metal"
+- slug: metriport
+  name: "Metriport"
+- slug: middesk
+  name: "Middesk"
+- slug: morpho
+  name: "MorphoAI"
+- slug: mutiny
+  name: "Mutiny"
+- slug: nango
+  name: "Nango"
+- slug: nash
+  name: "Nash"
+- slug: nectar
+  name: "Nectar"
+- slug: nomic
+  name: "Nomic Bio"
+- slug: notabene
+  name: "Notabene"
+- slug: novig
+  name: "Novig"
+- slug: numeral
+  name: "Numeral"
+- slug: odys-aviation
+  name: "Odys Aviation"
+- slug: olympus
+  name: "Olympus Auto"
+- slug: oneleet
+  name: "Oneleet"
+- slug: opencall
+  name: "Opencall"
+- slug: outset
+  name: "Outset"
+- slug: overview
+  name: "Overview"
+- slug: paradigm
+  name: "Paradigm"
+- slug: paradigmai
+  name: "Paradigm"
+- slug: pasito
+  name: "Pasito"
+- slug: permitflow
+  name: "PermitFlow"
+- slug: pointone
+  name: "PointOne"
+- slug: polymath
+  name: "Polymath"
+- slug: popl
+  name: "Popl"
+- slug: posh
+  name: "Posh"
+- slug: posthog
+  name: "PostHog"
+- slug: prelim
+  name: "Prelim"
+- slug: probablygenetic
+  name: "Probably Genetic"
+- slug: promise
+  name: "Promise"
+- slug: pure
+  name: "Pure"
+- slug: pylon
+  name: "Pylon"
+- slug: quicknode
+  name: "Quicknode"
+- slug: quindar
+  name: "Quindar"
+- slug: radar
+  name: "RADAR"
+- slug: rallyuxr
+  name: "Rally"
+- slug: reach
+  name: "Reach"
+- slug: reacher
+  name: "Reacher"
+- slug: reducto
+  name: "Reducto"
+- slug: rescale
+  name: "Rescale"
+- slug: revenuecat
+  name: "RevenueCat"
+- slug: revion
+  name: "Revion"
+- slug: reviserobotics
+  name: "Revise Robotics"
+- slug: roboflow
+  name: "Roboflow"
+- slug: serifhealth
+  name: "Serif Health"
+- slug: shadeform
+  name: "Shadeform"
+- slug: shepherd
+  name: "Shepherd"
+- slug: shortstory
+  name: "Short Story"
+- slug: sift
+  name: "Sift"
+- slug: signoz
+  name: "SigNoz"
+- slug: snapmagic
+  name: "SnapMagic"
+- slug: sola
+  name: "Sola"
+- slug: solveintelligence
+  name: "Solve Intelligence"
+- slug: spade
+  name: "Spade"
+- slug: speak
+  name: "Speak"
+- slug: spruceid
+  name: "SpruceID"
+- slug: spur
+  name: "Spur"
+- slug: stable
+  name: "Stable"
+- slug: stream
+  name: "Stream"
+- slug: sweep
+  name: "Sweep"
+- slug: tailor
+  name: "Tailor"
+- slug: taktile
+  name: "Taktile"
+- slug: tavus
+  name: "Tavus"
+- slug: tennr
+  name: "Tennr"
+- slug: thera
+  name: "Thera"
+- slug: triomics
+  name: "Triomics"
+- slug: trm-labs
+  name: "TRM Labs"
+- slug: twenty
+  name: "Twenty"
+- slug: vapi
+  name: "Vapi"
+- slug: vector
+  name: "Vector"
+- slug: versemedical
+  name: "Verse Medical"
+- slug: vetcove
+  name: "Vetcove"
+- slug: vitalize
+  name: "Vitalize"
+- slug: voize
+  name: "voize"
+- slug: weave
+  name: "Weave"
+- slug: wonderly
+  name: "Wonderly"
 - slug: bounce
   name: "Bounce"
 - slug: clubhouse
@@ -775,6 +1164,20 @@ ashby:
 - slug: away
   name: Away
 smartrecruiters:
+- slug: Equinox
+  name: "Equinox"
+- slug: WesternDigital
+  name: "Western Digital"
+- slug: Experian
+  name: "Experian"
+- slug: Canva
+  name: "Canva"
+- slug: AbbVie
+  name: "AbbVie"
+- slug: NielsenIQ
+  name: "NielsenIQ"
+- slug: Endava
+  name: "Endava"
 - slug: NBCUniversal3
   name: NBCUniversal
 - slug: Experian
