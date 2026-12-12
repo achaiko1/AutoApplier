@@ -143,3 +143,22 @@ def test_bot_check_burst_rests_that_site(profile):
         db.x("INSERT INTO attempts(job_id, mode, started_at, finished_at, status, reason) VALUES(?,?,?,?,?,?)",
              (jid, "live", now, now, st, why))
     assert p.bot_check_burst_ats() == {"ashby"}
+
+
+def test_finish_list_page(profile):
+    from job_agent.__main__ import finish_list
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB, iso
+    from job_agent.models import utcnow
+    from job_agent.pipeline import Pipeline
+
+    store = ConfigStore()
+    store.save_profile(profile)
+    db = DB()
+    pl = Pipeline(store=store, db=db)  # start-up migrations run first
+    now = iso(utcnow())
+    db.x("INSERT INTO jobs(company, title, status, blocker, first_seen_at, updated_at, last_seen_at, url, source, source_job_id, ats) "
+         "VALUES('Acme','SWE','BLOCKED','CAPTCHA challenge after submit',?,?,?,'https://jobs.ashbyhq.com/acme/1','t','f1','ashby')",
+         (now, now, now))
+    page = finish_list(pl).read_text(encoding="utf-8")
+    assert "Acme" in page and "https://jobs.ashbyhq.com/acme/1" in page
