@@ -47,3 +47,20 @@ def test_lists_feed_ats_postings_and_registry():
     assert {j.ats for j in jobs} == {"ashby", "greenhouse"}
     assert ("ashby", "acme") in found and ("greenhouse", "beta") in found
     assert all(j.posted_at for j in jobs)
+
+
+def test_arbeitnow_source():
+    from job_agent.sources.boards import Arbeitnow
+
+    class FakeHttp:
+        def get_json(self, url, params=None):
+            return {"data": [{"slug": "a1", "company_name": "Gamma", "title": "Software Engineer", "location": "New York",
+                              "remote": False, "url": "https://boards.greenhouse.io/gamma/jobs/9", "description": "x",
+                              "created_at": 1765497600},
+                             {"slug": "a2", "company_name": "Delta", "title": "Sales Manager", "location": "Berlin",
+                              "remote": False, "url": "https://x", "description": "", "created_at": 1765497600}],
+                    "links": {"next": None}}
+
+    ctx = SourceContext(http=FakeHttp(), store=None, settings=Settings(), title_filter=lambda t: "engineer" in t.lower())
+    jobs = list(Arbeitnow(ctx).fetch())
+    assert [j.company for j in jobs] == ["Gamma"] and jobs[0].posted_at is not None
