@@ -95,6 +95,28 @@ def _ensure_streams() -> None:
             sys.stderr = fh
 
 
+def finish_list(p):
+    """Applications a site stopped with a bot check, newest first, with the link and the resume the agent made."""
+    import html as _h
+    from .config import data_dir
+    rows = p.db.q("SELECT id, company, title, ats, COALESCE(apply_url, url) link, resume_path, updated_at FROM jobs "
+                  "WHERE status='BLOCKED' AND (blocker LIKE '%CAPTCHA%' OR blocker LIKE '%bot check%') "
+                  "ORDER BY updated_at DESC")
+    items = []
+    for r in rows:
+        res = f' &middot; resume: <code>{_h.escape(r["resume_path"])}</code>' if r["resume_path"] else ""
+        items.append(f'<li><a href="{_h.escape(r["link"] or "")}" target="_blank">{_h.escape(r["company"] or "")} '
+                     f'&mdash; {_h.escape(r["title"] or "")}</a> <small>({_h.escape(r["ats"] or "-")}){res}</small></li>')
+    out = data_dir() / "exports" / "finish_by_hand.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("<!doctype html><meta charset=utf-8><title>Finish by hand</title>"
+                   "<style>body{font:15px system-ui;margin:2em;max-width:900px}li{margin:.5em 0}</style>"
+                   f"<h1>Finish by hand ({len(rows)})</h1><p>These sites showed a CAPTCHA after the agent filled the "
+                   "form. Open each, fill it in and submit yourself. Newest first.</p><ol>" + "".join(items) + "</ol>",
+                   encoding="utf-8")
+    return out
+
+
 def health(p, stale_minutes: int = 45) -> tuple[int, str]:
     """0 = fine (or stopped/paused on purpose), 3 = running but the apply loop has not reported for a long time.
 
@@ -311,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--live", action="store_true"); run.add_argument("--limit", type=int, default=5)
     sub.add_parser("sync"); sub.add_parser("review"); sub.add_parser("status"); sub.add_parser("ai-test"); sub.add_parser("gmail-test")
     gl = sub.add_parser("google-login"); gl.add_argument("--no-gmail", action="store_true")
-    sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("health"); sub.add_parser("gmail-filters"); sub.add_parser("diagnose"); sub.add_parser("audit-blocked")
+    sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("health"); sub.add_parser("finish-list"); sub.add_parser("gmail-filters"); sub.add_parser("diagnose"); sub.add_parser("audit-blocked")
     rp = sub.add_parser("report"); rp.add_argument("--days", type=int, default=2)
     for c in ("start", "pause", "stop"):
         sub.add_parser(c)
@@ -377,6 +399,14 @@ def main(argv: list[str] | None = None) -> int:
         print(p.sync())
         print("Your tracker:", info["sheet_url"])
         print("Restart the agent so it picks this up:  Stop-ScheduledTask JobAgent; Start-ScheduledTask JobAgent")
+        return 0
+    if a.cmd == "finish-list":  # bot-check jobs to finish by hand, as a page of links
+        path = finish_list(p)
+        print(f"Open this page in your browser: {path}")
+        try:
+            os.startfile(str(path))  # Windows: open it right away
+        except Exception:
+            pass
         return 0
     if a.cmd == "health":  # used by the keep-alive task: exit 3 when the agent should be applying but is wedged
         code, why = health(p)

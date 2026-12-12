@@ -409,7 +409,8 @@ class Pipeline:
         tries = int(job["attempts"] or 0) + 1
         v = self.settings.verification
         why = reason or ""
-        if status == JobStatus.BLOCKED and re.search(r"captcha|bot check", why, re.I) and tries < v.max_tries:
+        if (status == JobStatus.BLOCKED and re.search(r"captcha|bot check", why, re.I) and tries < v.max_tries
+                and (job["ats"] or "") not in self._heavy_cached()):  # a site that nearly always checks: no retry
             return JobStatus.QUALIFIED, {"not_before": iso(utcnow() + timedelta(hours=v.retry_after_hours)),
                                          "blocker": f"bot check (try {tries}); tried again later"}
         if status == JobStatus.NEEDS_REVIEW and self.TRANSIENT.search(why) and tries < 2:
@@ -449,6 +450,17 @@ class Pipeline:
             if r["n"] >= 5 and (r["b"] or 0) / r["n"] >= 0.5:
                 out.add(r["ats"])
         return out
+
+    def _heavy_cached(self) -> set[str]:
+        now = time.time()
+        c = getattr(self, "_heavy_cache", None)
+        if not c or now - c[0] > 300:
+            try:
+                c = (now, self.bot_check_heavy_ats() | self.bot_check_burst_ats())
+            except Exception:
+                c = (now, set())
+            self._heavy_cache = c
+        return c[1]
 
     def bot_check_burst_ats(self, minutes: int = 60) -> set[str]:
         """Platforms where most of the last hour's live tries hit a bot check. More tries right away only
