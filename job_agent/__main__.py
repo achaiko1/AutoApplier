@@ -377,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("questions")
     an = sub.add_parser("answer"); an.add_argument("label"); an.add_argument("value")
     ps = sub.add_parser("profile-set"); ps.add_argument("field"); ps.add_argument("value")
+    sub.add_parser("profile-gaps")
     mp = sub.add_parser("metrics"); mp.add_argument("--hours", type=float, default=24)
     sub.add_parser("gmail-filters"); sub.add_parser("diagnose"); sub.add_parser("audit-blocked")
     rp = sub.add_parser("report"); rp.add_argument("--days", type=int, default=2)
@@ -464,17 +465,46 @@ def main(argv: list[str] | None = None) -> int:
         if not qs:
             print("no open questions")
         return 0
-    if a.cmd == "profile-set":  # set one confirmed profile fact locally (never in the repo), then retry held jobs
-        ok_fields = {"street_address", "postal_code", "city", "state", "salary_expectation", "salary_number",
-                     "interview_recording_ok", "legal_name_confirmed", "high_school_rank"}
-        if a.field not in ok_fields:
-            print("field must be one of: " + ", ".join(sorted(ok_fields)))
-            return 2
+    if a.cmd == "profile-gaps":  # confirmed facts still missing (each one sends some questions to Needs you)
         prof = p.store.profile()
-        v = a.value
-        if a.field in ("interview_recording_ok", "legal_name_confirmed"):
-            v = v.strip().lower() in ("yes", "y", "true", "1")
-        setattr(prof, a.field, v)
+        for k, f in type(prof).model_fields.items():
+            v = getattr(prof, k)
+            if v in (None, "", []) and k not in ("preferred_name", "resume_text", "resumes", "security_clearance"):
+                print("missing:", k)
+        for k in ("criminal_record", "previously_terminated", "non_compete", "related_to_employee", "government_official",
+                  "background_check_consent", "drug_test_consent", "sms_consent", "agree_to_arbitration",
+                  "export_control_eligible", "clearance_eligible", "military_service", "employment_restrictions",
+                  "conflict_of_interest", "share_with_partners", "finra_registered"):
+            if not (prof.disclosures.get(k) or {}).get("confirmed"):
+                print("missing: disclosure:" + k)
+        return 0
+    if a.cmd == "profile-set":  # set one confirmed profile fact locally (never in the repo), then retry held jobs
+        from .config import Profile as _P
+        prof = p.store.profile()
+        raw = a.value.strip()
+        yes = raw.lower() in ("yes", "y", "true", "1")
+        if a.field.startswith("disclosure:"):  # e.g. disclosure:criminal_record no
+            prof.disclosures[a.field.split(":", 1)[1]] = {"answer": yes if raw.lower() in ("yes", "y", "no", "n", "true",
+                                                                                          "false") else raw,
+                                                          "confirmed": True}
+        else:
+            fld = _P.model_fields.get(a.field)
+            ann = str(fld.annotation) if fld else ""
+            if fld is None or a.field in ("education", "experience", "skills", "resumes", "saved_answers", "resume_text",
+                                          "disclosures", "eeo_answers"):
+                print("unknown or structured field; settable fields: " + ", ".join(
+                    k for k, f in _P.model_fields.items() if re.search(r"str|bool|float|int", str(f.annotation))
+                    and "list" not in str(f.annotation) and "dict" not in str(f.annotation)))
+                return 2
+            if "list" in ann:
+                v = [x.strip() for x in raw.split(";") if x.strip()]
+            elif "bool" in ann:
+                v = yes
+            elif "float" in ann or "int" in ann:
+                v = float(raw)
+            else:
+                v = raw
+            setattr(prof, a.field, v)
         p.store.save_profile(prof)
         print(f"set {a.field}; {p.requeue_reviews()} application(s) back in the queue")
         return 0
