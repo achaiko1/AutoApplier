@@ -1007,6 +1007,7 @@ class Pipeline:
             llm_w = llm if n == 0 else LLM()
             cm = worker = None
             idle_since = time.time()
+            last_start = 0.0  # when this browser started its last real application
 
             def close() -> None:
                 nonlocal cm, worker
@@ -1022,6 +1023,13 @@ class Pipeline:
                     if n >= self.worker_target():
                         close()
                         return _run_worker(n)  # wait (no browser) until the count allows this one again
+                    pace = float(s.rate_limits.min_minutes_per_application or 0) * 60
+                    if live and pace and last_start and time.time() - last_start < pace:
+                        # the user's pace: each browser spends at least this long per application
+                        if stop.is_set() or not keep_going() or stop_check() or update_pending():
+                            return True
+                        time.sleep(min(5.0, pace - (time.time() - last_start)))
+                        continue
                     r = take()
                     if r is None:
                         return True
@@ -1051,7 +1059,10 @@ class Pipeline:
                             worker = cm.__enter__()
                         from .mailbox import set_active
                         set_active(r["company"])
+                        started = time.time()
                         res = apply_one(r, worker, llm_w, claimed)
+                        if res == "done":
+                            last_start = started
                     except Exception as e:
                         log.exception("application failed: %s", r["id"])
                         self.db.log("apply", f"{app_id(r['id'])} {r['company']}: error {e}", "warning", job_id=r["id"])
@@ -1371,9 +1382,11 @@ class Pipeline:
     def _deep_match(self, r, prof, llm, detail: dict) -> Optional[dict]:
         from .profile.llm import _facts
         from .qualify.match import DEEP_SCHEMA, deep_prompt, parse_deep
-        prompt = deep_prompt(_facts(prof), r["company"], r["title"], r["location"] or "", r["description"] or "",
-                             self.interviews(), self.db.get_state("targeting_insights"))
-        d = parse_deep(llm.call(prompt, max_tokens=1500, effort="medium", schema=DEEP_SCHEMA))
+        iv, ins = self.interviews(), self.db.get_state("targeting_insights")
+        prompt = lambda compact: deep_prompt(_facts(prof, compact), r["company"], r["title"], r["location"] or "",
+                                             (r["description"] or "")[:2500 if compact else 9000],
+                                             iv[:8] if compact else iv, ins)  # compact: fits the local model's context
+        d = parse_deep(llm.call(prompt, max_tokens=1500, effort="medium", schema=DEEP_SCHEMA, task="deep_match"))
         if d:
             detail = {**detail, "deep": d}
             self.db.update_job(r["id"], match_score=d["score"], match_detail=detail)
@@ -1441,7 +1454,7 @@ class Pipeline:
         if llm.configured:
             llm.begin_application()
             out = llm.call(insight_prompt(_facts(self.store.profile()), flat(top), flat(low), self.interviews(), lift),
-                           max_tokens=2500, effort="medium", schema=INSIGHT_SCHEMA)
+                           max_tokens=2500, effort="medium", schema=INSIGHT_SCHEMA, task="insights")
             try:
                 data = json.loads(out or "{}")
             except json.JSONDecodeError:

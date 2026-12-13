@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -125,12 +126,19 @@ def parse_reset(text: str, default_minutes: int, tz_name: str = "America/New_Yor
 
 
 # ------------------------------------------------------------------ backends
-def _facts(p: Profile) -> str:
+def _facts(p: Profile, compact: bool = False) -> str:
+    """The candidate's facts as JSON. ``compact`` (for the local model's 4k context) sends the structured
+    resume instead of also repeating its full text, and fewer saved answers."""
+    resume_text = p.resume_text[:12000]
+    answers = list((p.saved_answers or {}).items())[:60]
+    if compact:
+        resume_text = p.resume_text[:1500] if (p.experience or p.education) else p.resume_text[:5000]
+        answers = answers[:20]
     return json.dumps({
         "name": p.full_name, "location": f"{p.city}, {p.state}".strip(", "),
         "education": [e.model_dump() for e in p.education], "experience": [e.model_dump() for e in p.experience],
         "skills": p.skills, "projects": p.projects, "summary": p.summary,
-        "resume_text": p.resume_text[:12000],
+        "resume_text": resume_text,
         "situation": {k: v for k, v in {
             "earliest_start_date": p.earliest_start_date, "open_to_onsite": p.open_to_onsite,
             "open_to_remote": p.open_to_remote, "full_time_years_of_experience": p.professional_experience_years,
@@ -139,8 +147,13 @@ def _facts(p: Profile) -> str:
         }.items() if v not in (None, "", [])},
         "about_me": p.about_me,
         # the candidate's own answers to earlier questions: reuse and adapt them to new wordings
-        "candidate_answers": dict(list((p.saved_answers or {}).items())[:60]),
-    }, ensure_ascii=False)
+        "candidate_answers": dict(answers),
+    }, ensure_ascii=False, separators=(",", ":") if compact else None)
+
+
+def _posting(ctx: JobContext, limit: int, compact: bool) -> str:
+    return (f"<job_posting>Company: {ctx.company}\nTitle: {ctx.title}\nLocation: {ctx.location}\n"
+            f"{(ctx.description or '')[:min(limit, 3000) if compact else limit]}</job_posting>\n")
 
 
 def _clean(text: Optional[str]) -> Optional[str]:
@@ -376,6 +389,15 @@ class LLM:
         if self.backend is None and self.fallback is not None:  # Claude missing: ChatGPT plan only
             self.backend, self.fallback = self.fallback, None
         self.last_used = None
+        self.last_reject: Optional[str] = None
+        # local GPU model (Ollama) for the tasks in cfg.local.tasks; "none" still means no AI at all
+        self.local = None
+        lc = getattr(cfg, "local", None)
+        if lc is not None and cfg.backend != "none":
+            from ..inference.router import get_router
+            self.local = get_router(lc)
+        self.cache_days = lc.cache_days if lc is not None and lc.cache else 0
+        self.fallback_to_cloud = lc.fallback_to_cloud if lc is not None else True
 
     # --- state
     @property
@@ -385,12 +407,14 @@ class LLM:
 
     @property
     def configured(self) -> bool:
-        return self.backend is not None
+        return self.backend is not None or self.local is not None
 
     def waiting(self) -> Optional[dict]:
         """Non-empty when applications should pause until the limit resets."""
         if self.backend is None or self.cfg.on_limit != "wait" or self._usable() is not None:
             return None
+        if self.local is not None and self.local.covers_cloud_limit():
+            return None  # the local model carries the tasks in local.when_cloud_limited until the reset
         states = [limit_state(_name(b)) for b in (self.backend, self.fallback) if b is not None]
         states = [st for st in states if st]
         return min(states, key=lambda st: st["until"]) if states else None
@@ -406,21 +430,63 @@ class LLM:
         self.calls_this_app = 0
 
     # --- core call
-    def call(self, prompt: str, max_tokens: int = 2000, effort: str = "medium",
-             schema: Optional[dict] = None) -> Optional[str]:
+    def call(self, prompt, max_tokens: int = 2000, effort: str = "medium",
+             schema: Optional[dict] = None, task: str = "other") -> Optional[str]:
+        """One answer. ``prompt`` is a string, or a function ``prompt(compact) -> str`` so the local model can
+        get a shorter version that fits its context. ``task`` names the job (fit_check, choose, ...) for
+        routing, caching and the dashboard numbers."""
+        from ..inference import store
         if self.calls_this_app >= self.max_calls:
             log.info("per-application LLM call cap (%s) reached", self.max_calls)
             return None
         self.calls_this_app += 1
+        full = prompt(False) if callable(prompt) else prompt
+        k = store.key(task, SYSTEM, full, schema) if task != "other" else None  # also the in-flight dedup key
+        if k and self.cache_days:
+            hit = store.cache_get(k, self.cache_days)
+            if hit is not None:
+                store.record(task, "cache", "ok")
+                self.last_used = "cache"
+                return hit["value"]
+        fell_back = False
+        if self.local is not None and self.local.handles(task, cloud_limited=self._usable() is None):
+            res = self.local.run(task, SYSTEM, prompt(True) if callable(prompt) else full, max_tokens, schema, key=k)
+            text = _clean(res.text) if res.text is not None else None
+            if text is not None and schema is None:
+                from ..inference.grounding import issue
+                why = issue(text, full)
+                if why:  # the local model went beyond the facts: let the cloud model answer instead
+                    log.info("local %s answer rejected: %s", task, why)
+                    store.record(task, "local", "ungrounded", validation_fail=True)
+                    self.last_reject = why
+                    text = None
+            if text is not None:
+                if k and self.cache_days:
+                    store.cache_put(k, task, text, "local")
+                self.last_used = "local"
+                return text
+            if not self.fallback_to_cloud:
+                return None
+            fell_back = True
         while True:
             b = self._usable()
             if b is None:
+                if fell_back:
+                    store.record(task, "cloud", "unavailable", fallback=True)
                 return None
+            t0 = time.monotonic()
             try:
                 self.last_used = _name(b)
-                return b.call(prompt, max_tokens, effort, schema)
+                out = b.call(full, max_tokens, effort, schema)
             except _Limited as e:
                 _set_limit(e.until, e.reason, _name(b))  # then try the next backend, if any
+                store.record(task, _name(b), "limited", (time.monotonic() - t0) * 1000, fallback=fell_back)
+                continue
+            store.record(task, _name(b), "ok" if out else "no_answer", (time.monotonic() - t0) * 1000,
+                         fallback=fell_back)
+            if out and k and self.cache_days:
+                store.cache_put(k, task, out, _name(b))
+            return out
 
     # --- tasks
     def generate(self, fld: Field, ctx: JobContext, p: Profile) -> Optional[str]:
@@ -433,9 +499,7 @@ class LLM:
                 limit += " Format: YYYY-MM-DD."
             if fld.type == "number":
                 limit += " Digits only."
-        prompt = (f"<candidate_facts>{_facts(p)}</candidate_facts>\n"
-                  f"<job_posting>Company: {ctx.company}\nTitle: {ctx.title}\nLocation: {ctx.location}\n"
-                  f"{ctx.description[:8000]}</job_posting>\n"
+        prompt = lambda c: (f"<candidate_facts>{_facts(p, c)}</candidate_facts>\n" + _posting(ctx, 8000, c) +
                   f"Answer this application question for the candidate: \"{fld.label}\".{limit} "
                   "Open-ended questions (why this company or role, interests, a project, a challenge, strengths, "
                   "what you want to learn, anything else to share) always get an answer built from the resume and the "
@@ -444,15 +508,13 @@ class LLM:
                   "none (no certifications, no licenses), answer 'None'. For willingness questions the candidate is "
                   "flexible. Reply NO_ANSWER only when the question asks for a specific fact that is not in the facts "
                   "(an ID number, a reference's contact details, a legal status).")
-        return self.call(prompt)
+        return self.call(prompt, task="generate")
 
     def cover_letter(self, ctx: JobContext, p: Profile) -> Optional[str]:
-        prompt = (f"<candidate_facts>{_facts(p)}</candidate_facts>\n"
-                  f"<job_posting>Company: {ctx.company}\nTitle: {ctx.title}\nLocation: {ctx.location}\n"
-                  f"{ctx.description[:10000]}</job_posting>\n"
+        prompt = lambda c: (f"<candidate_facts>{_facts(p, c)}</candidate_facts>\n" + _posting(ctx, 10000, c) +
                   "Write a cover letter (250-350 words) connecting the candidate's actual experience to this role. "
                   "Start with 'Dear Hiring Team,' and end with the candidate's name.")
-        return self.call(prompt, max_tokens=3000)
+        return self.call(prompt, max_tokens=3000, task="cover_letter")
 
     def choose(self, fld: Field, ctx: JobContext, p: Profile):
         """Pick the option(s) a truthful candidate would choose, grounded in the resume facts.
@@ -464,9 +526,7 @@ class LLM:
         item = {"type": "string", "enum": opts + ["NO_ANSWER"]}
         schema = {"type": "object", "additionalProperties": False, "required": ["choice"],
                   "properties": {"choice": {"type": "array", "items": item} if multi else item}}
-        prompt = (f"<candidate_facts>{_facts(p)}</candidate_facts>\n"
-                  f"<job_posting>Company: {ctx.company}\nTitle: {ctx.title}\nLocation: {ctx.location}\n"
-                  f"{ctx.description[:4000]}</job_posting>\n"
+        prompt = lambda c: (f"<candidate_facts>{_facts(p, c)}</candidate_facts>\n" + _posting(ctx, 4000, c) +
                   f"Application question: \"{fld.label}\" {('(' + fld.description[:300] + ')') if fld.description else ''}\n"
                   f"Options: {json.dumps(opts)}\n"
                   f"Choose the {'options' if multi else 'option'} the candidate would truthfully pick based only on the facts. "
@@ -476,7 +536,7 @@ class LLM:
                   "work arrangement, overtime, start date) the candidate is flexible: pick the agreeable option unless a "
                   "fact says otherwise. "
                   "Use NO_ANSWER only if no option can be chosen truthfully. Reply with JSON {\"choice\": ...}.")
-        out = self.call(prompt, max_tokens=300, effort="low", schema=schema)
+        out = self.call(prompt, max_tokens=300, effort="low", schema=schema, task="choose")
         try:
             c = json.loads(out or "{}").get("choice")
         except json.JSONDecodeError:
@@ -516,7 +576,7 @@ class LLM:
                   "U.S. citizen is authorized to work in the U.S., needs no visa, and a follow-up that starts 'if no' "
                   "or applies only to other countries is not applicable. If the facts don't settle it, answer "
                   "NO_ANSWER. Never guess. Reply with JSON {\"answer\": ...}.")
-        out = self.call(prompt, max_tokens=300, effort="low", schema=schema)
+        out = self.call(prompt, max_tokens=300, effort="low", schema=schema, task="legal")
         try:
             a = json.loads(out or "{}").get("answer")
         except json.JSONDecodeError:
@@ -536,9 +596,7 @@ class LLM:
                                  "fit": {"type": "string", "enum": ["strong", "reasonable", "weak", "none"]},
                                  "apply": {"type": "boolean"},
                                  "reason": {"type": "string"}}}
-        prompt = (f"<candidate_facts>{_facts(p)}</candidate_facts>\n"
-                  f"<job_posting>Company: {ctx.company}\nTitle: {ctx.title}\nLocation: {ctx.location}\n"
-                  f"{(ctx.description or '')[:7000]}</job_posting>\n"
+        prompt = lambda c: (f"<candidate_facts>{_facts(p, c)}</candidate_facts>\n" + _posting(ctx, 7000, c) +
                   "You are screening jobs for this candidate, a recent graduate with internship-level experience. "
                   "Decide two things from the posting itself:\n"
                   "level: entry (new grad / junior / 0-2 years), early (about 2-3 years but open to strong juniors), "
@@ -550,7 +608,7 @@ class LLM:
                   "apply = true only if level is entry or early (or unclear with no sign of seniority) AND fit is "
                   "strong or reasonable. Salary is NOT a factor: high pay is fine. "
                   "reason: one short sentence. Reply with JSON only.")
-        out = self.call(prompt, max_tokens=400, effort="low", schema=schema)
+        out = self.call(prompt, max_tokens=400, effort="low", schema=schema, task="fit_check")
         if not out:
             return None
         try:
@@ -579,7 +637,7 @@ class LLM:
         prompt = (f"Application question label: \"{fld.label}\" (type {fld.type}; options {fld.options[:12]}).\n"
                   f"Which rule category asks for the same information? Categories: {', '.join(names)}. "
                   "Pick 'none' unless it is clearly the same question. Reply with JSON {\"rule\": ...}.")
-        out = self.call(prompt, max_tokens=300, effort="low", schema=schema)
+        out = self.call(prompt, max_tokens=300, effort="low", schema=schema, task="classify")
         try:
             rule = json.loads(out or "{}").get("rule")
         except json.JSONDecodeError:

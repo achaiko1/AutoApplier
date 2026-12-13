@@ -375,6 +375,10 @@ def main(argv: list[str] | None = None) -> int:
     gl = sub.add_parser("google-login"); gl.add_argument("--no-gmail", action="store_true")
     sub.add_parser("accounts"); sub.add_parser("idle"); sub.add_parser("health"); sub.add_parser("finish-list")
     sub.add_parser("questions")
+    lb = sub.add_parser("llm-bench", help="measure the local GPU model on real tasks and compare with the cloud")
+    lb.add_argument("--jobs", type=int, default=10); lb.add_argument("--cloud", type=int, default=4)
+    lb.add_argument("--sweep", default="1,2,4"); lb.add_argument("--num-ctx", type=int, default=None)
+    sub.add_parser("llm-status")
     an = sub.add_parser("answer"); an.add_argument("label"); an.add_argument("value")
     ps = sub.add_parser("profile-set"); ps.add_argument("field"); ps.add_argument("value")
     sub.add_parser("profile-gaps")
@@ -616,6 +620,18 @@ def main(argv: list[str] | None = None) -> int:
         print("A Google sign-in page opens: allow it once (this access is used now and not saved).")
         for r in setup():
             print(f"{r['label']}: filter {r['filter']}, {r['moved_from_inbox']} existing emails moved out of the inbox")
+        return 0
+    if a.cmd == "llm-bench":
+        from .inference.bench import run as bench
+        rep = bench(a.jobs, a.cloud, a.sweep, a.num_ctx)
+        return 1 if rep.get("error") else 0
+    if a.cmd == "llm-status":
+        from .inference import store as istore
+        from .inference import sysstats
+        from .inference.router import get_router
+        r = get_router(p.settings.llm.local)
+        print(json.dumps({"local": r.status() if r else {"enabled": False}, "usage_24h": istore.summary(24),
+                          "system": sysstats.snapshot()}, indent=1, default=str))
         return 0
     if a.cmd == "ai-test":
         from .profile.llm import LLM, clear_limit

@@ -17,6 +17,15 @@ def data_dir(tmp_path, monkeypatch):
     # never touch the real OS credential store (Windows Credential Manager) from tests
     import job_agent.accounts as acc
     monkeypatch.setattr(acc, "_keyring", lambda: None)
+    # never call the real Ollama on this computer: local-model tests pass a fake transport
+    monkeypatch.setenv("JOB_AGENT_LOCAL_LLM", "off")
+    # no per-browser pace in tests (the real default makes each browser take 2 minutes per application)
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
+    default = (ROOT / "config" / "settings.default.yaml").read_text(encoding="utf-8")
+    (tmp_path / "data" / "settings.yaml").write_text(
+        default.replace("min_minutes_per_application: 2 ", "min_minutes_per_application: 0 "), encoding="utf-8")
+    import job_agent.inference.router as router_mod
+    router_mod.reset()
     # never run the real `claude` / `codex` CLIs installed on this computer: tests pass explicit fake paths
     import os
     import job_agent.profile.llm as llm_mod

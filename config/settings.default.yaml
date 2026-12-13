@@ -387,6 +387,7 @@ rate_limits:
   per_host_min_seconds: 45
   per_company_daily: 3
   discovery_requests_per_second: 4
+  min_minutes_per_application: 2   # each browser takes at least this long per application (0 = no minimum)
 timezone: America/New_York
 sheets_spreadsheet_name: SWE Application Tracker
 # assisted: AI writing where employers allow it (switched off per job when an employer restricts AI content)
@@ -409,3 +410,19 @@ llm:
   cli_model: haiku
   on_limit: wait        # wait | fallback
   default_wait_minutes: 60
+  # Local GPU model through Ollama on this PC (never exposed beyond 127.0.0.1). Tasks listed here try the
+  # local model first and fall back to Claude on any problem. enabled: false = cloud only, as before.
+  # Measure with: python -m job_agent llm-bench
+  local:
+    enabled: true
+    endpoint: http://127.0.0.1:11434
+    model: gpt-oss:20b
+    num_ctx: 4096
+    think: low
+    keep_alive: 30m
+    tasks: [fit_check, deep_match, classify, choose, legal, generate, cover_letter]
+    when_cloud_limited: []   # e.g. [generate, choose]: keep applying on the local model while Claude resets
+    fallback_to_cloud: true
+    concurrency: 1           # raise only after llm-bench shows a gain (and OLLAMA_NUM_PARALLEL >= this)
+    max_queue: 32
+    cache: true

@@ -180,7 +180,7 @@ def tailor(p: Profile, company: str, title: str, jd: str, llm=None) -> Tailored:
         "the ones this posting names first. summary: the original summary reworded to lead with this role's "
         "keywords the candidate has, about the same length (within 10%). projects_order: the given order."
     )
-    out = llm.call(prompt, max_tokens=6000, effort="medium", schema=TAILOR_SCHEMA)
+    out = llm.call(prompt, max_tokens=6000, effort="medium", schema=TAILOR_SCHEMA, task="tailor")
     if not out:
         return base
     try:
