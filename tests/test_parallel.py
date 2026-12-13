@@ -497,3 +497,20 @@ def test_site_maintenance_is_not_a_try(profile, monkeypatch):
     p.run_applications(1, live=False)
     rows = db.q("SELECT status, attempts, not_before FROM jobs WHERE id IN (?,?)", (a, b))
     assert all(r["status"] == "QUALIFIED" and r["not_before"] and not r["attempts"] for r in rows)
+
+
+def test_low_challenge_sites_first_within_same_area(profile, monkeypatch):
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.db import iso, utcnow
+    from job_agent.models import JobStatus
+    p, db = _setup(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.DRY_RUN_OK, "ok"))
+    for i in range(6):  # history: ashby always challenged, greenhouse never
+        for ats, reason in (("ashby", "CAPTCHA shown before submit"), ("greenhouse", "confirmation shown")):
+            j = _job(db, f"H{ats}{i}", ats=ats)
+            db.x("UPDATE jobs SET status='SKIPPED' WHERE id=?", (j,))
+            db.x("INSERT INTO attempts(job_id, mode, started_at, finished_at, status, reason) VALUES(?,?,?,?,?,?)",
+                 (j, "live", iso(utcnow()), iso(utcnow()), "x", reason))
+    _job(db, "AshCo", ats="ashby")
+    _job(db, "GhCo", ats="greenhouse")
+    names = [r["company"] for r in p.queue(limit=10)]
+    assert names.index("GhCo") < names.index("AshCo")
