@@ -147,6 +147,49 @@ class RateLimits(BaseModel):
     company_cooldown_after: int = 5  # this many sends to one company within company_cooldown_days ...
     company_cooldown_days: int = 7  # ... rests that company until the window clears (0 = off; the user's rule 2026-12-12)
     discovery_requests_per_second: float = 4.0
+    # each browser spends at least this long per application, start to start (the user asked for a moderate
+    # pace, 2026-12-13). 16 browsers at 2 minutes is at most 480 applications an hour. 0 = no minimum
+    min_minutes_per_application: float = 2.0
+
+
+class LocalLlmSettings(BaseModel):
+    """Local inference on this PC's GPU through Ollama (gpt-oss:20b by default).
+
+    Each task named in ``tasks`` runs on the local model first; on any failure (Ollama down, timeout,
+    prompt too long for num_ctx, output that fails schema checks, a busy queue) it falls back to the
+    cloud backend above when ``fallback_to_cloud`` is on. Set ``enabled: false`` to go back to cloud only.
+    """
+    enabled: bool = True
+    endpoint: str = "http://127.0.0.1:11434"  # loopback only unless allow_remote_endpoint
+    allow_remote_endpoint: bool = False
+    model: str = "gpt-oss:20b"
+    num_ctx: int = 4096  # every request uses the same value: a different num_ctx makes Ollama reload the model
+    think: str = "low"  # gpt-oss reasoning effort: low | medium | high
+    temperature: float = 0.2
+    keep_alive: str = "30m"  # how long Ollama keeps the model in VRAM after the last request
+    timeout_seconds: float = 60.0
+    # tasks tried on the local model first. Free-text answers (generate, cover_letter) are checked against the
+    # candidate's facts and go to Claude if they name anything the facts don't have. tailor (6k-token output)
+    # and insights (large prompt) don't fit a 4k context, so they stay on Claude.
+    # all tasks: fit_check, deep_match, classify, choose, legal, generate, cover_letter, tailor, insights
+    tasks: list[str] = Field(default_factory=lambda: ["fit_check", "deep_match", "classify", "choose", "legal",
+                                                      "generate", "cover_letter"])
+    # when every cloud plan is out of usage, these tasks may use the local model instead of pausing
+    when_cloud_limited: list[str] = Field(default_factory=list)
+    fallback_to_cloud: bool = True
+    # GPU scheduling: one request at a time to start with; raise only after llm-bench shows a gain
+    # (Ollama's OLLAMA_NUM_PARALLEL must be at least this value)
+    concurrency: int = 1
+    max_queue: int = 32  # beyond this, low-priority requests go to the cloud (or skip) instead of waiting
+    queue_wait_seconds: float = 90.0  # a request that waits longer than this gives up its place
+    # lower runs first: a browser waiting on a form answer beats background scoring
+    priorities: dict[str, int] = Field(default_factory=lambda: {
+        "classify": 0, "choose": 0, "legal": 0, "generate": 1, "fit_check": 2, "cover_letter": 3,
+        "tailor": 3, "deep_match": 5, "insights": 8})
+    cache: bool = True  # identical prompts (same job, same question, same profile) reuse the earlier answer
+    cache_days: int = 14
+    chars_per_token: float = 3.2  # conservative estimate used to keep prompts inside num_ctx
+    reasoning_reserve_tokens: int = 512  # room left for gpt-oss's reasoning before the answer
 
 
 class LlmSettings(BaseModel):
@@ -170,6 +213,7 @@ class LlmSettings(BaseModel):
     codex_path: str = "codex"
     codex_model: str = ""  # empty: the Codex CLI's default model for the signed-in plan
     default_wait_minutes: int = 60  # when the reset time can't be read from the CLI message
+    local: LocalLlmSettings = Field(default_factory=LocalLlmSettings)
 
 
 class ApiBudget(BaseModel):

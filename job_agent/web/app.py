@@ -72,6 +72,21 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
         return platform_metrics(p.db, hours, p.settings.rate_limits.parallel_workers) | {
             "worker_bench": p.db.get_state("worker_bench", {}) or {}}
 
+    @app.get("/api/inference", dependencies=[Depends(auth)])
+    def inference(hours: float = 24) -> dict:
+        """Local GPU model vs cloud: requests, latency, tokens/s, cache, fallbacks, queue, GPU/VRAM/RAM/CPU."""
+        from ..inference import store, sysstats
+        from ..inference.router import get_router
+        from ..metrics import platform_metrics
+        s = p.settings
+        r = get_router(s.llm.local) if s.llm.backend != "none" else None
+        try:
+            sent_per_hour = platform_metrics(p.db, hours, s.rate_limits.parallel_workers)["total"]["sent_per_hour"]
+        except Exception:
+            sent_per_hour = None
+        return {"local": r.status() if r else {"enabled": False}, "usage": store.summary(hours),
+                "system": sysstats.snapshot(), "sent_per_hour": sent_per_hour}
+
     def _ai_status(s) -> dict:
         from ..profile.llm import LLM, limit_state
         from ..usage import today
