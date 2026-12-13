@@ -31,12 +31,27 @@ if (Test-Path $Lock) {
 }
 Set-Content -Path $Lock -Value $PID
 
+function HiddenAction($ps1) {
+  # wscript + run-hidden.vbs: no console window flashes up when the task runs
+  $vbs = Join-Path $Root "scripts\run-hidden.vbs"
+  New-ScheduledTaskAction -Execute "wscript.exe" -Argument "`"$vbs`" `"$ps1`" -Port $Port" -WorkingDirectory $Root
+}
+
 try {
+  # tasks registered before 2026-12-13 start powershell.exe directly, which flashes a window: switch them
+  foreach ($t in @(@("JobAgentUpdate", "scripts\update-windows.ps1"), @("JobAgentKeepAlive", "scripts\keepalive-windows.ps1"))) {
+    $task = Get-ScheduledTask -TaskName $t[0] -ErrorAction SilentlyContinue
+    if ($task -and ($task.Actions | Select-Object -First 1).Execute -notmatch "wscript") {
+      try {
+        Set-ScheduledTask -TaskName $t[0] -Action (HiddenAction (Join-Path $Root $t[1])) -ErrorAction Stop | Out-Null
+        Say "task $($t[0]) now runs without a window"
+      } catch { Say "could not switch $($t[0]) to run hidden: $($_.Exception.Message)" }
+    }
+  }
   # older installs have no keep-alive task yet: add it (restarts the agent if it exits or freezes)
   if (-not (Get-ScheduledTask -TaskName "JobAgentKeepAlive" -ErrorAction SilentlyContinue)) {
     $ka = Join-Path $Root "scripts\keepalive-windows.ps1"
-    $kaArg = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ka`" -Port $Port"
-    $kaAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $kaArg -WorkingDirectory $Root
+    $kaAction = HiddenAction $ka
     $kaTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
     $kaSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
       -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew

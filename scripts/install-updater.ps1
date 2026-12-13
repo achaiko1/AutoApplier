@@ -11,8 +11,9 @@ $VPy = Join-Path $Root ".venv\Scripts\python.exe"
 # the updater runs the test suite before switching versions
 & $VPy -m pip install --quiet --disable-pip-version-check pytest | Out-Null
 
-$arg = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Script`" -Port $Port"
-$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $arg -WorkingDirectory $Root
+# wscript + run-hidden.vbs: the tasks run without a console window flashing up
+$Vbs = Join-Path $Root "scripts\run-hidden.vbs"
+$action = New-ScheduledTaskAction -Execute "wscript.exe" -Argument "`"$Vbs`" `"$Script`" -Port $Port" -WorkingDirectory $Root
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes $EveryMinutes)
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
   -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew
@@ -22,8 +23,7 @@ Register-ScheduledTask -TaskName "JobAgentUpdate" -Action $action -Trigger $trig
 
 # keep-alive: every 5 minutes, restart the agent if it exited or froze
 $ka = Join-Path $Root "scripts\keepalive-windows.ps1"
-$kaArg = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$ka`" -Port $Port"
-$kaAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $kaArg -WorkingDirectory $Root
+$kaAction = New-ScheduledTaskAction -Execute "wscript.exe" -Argument "`"$Vbs`" `"$ka`" -Port $Port" -WorkingDirectory $Root
 $kaTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
 $kaSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
   -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
