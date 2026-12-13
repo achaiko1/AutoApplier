@@ -90,6 +90,9 @@ def test_continuous_apply_picks_up_new_jobs(profile, monkeypatch):
     store.save_settings(s)
     db = DB()
     p = Pipeline(store=store, db=db)
+    # a fresh database re-checks every queued job against the rules on its first qualify pass, which would
+    # reject these hand-made jobs (no location) if it happened to run just after add(1)
+    db.set_state("rules_version", pmod.RULES_VERSION)
 
     def add(i):
         db.x("INSERT INTO jobs(company, title, description, status, first_seen_at, updated_at, last_seen_at, url, source, "
