@@ -64,3 +64,19 @@ def test_arbeitnow_source():
     ctx = SourceContext(http=FakeHttp(), store=None, settings=Settings(), title_filter=lambda t: "engineer" in t.lower())
     jobs = list(Arbeitnow(ctx).fetch())
     assert [j.company for j in jobs] == ["Gamma"] and jobs[0].posted_at is not None
+
+
+def test_registry_slugs_are_text():
+    import yaml
+    from pathlib import Path
+    d = yaml.safe_load((Path(__file__).parent.parent / "config" / "companies.yaml").read_text(encoding="utf-8"))
+    bad = [(a, c) for a, l in d.items() if isinstance(l, list) for c in l if not isinstance(c.get("slug"), str)]
+    assert not bad
+
+
+def test_numeric_slug_in_user_registry_is_read_as_text(data_dir):
+    from job_agent.config import ConfigStore
+    st = ConfigStore()
+    (st.root / "companies.yaml").write_text("greenhouse:\n- slug: 1234\n  name: 99\n", encoding="utf-8")
+    c = st.companies()
+    assert c["greenhouse"][0]["slug"] == "1234" and st.add_company("greenhouse", "other") is True

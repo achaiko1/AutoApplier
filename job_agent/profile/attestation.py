@@ -212,7 +212,10 @@ def employer_policy(company: str, ats_company: str = "") -> Constraints:
 EXPERIENCE_Q = re.compile(r"\bhow (have|did|do) you (use|used|using|leverag|appl|appli|built|build)|"
                           r"describe (a time|an example|your experience|how you)|tell us (about|how)|"
                           r"give (us )?an example|in (one|two|three|1|2|3)( to | ?. ?)?(two|three|2|3)? sentences|"
-                          r"what (is|was) (a|an|the) (project|outcome|example)")
+                          r"what (is|was) (a|an|the) (project|outcome|example)|"
+                          r"(what|which) .{0,40}(tools|platforms|frameworks|technologies|models|workflows|solutions|providers)"
+                          r" .{0,40}(have you|do you|did you) (used|use|built|build|worked|work|deployed|shipped)|"
+                          r"(have you|you have) (built|used|deployed|shipped) .{0,40}(with|using)")
 
 
 def is_attestation_field(label: str, description: str = "") -> bool:

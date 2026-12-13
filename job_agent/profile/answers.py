@@ -770,6 +770,18 @@ CITY_OPT = re.compile(r"new york|nyc|manhattan|jersey|hoboken|newark|remote|chic
                       r"san francisco|los angeles|denver|atlanta|detroit|dallas|houston|miami|washington|london|"
                       r"toronto|aarhus|(?-i:, ?[A-Z]{2}\b)", re.I)
 
+_US = dict(x.split(":") for x in (
+    "AL:Alabama AK:Alaska AZ:Arizona AR:Arkansas CA:California CO:Colorado CT:Connecticut DE:Delaware "
+    "DC:District of Columbia FL:Florida GA:Georgia HI:Hawaii ID:Idaho IL:Illinois IN:Indiana IA:Iowa KS:Kansas "
+    "KY:Kentucky LA:Louisiana ME:Maine MD:Maryland MA:Massachusetts MI:Michigan MN:Minnesota MS:Mississippi "
+    "MO:Missouri MT:Montana NE:Nebraska NV:Nevada NH:New_Hampshire NJ:New_Jersey NM:New_Mexico NY:New_York "
+    "NC:North_Carolina ND:North_Dakota OH:Ohio OK:Oklahoma OR:Oregon PA:Pennsylvania RI:Rhode_Island "
+    "SC:South_Carolina SD:South_Dakota TN:Tennessee TX:Texas UT:Utah VT:Vermont VA:Virginia WA:Washington "
+    "WV:West_Virginia WI:Wisconsin WY:Wyoming").replace("District of Columbia", "District_of_Columbia").split())
+_US = {k: v.replace("_", " ") for k, v in _US.items()}
+US_STATES_NAME = dict(_US)
+_STATE_NAMES = {norm_text(v) for v in _US.values()}
+
 
 def _none_option(fld: Field) -> Optional[str]:
     return next((o for o in fld.options if NONE_OPT.search(o)), None)
@@ -779,6 +791,8 @@ def _city_choice(fld: Field) -> bool:
     """A dropdown whose label is itself a city and whose options are cities ('Austin': Austin / Chicago / New York)."""
     if len(fld.options) < 2:
         return False
+    if sum(1 for o in fld.options if norm_text(o) in _STATE_NAMES) >= 5:
+        return False  # a list of US states: the state question, answered with the candidate's state
     lab = norm_text(fld.label)
     cities = [o for o in fld.options if CITY_OPT.search(o)]
     return len(cities) >= max(2, len(fld.options) // 2) and (
@@ -904,6 +918,24 @@ def _start_date(p: Profile, fld: Field, ctx: JobContext):
     return _text_fact("earliest_start_date")(p, fld, ctx)
 
 
+_METRO = r"new york|nyc|manhattan|brooklyn|tri ?state|new jersey|\bnj\b|hoboken|jersey city|northern nj|north jersey|east coast|" \
+         r"northeast|bergen"
+
+
+def _based_in(p: Profile, fld: Field, ctx: JobContext):
+    """'Are you based in the SF Bay Area?': yes only for the candidate's own area."""
+    m = re.search(r"\bin (the )?(.+?)( area| region| metro( area)?)?\??$", norm_q(fld.label))
+    if not m or not (p.city or p.state):
+        return Unresolved("area question")
+    place = m.group(2)
+    if re.search(r"united states|\bus\b|\busa\b|u s|north america|america", place):
+        return Unresolved("country question")  # handled by the location rules
+    home = norm_text(f"{p.city} {p.state} {US_STATES_NAME.get((p.state or '').upper(), '')}")
+    mine = bool(re.search(_METRO, place)) or (norm_text(p.city) and norm_text(p.city) in place) or \
+        (len(place) > 3 and place in home)
+    return Answer(bool(mine), "profile:city")
+
+
 def _recording(p: Profile, fld: Field, ctx: JobContext):
     if p.interview_recording_ok is None:
         return _ack_option(p, fld, ctx)  # a notice to acknowledge
@@ -974,6 +1006,14 @@ RULES: list[Rule] = [
     ("country_reside", re.compile(r"(what|which) country (do|are) you (currently )?(reside|live|located)|"
                                   r"(what|which) country .{0,30}(resident|citizen of residence|based)|"
                                   r"country (of|you) (current )?(residence|reside|live)"), _text_fact("country")),
+    ("city_live", re.compile(r"^(what|which) (city|town)( and state)?( do| are)? you (currently )?(live|reside|located|based)"),
+     _location),
+    ("based_in_area", re.compile(r"^(are you|do you (currently )?(live|reside)) (currently )?(based |located |living )?in "
+                                 r"(the )?.{2,40}?( area| region| metro( area)?)?\??$"), lambda p, f, c: _based_in(p, f, c)),
+    ("travel", re.compile(r"travel.{0,80}(comfortable|willing|able|ok|okay|open)|(comfortable|willing|able|ok|okay|open)"
+                          r".{0,80}travel|days of travel|travel (requirement|up to)"),
+     lambda p, f, c: Answer(True, "rule:open_to_travel") if f.options or f.type == "checkbox" else
+     Answer("Yes, I'm comfortable with that amount of travel.", "rule:open_to_travel")),
     ("state_resident", re.compile(r"(are you|currently) (a )?resident of|do you (currently )?(live|reside) in"),
      lambda p, f, c: _state_resident(p, f, c)),
     ("sponsorship", re.compile(r"sponsor|visa (status|support|sponsorship)|h ?1 ?b|immigration (support|petition)"),
@@ -1169,8 +1209,8 @@ RULES: list[Rule] = [
     ("grad_date", re.compile(r"graduat"), _grad_date),
     ("gpa", re.compile(r"\bgpa\b|grade point"), _edu("gpa")),
     ("skill_level", re.compile(r"^(years of |level of )?[a-z0-9+#. ]{1,25} (experience|proficiency)( level)?$"), _skill_level),
-    ("skills_multi", re.compile(r"(which|what) (of (the|these) )?(tools|technologies|platforms|frameworks|programming languages|"
-                                r"cloud)|(tools|technologies|platforms) .{0,30}(used|worked with|familiar|experience)"),
+    ("skills_multi", re.compile(r"(which|what) (of (the|these) )?([a-z]+ ){0,2}(tools|technologies|platforms|frameworks|"
+                                r"programming languages|cloud|providers)|(tools|technologies|platforms) .{0,30}(used|worked with|familiar|experience)"),
      _skills_multi),
     ("skill_exp", re.compile(r"(do you have|have you).{0,20}experience (with|in|using)"), _skill_experience),
 ]
@@ -1202,6 +1242,11 @@ class AnswerEngine:
             res = _skills_multi(self.p, fld, ctx)  # a tool checklist whose label was read as its first option
             if isinstance(res, Answer):
                 return res
+        if fld.options and sum(1 for o in fld.options if norm_text(o) in _STATE_NAMES) >= 5 and \
+                any(norm_text(o) == q for o in fld.options) and self.p.state:
+            o = choose_option(fld.options, US_STATES_NAME.get(self.p.state.upper(), self.p.state))
+            if o:
+                return Answer(o, "profile:state")  # a state menu whose label was read as its first option
         if fld.options and _city_choice(fld):
             res = _pick_city(self.p, fld, ctx)
             if isinstance(res, Answer):

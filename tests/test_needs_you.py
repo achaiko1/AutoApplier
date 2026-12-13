@@ -404,3 +404,21 @@ def test_search_timeline(profile):
     a = res(p, "What is your current job search timeline? Are there any deadlines or competing processes we should be "
                "aware of?", "textarea")
     assert "actively interviewing" in a.value
+
+
+def test_dec13_questions(profile):
+    from job_agent.profile.attestation import is_attestation_field
+    assert not is_attestation_field("Which LLM platforms have you built production or near-production solutions with?")
+    assert not is_attestation_field("Agentic AI Experience: In 2026, what agentic AI tools, workflows, or harness-driven "
+                                    "solutions have you used?")
+    assert res(profile, "Alabama", "select", ["Alabama", "Alaska", "Arizona", "Arkansas", "New Jersey", "New York"]).value \
+        == "New Jersey"
+    assert res(profile, "Austin", "select", ["Austin", "Chicago", "New York"]).value == "New York"
+    assert res(profile, "This role is remote with up to 20 days of travel per year. Are you comfortable with this?",
+               "select", ["Yes", "No"]).value == "Yes"
+    assert res(profile, "What city do you currently live in?").value.startswith(profile.city)
+    assert res(profile, "Are you based in the SF Bay area?", "select", ["Yes", "No"]).value == "No"
+    assert res(profile, "Are you located in the NYC metro area?", "select", ["Yes", "No"]).value == "Yes"
+    p = profile.model_copy(update={"resume_text": "Built tools with the Claude API and OpenAI"})
+    assert res(p, "Which LLM platforms have you built production solutions with?", "checkbox_group",
+               ["Claude", "OpenAI", "Gemini"]).value == ["Claude", "OpenAI"]

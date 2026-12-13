@@ -462,7 +462,14 @@ class ConfigStore:
             if added:
                 data["_merged_boards"] = sorted(merged)
                 self._write(self.companies_path, data)
-            return {k: v for k, v in data.items() if not k.startswith("_")}
+            out = {k: v for k, v in data.items() if not k.startswith("_")}
+            for boards in out.values():  # a numeric slug (e.g. 8451) reads from YAML as a number
+                for b in boards if isinstance(boards, list) else []:
+                    if isinstance(b, dict):
+                        for f in ("slug", "name"):
+                            if f in b and not isinstance(b[f], str):
+                                b[f] = str(b[f])
+            return out
 
     def save_companies(self, data: dict) -> None:
         with self._lock:
