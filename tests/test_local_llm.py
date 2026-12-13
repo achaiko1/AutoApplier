@@ -162,7 +162,7 @@ def test_local_answers_structured_task_then_cache(profile):
     assert llm.choose(fld, CTX, profile) == "Yes"
     assert llm.last_used == "local" and not cloud.calls
     body = fake.chats[0]
-    assert body["options"]["num_ctx"] == 4096 and body["think"] == "low" and body["format"]["required"] == ["choice"]
+    assert body["options"]["num_ctx"] == 8192 and body["think"] == "low" and body["format"]["required"] == ["choice"]
     assert body["keep_alive"] == "30m" and body["stream"] is False
     assert llm.choose(fld, CTX, profile) == "Yes" and llm.last_used == "cache" and len(fake.chats) == 1
     s = store.summary(1)

@@ -163,18 +163,21 @@ class LocalLlmSettings(BaseModel):
     endpoint: str = "http://127.0.0.1:11434"  # loopback only unless allow_remote_endpoint
     allow_remote_endpoint: bool = False
     model: str = "gpt-oss:20b"
-    num_ctx: int = 4096  # every request uses the same value: a different num_ctx makes Ollama reload the model
+    num_ctx: int = 8192
+    # 8192: llm-bench on the RTX 5080 (2026-12-13) showed +70 MB VRAM over 4096 (14.4 of 16 GB peak), and every
+    # resume-match prompt overflowed 4096. Every request uses the same value: a different num_ctx makes Ollama reload the model.
     think: str = "low"  # gpt-oss reasoning effort: low | medium | high
     temperature: float = 0.2
     keep_alive: str = "30m"  # how long Ollama keeps the model in VRAM after the last request
     timeout_seconds: float = 60.0
     # tasks tried on the local model first. Free-text answers (generate, cover_letter) are checked against the
-    # candidate's facts and go to Claude if they name anything the facts don't have. tailor (6k-token output)
-    # and insights (large prompt) don't fit a 4k context, so they stay on Claude.
+    # candidate's facts and go to Claude if they name anything the facts don't have. tailor (up to 6k output
+    # tokens) and insights (large prompt) don't fit the context, so they stay on Claude.
     # all tasks: fit_check, deep_match, classify, choose, legal, generate, cover_letter, tailor, insights
-    # fit_check stays on Claude until llm-bench shows the local model makes the same apply decisions
-    # (first benchmark, 2026-12-13: same decision on 2 of 4 jobs).
-    tasks: list[str] = Field(default_factory=lambda: ["deep_match", "classify", "choose", "legal",
+    # Judgment calls stay on Claude: in llm-bench (2026-12-13, 10 jobs) the local model made the same apply
+    # decision as Claude on 6 of 10 (fit_check) and scored resume matches 18 points higher on average
+    # (deep_match), with low or medium reasoning alike.
+    tasks: list[str] = Field(default_factory=lambda: ["classify", "choose", "legal",
                                                       "generate", "cover_letter"])
     # when every cloud plan is out of usage, these tasks may use the local model instead of pausing
     when_cloud_limited: list[str] = Field(default_factory=list)
