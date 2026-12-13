@@ -403,6 +403,7 @@ class Pipeline:
                CASE WHEN COALESCE(json_extract(score_detail,'$.components.min_years'), 0) < 1 THEN 0
                     WHEN json_extract(score_detail,'$.components.min_years') <= 2 THEN 1 ELSE 2 END,
                COALESCE(json_extract(score_detail,'$.area_rank'), geo_priority * 10, 99),
+               """ + self._challenge_case() + """,
                COALESCE(match_score, 0) DESC, score DESC LIMIT ?""",
             (iso(utcnow()), iso(utcnow() - timedelta(hours=24)), int(s.rate_limits.per_company_daily or 10 ** 6), int(s.rate_limits.per_company_total or 10 ** 6),
              iso(utcnow() - timedelta(days=self._cooldown()[1])), self._cooldown()[0],
@@ -595,6 +596,31 @@ class Pipeline:
             if recent:
                 out.add(ats)
         return out
+
+    def _challenge_case(self) -> str:
+        """Within the same location tier, sites that rarely show a bot check go first (measured over the last
+        3 days of live tries), so most of the volume goes where applications get through."""
+        now = time.time()
+        c = getattr(self, "_challenge_cache", None)
+        if not c or now - c[0] > 900:
+            ranks: dict[str, int] = {}
+            try:
+                for r in self.db.q("SELECT COALESCE(j.ats,'') ats, count(*) n, sum(CASE WHEN lower(a.reason) LIKE '%captcha%' "
+                                   "OR lower(a.reason) LIKE '%bot check%' THEN 1 ELSE 0 END) b FROM attempts a JOIN jobs j "
+                                   "ON j.id=a.job_id WHERE a.mode='live' AND a.started_at>=? GROUP BY 1",
+                                   (iso(utcnow() - timedelta(days=3)),)):
+                    if r["ats"] and r["n"] >= 5:
+                        rate = (r["b"] or 0) / r["n"]
+                        ranks[r["ats"]] = 0 if rate < 0.1 else (1 if rate < 0.4 else 2)
+            except Exception:
+                pass
+            c = (now, ranks)
+            self._challenge_cache = c
+        ranks = c[1]
+        if not ranks:
+            return "NULL"  # (a bare 0 would read as a column number)
+        whens = " ".join(f"WHEN '{a}' THEN {v}" for a, v in ranks.items() if re.fullmatch(r"[a-z0-9_]+", a))
+        return f"CASE COALESCE(ats,'') {whens} ELSE 1 END" if whens else "NULL"
 
     def _heavy_cached(self) -> set[str]:
         now = time.time()
