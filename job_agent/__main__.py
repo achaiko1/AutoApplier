@@ -378,6 +378,7 @@ def main(argv: list[str] | None = None) -> int:
     lb = sub.add_parser("llm-bench", help="measure the local GPU model on real tasks and compare with the cloud")
     lb.add_argument("--jobs", type=int, default=10); lb.add_argument("--cloud", type=int, default=4)
     lb.add_argument("--sweep", default="1,2,4"); lb.add_argument("--num-ctx", type=int, default=None)
+    lb.add_argument("--think", choices=["low", "medium", "high"], default=None)
     sub.add_parser("llm-status")
     an = sub.add_parser("answer"); an.add_argument("label"); an.add_argument("value")
     ps = sub.add_parser("profile-set"); ps.add_argument("field"); ps.add_argument("value")
@@ -623,7 +624,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "llm-bench":
         from .inference.bench import run as bench
-        rep = bench(a.jobs, a.cloud, a.sweep, a.num_ctx)
+        rep = bench(a.jobs, a.cloud, a.sweep, a.num_ctx, a.think)
         return 1 if rep.get("error") else 0
     if a.cmd == "llm-status":
         from .inference import store as istore

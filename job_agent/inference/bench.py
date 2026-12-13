@@ -54,7 +54,7 @@ def _agg(rows: list[dict]) -> dict:
 
 
 def run(jobs: int = 10, cloud: int = 4, sweep: str = "1,2,4", num_ctx: Optional[int] = None,
-        out=print) -> dict:
+        think: Optional[str] = None, out=print) -> dict:
     from ..db import DB
     from ..profile.answers import Field, JobContext
     from ..profile.llm import LLM
@@ -68,6 +68,8 @@ def run(jobs: int = 10, cloud: int = 4, sweep: str = "1,2,4", num_ctx: Optional[
     lc.enabled = True
     if num_ctx:
         lc.num_ctx = num_ctx
+    if think:
+        lc.think = think
     every = ["fit_check", "deep_match", "classify", "choose", "legal", "generate", "cover_letter"]
     local_cfg = s.llm.model_copy(deep=True)
     local_cfg.local = lc.model_copy(update={"tasks": every, "fallback_to_cloud": False, "cache": False})
@@ -172,6 +174,8 @@ def run(jobs: int = 10, cloud: int = 4, sweep: str = "1,2,4", num_ctx: Optional[
             ca = cl.generate(Field("q", q, "textarea"), ctx, prof)
             row = {"job": j["id"],
                    "apply_local": (lr.get("fit") or {}).get("apply"), "apply_cloud": (cf or {}).get("apply"),
+                   "level_local": (lr.get("fit") or {}).get("level"), "level_cloud": (cf or {}).get("level"),
+                   "fit_local": (lr.get("fit") or {}).get("fit"), "fit_cloud": (cf or {}).get("fit"),
                    "score_local": (lr.get("deep") or {}).get("score"), "score_cloud": (cd or {}).get("score"),
                    "answer_local": bool(lr.get("answer")), "answer_cloud": bool(ca),
                    "cloud_answer_flagged": bool(ca and grounding.issue(ca, f"<candidate_facts>{_facts(prof)}</candidate_facts>"
@@ -189,6 +193,10 @@ def run(jobs: int = 10, cloud: int = 4, sweep: str = "1,2,4", num_ctx: Optional[
         v = report["vs_cloud"]
         out(f"  same apply decision: {v['apply_agreement']}, match score gap: mean {v['match_score_mean_gap']}, "
             f"max {v['match_score_max_gap']}")
+        for r in cmp_rows:
+            out(f"    job {r['job']}: apply local={r['apply_local']} ({r['level_local']}, {r['fit_local']})  "
+                f"cloud={r['apply_cloud']} ({r['level_cloud']}, {r['fit_cloud']})  "
+                f"score local={r['score_local']} cloud={r['score_cloud']}")
     else:
         out("Cloud comparison skipped (--cloud 0, or the cloud model is not available right now).")
 

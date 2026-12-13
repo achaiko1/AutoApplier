@@ -247,6 +247,7 @@ def test_grounding_rules(profile):
     assert "technology" in issue("I have built services in Rust.", prompt)
     assert "numbers" in issue("I improved latency by 73%.", prompt)
     assert "name" in issue("I interned at Initech last year.", prompt)
+    assert issue("I parsed Gits and wrote tools for PDFs.", prompt.replace("Rust", "PDF")) is None  # plurals of known words
 
 
 def test_local_covers_cloud_limit_only_when_configured(profile, monkeypatch):

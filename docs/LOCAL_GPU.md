@@ -8,7 +8,7 @@ Claude, then ChatGPT through the Codex CLI, as the fallback. Everything goes thr
 
 | task | where | how often | size (tokens in → out) | runs on |
 |---|---|---|---|---|
-| `fit_check` | pipeline, before each application | once per application | ~2.5k → 150 | local |
+| `fit_check` | pipeline, before each application | once per application | ~2.5k → 150 | Claude until `llm-bench` shows the same apply decisions (first run: 2 of 4) |
 | `deep_match` | resume-match scoring after each scan | up to `match.per_cycle` (25) per scan | ~3k (compact) → 600 | local |
 | `classify` | a form label no rule matched | per unfamiliar field | ~150 → 20 | local (the same answer is reused across jobs) |
 | `choose` | multiple-choice field no rule matched | per field | ~2k → 50 | local |
@@ -55,7 +55,7 @@ llm:
     model: gpt-oss:20b
     num_ctx: 4096
     think: low
-    tasks: [fit_check, deep_match, classify, choose, legal, generate, cover_letter]
+    tasks: [deep_match, classify, choose, legal, generate, cover_letter]
     when_cloud_limited: []   # e.g. [generate, choose]: keep applying locally while Claude's limit resets
     fallback_to_cloud: true
     concurrency: 1

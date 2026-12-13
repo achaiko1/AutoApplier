@@ -44,5 +44,8 @@ def issue(answer: str, prompt: str) -> Optional[str]:
         before = answer[:m.start()].rstrip()
         if not before or before[-1] in ".!?:\n\"'(" or w in COMMON or w.lower() in low:
             continue
+        singular = re.sub(r"(?<=[A-Za-z])(es|s)$", "", w)  # "PDFs" when the facts say "PDF"
+        if singular != w and (singular in COMMON or singular.lower() in low or w[:-1].lower() in low):
+            continue
         return f"name not in the facts or posting: {w}"
     return None
