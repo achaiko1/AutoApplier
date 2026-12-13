@@ -689,6 +689,10 @@ class Pipeline:
         of queued jobs wait for newly scored ones instead of stopping."""
         s = self.settings
         live = s.live_mode if live is None else live
+        try:
+            self._sync_resume()
+        except Exception as e:
+            log.warning("reading the resume's sections failed: %s", e)
         prof = self._links_from_resume(self.store.profile())
         llm = LLM()
         if llm.waiting():
@@ -1392,6 +1396,23 @@ class Pipeline:
             self.db.update_job(r["id"], match_score=d["score"], match_detail=detail)
         return d
 
+    def _sync_resume(self):
+        """Roles, bullets and summary read from the default resume itself, once per resume (also for one
+        uploaded before this existed). Returns the updated profile, or None when nothing changed."""
+        import hashlib
+        prof = self.store.profile()
+        rsig = hashlib.sha1((prof.resume_text or "").encode()).hexdigest()
+        if not prof.resume_text or self.db.get_state("parsed_resume_sig") == rsig:
+            return None
+        from .profile.resume import apply_sections
+        changed = apply_sections(prof, prof.resume_text)
+        if changed:
+            prof.pending_resume_additions = ""
+            self.store.save_profile(prof)
+            self.db.log("match", "read roles, bullets and summary from the current resume")
+        self.db.set_state("parsed_resume_sig", rsig)
+        return prof if changed else None
+
     def match_jobs(self, limit: Optional[int] = None) -> dict:
         """Score qualified jobs against the resume: quick score for all, Claude for the promising ones."""
         from .qualify.match import quick_match
@@ -1400,6 +1421,7 @@ class Pipeline:
             return {}
         prof = self.store.profile()
         import hashlib
+        prof = self._sync_resume() or prof
         sig = hashlib.sha1(((prof.resume_text or "") + "|" + (prof.pending_resume_additions or "")).encode()).hexdigest()
         if self.db.get_state("match_resume_sig") != sig:
             # a new resume (or new planned additions): every queued job is matched again against it

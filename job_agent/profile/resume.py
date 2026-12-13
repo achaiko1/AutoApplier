@@ -12,6 +12,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+from ..models import norm_text
 from ..config import ConfigStore, ResumeVersion, data_dir
 
 SKILL_VOCAB = ["Python", "Java", "C++", "C", "C#", "Go", "Rust", "JavaScript", "TypeScript", "SQL", "Bash", "R", "Scala",
@@ -73,6 +74,94 @@ def find_skills(text: str) -> list[str]:
     return found
 
 
+_MONTHS = {m: i + 1 for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
+_HEAD = re.compile(r"^\s*(summary|profile|(tools ?/ ?)?(technical )?skills.*|(work |professional )?experience|projects?|"
+                   r"education|certifications?|awards?|leadership|activities)\s*$", re.I)
+_ROLE = re.compile(r"^(?P<title>.+?)\s+[-\u2013\u2014]\s+(?P<company>[^|]+?)\s*\|\s*(?P<loc>[^|]+?)\s*\|\s*"
+                   r"(?P<start>[A-Za-z]{3,9}\.? \d{4})\s*[-\u2013\u2014]\s*(?P<end>[A-Za-z]{3,9}\.? \d{4}|present|current)\s*$", re.I)
+
+
+def _ym(s: str) -> str:
+    m = re.match(r"([A-Za-z]{3})[a-z]*\.? (\d{4})", s.strip())
+    if not m or m.group(1).lower() not in _MONTHS:
+        return s.strip()
+    return f"{m.group(2)}-{_MONTHS[m.group(1).lower()]:02d}"
+
+
+def _bullets(lines: list[str]) -> list[str]:
+    out: list[str] = []
+    for l in lines:
+        t = l.strip()
+        if not t:
+            continue
+        if re.match(r"^[-\u2022\u25aa*]\s+", t):
+            out.append(re.sub(r"^[-\u2022\u25aa*]\s+", "", t))
+        elif out:
+            out[-1] = (out[-1] + " " + t).strip()
+    return [re.sub(r"\s+", " ", b).strip() for b in out if b.strip()]
+
+
+def parse_sections(text: str) -> dict:
+    """Summary, work experience and projects from resume text laid out the usual way:
+    'Title - Company | Location | Mon YYYY - Mon YYYY' followed by '- bullet' lines. Only what is printed is read."""
+    sections: dict[str, list[str]] = {}
+    cur = None
+    for line in (text or "").splitlines():
+        h = _HEAD.match(line)
+        if h:
+            w = h.group(1).lower()
+            cur = ("summary" if w in ("summary", "profile") else "experience" if "experience" in w else
+                   "projects" if w.startswith("project") else "skills" if "skill" in w else w)
+            sections.setdefault(cur, [])
+            continue
+        if cur:
+            sections[cur].append(line)
+    out: dict = {}
+    if sections.get("summary"):
+        out["summary"] = re.sub(r"\s+", " ", " ".join(sections["summary"])).strip()
+    exp, block = [], None
+    for line in sections.get("experience", []):
+        m = _ROLE.match(line.strip())
+        if m:
+            block = {"title": m["title"].strip(), "company": m["company"].strip(), "location": m["loc"].strip(),
+                     "start": _ym(m["start"]), "end": "present" if m["end"].lower() in ("present", "current") else _ym(m["end"]),
+                     "lines": []}
+            exp.append(block)
+        elif block is not None:
+            block["lines"].append(line)
+    out["experience"] = [{**{k: v for k, v in b.items() if k != "lines"}, "bullets": _bullets(b["lines"])} for b in exp]
+    projects, pb = [], None
+    for line in sections.get("projects", []):
+        t = line.strip()
+        if t and not re.match(r"^[-\u2022\u25aa*]\s+", t) and "|" in t and (pb is None or pb["lines"]):
+            name = re.split(r"\s*[:|]\s*", t, 1)[0].strip()
+            pb = {"name": name, "header": t, "lines": []}
+            projects.append(pb)
+        elif pb is not None:
+            pb["lines"].append(line)
+    out["projects"] = [{"name": b["name"], "description": b["header"], "bullets": _bullets(b["lines"])} for b in projects]
+    return out
+
+
+def apply_sections(p, text: str) -> bool:
+    """Read the resume's own summary, roles and projects into the profile, so tailoring edits the lines the
+    resume really has. Returns True when something was read."""
+    try:
+        parsed = parse_sections(text)
+    except Exception:
+        return False
+    if parsed.get("experience"):
+        from ..config import Experience
+        p.experience = [Experience(**e) for e in parsed["experience"]]
+    if parsed.get("summary"):
+        p.summary = parsed["summary"]
+    if parsed.get("projects"):
+        links = {norm_text(pr.get("name", "")): pr.get("link") for pr in p.projects if pr.get("link")}
+        p.projects = [{**pr, **({"link": links[norm_text(pr["name"])]} if norm_text(pr["name"]) in links else {})}
+                      for pr in parsed["projects"]]
+    return bool(parsed.get("experience") or parsed.get("summary"))
+
+
 def add_resume(store: ConfigStore, src: Path, label: str = "default", make_default: bool = True) -> ResumeVersion:
     rid = datetime.now().strftime("%Y%m%d") + "-" + uuid.uuid4().hex[:6]
     dest = data_dir() / "resumes" / f"{rid}{src.suffix.lower()}"
@@ -99,6 +188,7 @@ def add_resume(store: ConfigStore, src: Path, label: str = "default", make_defau
         m = re.search(r"(https?://)?(www\.)?github\.com/[\w-]+/?", text, re.I)
         if m and not p.github:
             p.github = m.group(0) if m.group(0).startswith("http") else "https://" + m.group(0)
+        apply_sections(p, text)
         found = find_skills(text)
         p.skills = list(dict.fromkeys((p.skills or []) + [x for x in found if x not in (p.skills or [])]))
         p.pending_resume_additions = ""  # now on the resume itself
