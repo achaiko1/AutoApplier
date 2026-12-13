@@ -64,7 +64,19 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
                 "success_rate": round(100 * ok / (ok + fails), 1) if ok + fails else None,
                 "next_cycle_at": p.db.get_state("next_cycle_at"), "last_cycle": p.db.get_state("last_cycle"),
                 "busy": bool(sched and sched.busy), "events": events, "kill_file": (p.store.root / "KILL").exists(),
-                "scan_interval_minutes": s.scan_interval_minutes, "ai": _ai_status(s)}
+                "scan_interval_minutes": s.scan_interval_minutes, "ai": _ai_status(s), "oncall": _oncall_status()}
+
+    def _oncall_status() -> dict:
+        try:
+            from ..oncall import fixer
+            chk = p.db.get_state("oncall") or {}
+            act = fixer.active()
+            return {"enabled": p.settings.oncall.enabled, "checked_at": chk.get("at"),
+                    "findings": [f.get("summary") for f in chk.get("findings", [])][:5],
+                    "notice": p.db.get_state("oncall_notice"),
+                    "fix": {k: act.get(k) for k in ("status", "summary", "fix_sha")} if act else None}
+        except Exception as e:
+            return {"error": str(e)[:200]}
 
     @app.get("/api/metrics", dependencies=[Depends(auth)])
     def metrics(hours: float = 24) -> dict:

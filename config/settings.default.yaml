@@ -426,3 +426,14 @@ llm:
     concurrency: 1           # raise only after llm-bench shows a gain (and OLLAMA_NUM_PARALLEL >= this)
     max_queue: 32
     cache: true
+# On-call agent: every 5 minutes it looks for blockages (scans failing again and again, browsers idle while
+# jobs are ready, scans going stale, all queued work stuck behind a resting site, the same error repeating)
+# and fixes what it can on the spot. A blockage that survives that goes to Claude Code, which finds the cause
+# and writes a fix with a test; the fix ships only if every test passes, and is reverted automatically if the
+# blockage comes back. See docs/OPERATIONS.md "On-call agent".
+oncall:
+  enabled: true
+  auto_fix: true      # false: diagnose and report, never change code
+  auto_ship: true     # false: fixes are pushed to an oncall/ branch for you to merge
+  model: opus
+  max_fixes_per_day: 3

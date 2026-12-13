@@ -4,7 +4,8 @@
 #   2. wait until no application is being filled in right now
 #   3. pull, reinstall dependencies if pyproject.toml changed, run the test suite
 #   4. restart the agent and check the dashboard answers
-#   5. any failure: go back to the previous version and restart that
+#   5. any failure: go back to the previous version and restart that, and remember the failed version
+#      (data\update.bad) so it is not retried every hour; the on-call agent reverts it if it was its own fix
 #
 # Never touches data\, .env or secrets\ (they are not in git). Log: data\logs\update.log
 param([int]$Port = 8000, [switch]$Force)
@@ -68,6 +69,10 @@ try {
   $old = (RunGit rev-parse HEAD).Trim()
   $new = (RunGit rev-parse origin/main).Trim()
   if ($old -eq $new -and -not $Force) { exit 0 }
+  $BadFile = Join-Path $Root "data\update.bad"
+  if ((Test-Path $BadFile) -and ((Get-Content $BadFile -ErrorAction SilentlyContinue | Select-Object -First 1) -eq $new) -and -not $Force) {
+    exit 0  # this exact version failed to install before (logged then): wait for a newer one
+  }
   $agentTask = Get-ScheduledTask -TaskName "JobAgent" -ErrorAction SilentlyContinue
   $agentOff = (Test-Path (Join-Path $Root "data\KILL")) -or -not $agentTask -or $agentTask.State -eq "Disabled"
   if ((RunGit status --porcelain --untracked-files=no).Trim()) {
@@ -119,10 +124,19 @@ try {
     try { Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/status" -TimeoutSec 5 | Out-Null; $ok = $true; break } catch {}
   }
   if (-not $ok) { throw "the agent did not start" }
+  # still up a minute later? (catches a version that starts and then crashes right away)
+  Start-Sleep -Seconds 60
+  $ok = $false
+  for ($i = 0; $i -lt 5; $i++) {
+    try { Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/status" -TimeoutSec 10 | Out-Null; $ok = $true; break } catch { Start-Sleep -Seconds 5 }
+  }
+  if (-not $ok) { throw "the agent stopped answering a minute after the restart" }
+  Remove-Item -Path (Join-Path $Root "data\update.bad") -ErrorAction SilentlyContinue
   Say "updated to $($new.Substring(0,7)); agent restarted"
 }
 catch {
   Say "update failed: $($_.Exception.Message). Going back to $($old.Substring(0,7))"
+  if ($new -and $new -ne $old) { Set-Content -Path (Join-Path $Root "data\update.bad") -Value $new -Encoding ASCII }
   if ($Drain) { Remove-Item -Path $Drain -ErrorAction SilentlyContinue }
   if ($old) {
     RunGit reset --hard --quiet $old | Out-Null

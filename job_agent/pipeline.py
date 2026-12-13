@@ -1720,7 +1720,20 @@ class Pipeline:
             self._migrate_settings()
         except Exception:
             log.exception("settings migration failed")
-        out: dict = {"qualify_existing": self.qualify()}  # local and quick: re-checks after rule updates
+        import traceback
+        out: dict = {"phase_errors": []}
+
+        def phase_error(phase: str, e: Exception) -> None:
+            """A failing phase no longer stops the rest of the cycle, but the on-call agent still sees it."""
+            out["phase_errors"].append({"phase": phase, "error": f"{type(e).__name__}: {e}"[:600],
+                                        "traceback": traceback.format_exc()[-6000:]})
+            self.db.log("scheduler", f"{phase} failed: {e}", "error")
+        try:  # local and quick: re-checks after rule updates. One bad posting must not stop the scan below
+            out["qualify_existing"] = self.qualify()
+        except Exception as e:
+            log.exception("re-checking queued jobs failed")
+            phase_error("re-checking queued jobs", e)
+            out["qualify_existing"] = {"error": str(e)[:200]}
         try:
             out["released_to_you"] = self.release_parked()
         except Exception as e:
@@ -1752,11 +1765,13 @@ class Pipeline:
         except Exception as e:
             log.exception("discovery failed")
             out["discover_error"] = str(e)[:200]
+            phase_error("discovery", e)
         try:
             out["match"] = self.match_jobs()
         except Exception as e:
             log.exception("resume match failed")
             out["match"] = {"error": str(e)[:200]}
+            phase_error("resume match", e)
         scanning.clear()  # workers finish what is queued, then the cycle ends
         if applier is not None:
             applier.join()
@@ -1765,5 +1780,6 @@ class Pipeline:
         except Exception as e:
             log.warning("confirm_by_email failed: %s", e)
         out["sync"] = self.sync()
-        self.db.set_state("last_cycle", {"at": iso(utcnow()), "summary": json.loads(json.dumps(out, default=str))})
+        summary = {**out, "phase_errors": [{k: v for k, v in e.items() if k != "traceback"} for e in out["phase_errors"]]}
+        self.db.set_state("last_cycle", {"at": iso(utcnow()), "summary": json.loads(json.dumps(summary, default=str))})
         return out

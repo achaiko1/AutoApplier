@@ -284,7 +284,8 @@ async function loadStatus() {
     ["Blocked", c.BLOCKED || 0], ["Waiting for a later day (best shown first)", c.PARKED || 0], ["Failed", c.FAILED || 0], ["Dry-run completed", c.DRY_RUN_OK || 0],
     ["Success rate", s.success_rate == null ? "–" : s.success_rate + "%"], ["Jobs seen", Object.values(c).reduce((a,b)=>a+b,0)],
     ["AI", s.ai.backend === "none" ? "off" : (s.ai.limited_until ? "waiting until " + new Date(s.ai.limited_until).toLocaleTimeString() : (s.ai.claude_limited_until && s.ai.fallback ? "ChatGPT (Claude resets " + new Date(s.ai.claude_limited_until).toLocaleTimeString() + ")" : (s.ai.ready ? s.ai.backend.replace("_", " ") + (s.ai.fallback ? " + ChatGPT backup" : "") : s.ai.backend + " (not set up)")))],
-    ["AI calls · $ today", `${s.ai.calls_today} · $${(+s.ai.usd_today).toFixed(2)}`]];
+    ["AI calls · $ today", `${s.ai.calls_today} · $${(+s.ai.usd_today).toFixed(2)}`],
+    ["On-call", !s.oncall || !s.oncall.enabled ? "off" : (s.oncall.fix && ["shipped", "deployed", "reverting"].includes(s.oncall.fix.status) ? "fix " + s.oncall.fix.status : (s.oncall.findings && s.oncall.findings.length ? "handling: " + s.oncall.findings[0] : "all clear"))]];
   $("stats").innerHTML = items.map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join("");
   $("nextCycle").textContent = s.next_cycle_at ? " · next scan " + new Date(s.next_cycle_at).toLocaleTimeString() : "";
   $("events").innerHTML = "<table>" + s.events.map(e => `<tr><td class="muted" style="white-space:nowrap">${new Date(e.ts).toLocaleString()}</td><td>${esc(e.kind)}</td><td>${esc(e.message)}</td></tr>`).join("") + "</table>";
