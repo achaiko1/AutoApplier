@@ -172,7 +172,9 @@ class LocalLlmSettings(BaseModel):
     # candidate's facts and go to Claude if they name anything the facts don't have. tailor (6k-token output)
     # and insights (large prompt) don't fit a 4k context, so they stay on Claude.
     # all tasks: fit_check, deep_match, classify, choose, legal, generate, cover_letter, tailor, insights
-    tasks: list[str] = Field(default_factory=lambda: ["fit_check", "deep_match", "classify", "choose", "legal",
+    # fit_check stays on Claude until llm-bench shows the local model makes the same apply decisions
+    # (first benchmark, 2026-12-13: same decision on 2 of 4 jobs).
+    tasks: list[str] = Field(default_factory=lambda: ["deep_match", "classify", "choose", "legal",
                                                       "generate", "cover_letter"])
     # when every cloud plan is out of usage, these tasks may use the local model instead of pausing
     when_cloud_limited: list[str] = Field(default_factory=list)

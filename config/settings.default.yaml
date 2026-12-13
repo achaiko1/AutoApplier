@@ -420,7 +420,7 @@ llm:
     num_ctx: 4096
     think: low
     keep_alive: 30m
-    tasks: [fit_check, deep_match, classify, choose, legal, generate, cover_letter]
+    tasks: [deep_match, classify, choose, legal, generate, cover_letter]   # fit_check: after llm-bench agrees
     when_cloud_limited: []   # e.g. [generate, choose]: keep applying on the local model while Claude resets
     fallback_to_cloud: true
     concurrency: 1           # raise only after llm-bench shows a gain (and OLLAMA_NUM_PARALLEL >= this)
