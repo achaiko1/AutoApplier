@@ -199,7 +199,7 @@ def test_greenhouse_takes_four_browsers(profile, monkeypatch):
         with lock:
             active["n"] += 1
             peak["n"] = max(peak["n"], active["n"])
-        time.sleep(0.1)
+        time.sleep(0.5)  # long enough that slow CI machines (Windows) still overlap the browsers
         with lock:
             active["n"] -= 1
         return ApplyResult(JobStatus.DRY_RUN_OK, "ok")
