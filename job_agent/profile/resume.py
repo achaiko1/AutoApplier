@@ -99,7 +99,8 @@ def add_resume(store: ConfigStore, src: Path, label: str = "default", make_defau
         m = re.search(r"(https?://)?(www\.)?github\.com/[\w-]+/?", text, re.I)
         if m and not p.github:
             p.github = m.group(0) if m.group(0).startswith("http") else "https://" + m.group(0)
-        if not p.skills:
-            p.skills = find_skills(text)
+        found = find_skills(text)
+        p.skills = list(dict.fromkeys((p.skills or []) + [x for x in found if x not in (p.skills or [])]))
+        p.pending_resume_additions = ""  # now on the resume itself
     store.save_profile(p)
     return rv

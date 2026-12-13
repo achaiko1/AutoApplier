@@ -1399,6 +1399,17 @@ class Pipeline:
         if not s.match.enabled:
             return {}
         prof = self.store.profile()
+        import hashlib
+        sig = hashlib.sha1(((prof.resume_text or "") + "|" + (prof.pending_resume_additions or "")).encode()).hexdigest()
+        if self.db.get_state("match_resume_sig") != sig:
+            # a new resume (or new planned additions): every queued job is matched again against it
+            if self.db.get_state("match_resume_sig"):
+                self.db.x("UPDATE jobs SET match_detail=NULL, match_score=NULL WHERE status='QUALIFIED'")
+                self.db.log("match", "resume changed: queued jobs are matched again")
+            self.db.set_state("match_resume_sig", sig)
+        if prof.pending_resume_additions:
+            prof = prof.model_copy(update={"resume_text": (prof.resume_text or "") + "\n\nPLANNED ADDITIONS (on the next "
+                                           "resume version):\n" + prof.pending_resume_additions})
         llm = LLM(s.llm, s.api_budget.max_llm_calls_per_application)
         use_llm = llm.configured and s.application_mode != "deterministic" and not llm.waiting()
         boosts = self._boosts()

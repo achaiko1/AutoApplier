@@ -367,6 +367,9 @@ class Profile(BaseModel):
     # anything else true about the candidate that applications ask (test scores, interests, strengths):
     # given to the AI as facts, kept only on this computer
     about_me: str = ""
+    # what the candidate is adding to the next resume (e.g. a new project): used only to pre-score matches until
+    # the new resume is uploaded, never in application text or tailoring
+    pending_resume_additions: str = ""
     actively_interviewing: Optional[bool] = None
     preferred_work_locations: list[str] = Field(default_factory=list)  # for 'which offices?' questions
     projects: list[dict[str, Any]] = Field(default_factory=list)

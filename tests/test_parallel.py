@@ -517,3 +517,22 @@ def test_low_challenge_sites_first_within_same_area(profile, monkeypatch):
     _job(db, "GhCo", ats="greenhouse")
     names = [r["company"] for r in p.queue(limit=10)]
     assert names.index("GhCo") < names.index("AshCo")
+
+
+def test_new_resume_rescores_queue(profile, monkeypatch):
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.models import JobStatus
+    p, db = _setup(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.DRY_RUN_OK, "ok"))
+    s = p.settings
+    s.match.enabled = True
+    p.store.save_settings(s)
+    j = _job(db, "MatchCo")
+    p.match_jobs(limit=0)
+    db.x("UPDATE jobs SET match_score=1 WHERE id=?", (j,))
+    p.match_jobs(limit=0)
+    assert db.one("SELECT match_score FROM jobs WHERE id=?", (j,))[0] == 1  # unchanged resume: kept
+    prof = p.store.profile()
+    prof.pending_resume_additions = "Built a Python agent with Playwright and SQLite"
+    p.store.save_profile(prof)
+    p.match_jobs(limit=0)
+    assert db.one("SELECT match_score FROM jobs WHERE id=?", (j,))[0] != 1  # matched again

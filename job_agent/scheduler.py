@@ -178,6 +178,10 @@ class Scheduler:
                     else:
                         self.p.discover()
                         self.p.qualify()
+                        try:  # paused: keep scoring the queue so it is ready when sending resumes
+                            self.p.match_jobs()
+                        except Exception as e:
+                            self.p.db.log("scheduler", f"match while paused failed: {e}", "error")
                         self.p.sync()
                     self.busy = False
             except Exception as e:  # never let the loop die
