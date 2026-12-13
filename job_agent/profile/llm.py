@@ -398,6 +398,7 @@ class LLM:
             self.local = get_router(lc)
         self.cache_days = lc.cache_days if lc is not None and lc.cache else 0
         self.fallback_to_cloud = lc.fallback_to_cloud if lc is not None else True
+        self.learn = lc.learning if lc is not None and lc.learning.enabled else None
 
     # --- state
     @property
@@ -450,8 +451,13 @@ class LLM:
                 return hit["value"]
         fell_back = False
         if self.local is not None and self.local.handles(task, cloud_limited=self._usable() is None):
-            res = self.local.run(task, SYSTEM, prompt(True) if callable(prompt) else full, max_tokens, schema, key=k)
+            local_prompt = prompt(True) if callable(prompt) else full
+            res = self.local.run(task, SYSTEM, local_prompt, max_tokens, schema, key=k)
             text = _clean(res.text) if res.text is not None else None
+            if self.learn and res.outcome in ("invalid", "truncated"):
+                from ..inference.learning import COMPARE, record
+                if task in COMPARE:
+                    record(task, False, "local_failed")  # counts against the task staying on the GPU
             if text is not None and schema is None:
                 from ..inference.grounding import issue
                 why = issue(text, full)
@@ -464,6 +470,10 @@ class LLM:
                 if k and self.cache_days:
                     store.cache_put(k, task, text, "local")
                 self.last_used = "local"
+                if self.learn and schema and self.learn.shadow_cloud_rate > 0:
+                    from ..inference.learning import shadow_cloud
+                    shadow_cloud(self._usable(), task, full, max_tokens, effort, schema, text,
+                                 self.learn.shadow_cloud_rate)
                 return text
             if not self.fallback_to_cloud:
                 return None
@@ -486,7 +496,27 @@ class LLM:
                          fallback=fell_back)
             if out and k and self.cache_days:
                 store.cache_put(k, task, out, _name(b))
+            if out and schema and self.learn and self.learn.shadow_local and self.local is not None and not fell_back:
+                from ..inference.learning import shadow_local
+                shadow_local(self.local, SYSTEM, task, prompt(True) if callable(prompt) else full, max_tokens, schema, out)
             return out
+
+    # --- learning (job_agent/inference/learning.py)
+    def _examples(self, task: str, label: str, options: Optional[list] = None) -> str:
+        """Similar questions Claude answered before, shown to the local model only."""
+        if not self.learn or self.learn.few_shot <= 0 or self.local is None:
+            return ""
+        try:
+            from ..inference.learning import examples_block
+            return examples_block(task, label, options or [], self.learn.few_shot)
+        except Exception:
+            return ""
+
+    def _remember(self, task: str, label: str, options: Optional[list], answer) -> None:
+        """Keep an answer Claude gave (after the app's checks) as an example for the local model."""
+        if self.learn and answer not in (None, "", []) and self.last_used in ("claude", "codex"):
+            from ..inference.learning import remember
+            remember(task, label, options or [], answer, self.last_used)
 
     # --- tasks
     def generate(self, fld: Field, ctx: JobContext, p: Profile) -> Optional[str]:
@@ -499,7 +529,9 @@ class LLM:
                 limit += " Format: YYYY-MM-DD."
             if fld.type == "number":
                 limit += " Digits only."
+        ex = self._examples("generate", fld.label)
         prompt = lambda c: (f"<candidate_facts>{_facts(p, c)}</candidate_facts>\n" + _posting(ctx, 8000, c) +
+                  (ex if c else "") +
                   f"Answer this application question for the candidate: \"{fld.label}\".{limit} "
                   "Open-ended questions (why this company or role, interests, a project, a challenge, strengths, "
                   "what you want to learn, anything else to share) always get an answer built from the resume and the "
@@ -508,7 +540,9 @@ class LLM:
                   "none (no certifications, no licenses), answer 'None'. For willingness questions the candidate is "
                   "flexible. Reply NO_ANSWER only when the question asks for a specific fact that is not in the facts "
                   "(an ID number, a reference's contact details, a legal status).")
-        return self.call(prompt, task="generate")
+        out = self.call(prompt, task="generate")
+        self._remember("generate", fld.label, None, out)
+        return out
 
     def cover_letter(self, ctx: JobContext, p: Profile) -> Optional[str]:
         prompt = lambda c: (f"<candidate_facts>{_facts(p, c)}</candidate_facts>\n" + _posting(ctx, 10000, c) +
@@ -526,7 +560,9 @@ class LLM:
         item = {"type": "string", "enum": opts + ["NO_ANSWER"]}
         schema = {"type": "object", "additionalProperties": False, "required": ["choice"],
                   "properties": {"choice": {"type": "array", "items": item} if multi else item}}
+        ex = self._examples("choose", fld.label, opts)
         prompt = lambda c: (f"<candidate_facts>{_facts(p, c)}</candidate_facts>\n" + _posting(ctx, 4000, c) +
+                  (ex if c else "") +
                   f"Application question: \"{fld.label}\" {('(' + fld.description[:300] + ')') if fld.description else ''}\n"
                   f"Options: {json.dumps(opts)}\n"
                   f"Choose the {'options' if multi else 'option'} the candidate would truthfully pick based only on the facts. "
@@ -543,8 +579,11 @@ class LLM:
             return None
         if multi:
             c = [x for x in (c or []) if x in opts]
+            self._remember("choose", fld.label, opts, {"choice": c} if c else None)
             return c or None
-        return c if c in opts else None
+        c = c if c in opts else None
+        self._remember("choose", fld.label, opts, {"choice": c} if c else None)
+        return c
 
     def legal_answer(self, fld: Field, ctx: JobContext, p: Profile):
         """Eligibility questions (work authorization, citizenship, sponsorship, residency, export rules) answered
@@ -567,7 +606,8 @@ class LLM:
         else:
             schema = {"type": "object", "additionalProperties": False, "required": ["answer"],
                       "properties": {"answer": {"type": "string"}}}
-        prompt = (f"<confirmed_facts>{json.dumps(confirmed, ensure_ascii=False)}</confirmed_facts>\n"
+        ex = self._examples("legal", fld.label, opts)
+        prompt = lambda c: (ex if c else "") + (f"<confirmed_facts>{json.dumps(confirmed, ensure_ascii=False)}</confirmed_facts>\n"
                   f"Job: {ctx.title} at {ctx.company}, {ctx.location}\n"
                   f"Application question: \"{fld.label}\" "
                   f"{('(' + fld.description[:300] + ')') if fld.description else ''}\n"
@@ -583,9 +623,11 @@ class LLM:
             return None
         if multi:
             a = [x for x in (a or []) if x in opts]
+            self._remember("legal", fld.label, opts, {"answer": a} if a else None)
             return a or None
         if not a or a == "NO_ANSWER" or (opts and a not in opts):
             return None
+        self._remember("legal", fld.label, opts, {"answer": a})
         return a
 
     def fit_check(self, ctx: JobContext, p: Profile) -> Optional[dict]:
@@ -634,7 +676,8 @@ class LLM:
         names = [r[0] for r in RULES if r[0] in safe] + ["none"]
         schema = {"type": "object", "additionalProperties": False, "required": ["rule"],
                   "properties": {"rule": {"type": "string", "enum": names}}}
-        prompt = (f"Application question label: \"{fld.label}\" (type {fld.type}; options {fld.options[:12]}).\n"
+        ex = self._examples("classify", fld.label)
+        prompt = lambda c: (ex if c else "") + (f"Application question label: \"{fld.label}\" (type {fld.type}; options {fld.options[:12]}).\n"
                   f"Which rule category asks for the same information? Categories: {', '.join(names)}. "
                   "Pick 'none' unless it is clearly the same question. Reply with JSON {\"rule\": ...}.")
         out = self.call(prompt, max_tokens=300, effort="low", schema=schema, task="classify")
@@ -642,4 +685,5 @@ class LLM:
             rule = json.loads(out or "{}").get("rule")
         except json.JSONDecodeError:
             return None
+        self._remember("classify", fld.label, None, {"rule": rule} if rule in names else None)
         return None if rule in (None, "none") else rule

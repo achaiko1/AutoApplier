@@ -152,6 +152,20 @@ class RateLimits(BaseModel):
     min_minutes_per_application: float = 2.0
 
 
+class LearningSettings(BaseModel):
+    """The local model learns from Claude's answers and from comparing itself with Claude
+    (job_agent/inference/learning.py)."""
+    enabled: bool = True
+    few_shot: int = 3  # similar earlier answers shown to the local model as examples (0 = none)
+    shadow_local: bool = True  # when Claude makes a call the GPU could make, the GPU makes it too and they are compared
+    shadow_cloud_rate: float = 0.05  # share of local answers spot-checked against Claude (uses a little of the plan)
+    auto_route: bool = True  # move tasks to/from the GPU by measured agreement
+    min_samples: int = 50  # comparisons needed before a task moves
+    window: int = 100  # agreement is measured over the most recent comparisons
+    promote_at: float = 0.90
+    demote_at: float = 0.80
+
+
 class LocalLlmSettings(BaseModel):
     """Local inference on this PC's GPU through Ollama (gpt-oss:20b by default).
 
@@ -193,6 +207,7 @@ class LocalLlmSettings(BaseModel):
         "tailor": 3, "deep_match": 5, "insights": 8})
     cache: bool = True  # identical prompts (same job, same question, same profile) reuse the earlier answer
     cache_days: int = 14
+    learning: LearningSettings = Field(default_factory=LearningSettings)
     chars_per_token: float = 3.2  # conservative estimate used to keep prompts inside num_ctx
     reasoning_reserve_tokens: int = 512  # room left for gpt-oss's reasoning before the answer
 

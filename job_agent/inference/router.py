@@ -70,9 +70,11 @@ def get_router(cfg, transport=None) -> Optional["LocalRouter"]:
 def reset() -> None:
     """Forget routers and the queue (tests)."""
     global _scheduler
+    from .learning import _route_cache
     with _lock:
         _routers.clear()
         _scheduler = None
+    _route_cache.clear()
 
 
 class LocalRouter:
@@ -87,7 +89,8 @@ class LocalRouter:
             pass
 
     def handles(self, task: str, cloud_limited: bool = False) -> bool:
-        return task in self.cfg.tasks or (cloud_limited and task in self.cfg.when_cloud_limited)
+        from .learning import routed_tasks
+        return task in routed_tasks(self.cfg) or (cloud_limited and task in self.cfg.when_cloud_limited)
 
     def covers_cloud_limit(self) -> bool:
         return bool(self.cfg.when_cloud_limited) and self.client.healthy()
@@ -110,7 +113,7 @@ class LocalRouter:
             log.info("local %s not used (%s); falling back", task, res.outcome)
         return res
 
-    def _run(self, task, system, prompt, max_tokens, schema, cancel, key) -> LocalResult:
+    def _run(self, task, system, prompt, max_tokens, schema, cancel, key, priority: Optional[int] = None) -> LocalResult:
         if not self.client.healthy():
             return LocalResult(None, "down")
         if not self.fits(task, system, prompt, max_tokens):
@@ -120,7 +123,8 @@ class LocalRouter:
         t0 = time.monotonic()
         try:
             reply, waited, _ = self.sched.run(
-                lambda: self.client.chat(system, prompt, num_predict, schema), priority=self.cfg.priorities.get(task, 5),
+                lambda: self.client.chat(system, prompt, num_predict, schema),
+                priority=self.cfg.priorities.get(task, 5) if priority is None else priority,
                 key=key, wait_seconds=self.cfg.queue_wait_seconds, cancel=cancel)
         except Busy as e:
             return LocalResult(None, "busy", queue_ms=(time.monotonic() - t0) * 1000)
@@ -145,10 +149,14 @@ class LocalRouter:
             text = json.dumps(obj, ensure_ascii=False)
         return LocalResult(text, "ok", **base)
 
+    def _routed(self) -> set:
+        from .learning import routed_tasks
+        return routed_tasks(self.cfg)
+
     def status(self) -> dict:
         ok = self.client.healthy()
         return {"enabled": True, "healthy": ok, "detail": self.client.health_detail(), "model": self.cfg.model,
                 "endpoint": self.cfg.endpoint, "num_ctx": self.cfg.num_ctx, "think": self.cfg.think,
-                "tasks": list(self.cfg.tasks), "concurrency": self.sched.concurrency,
+                "tasks": sorted(self._routed()), "concurrency": self.sched.concurrency,
                 "queue_depth": self.sched.depth, "running": self.sched.running, "scheduler": dict(self.sched.stats),
                 "loaded": self.client.loaded() if ok else []}

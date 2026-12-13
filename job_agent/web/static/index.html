@@ -307,8 +307,11 @@ async function loadInference() {
     ["RAM · CPU", `${n(y.ram_used_pct, "%")} · ${n(y.cpu_pct, "%")}`],
     ["Applications sent per hour (24 h)", n(d.sent_per_hour)]];
   const rows = Object.entries(u.by_task).map(([t, v]) => `<tr><td>${esc(t)}</td><td>${v.calls}</td><td>${v.ok}</td><td>${n(v.avg_ms)}</td><td>${n(v.p95_ms)}</td></tr>`).join("");
+  const Ln = d.learning;
+  const learnRows = Ln ? Object.entries(Ln.tasks).map(([t, v]) => `<tr><td>${esc(t)}</td><td>${v.on_gpu ? "GPU" : "Claude"}</td><td>${v.checks}</td><td>${v.agreement == null ? "–" : Math.round(100 * v.agreement) + "%"}</td><td>${(Ln.examples || {})[t] || 0}</td></tr>`).join("") : "";
+  const learnHtml = Ln ? `<p class="small muted" style="margin:10px 0 4px">Learning: a task moves to the GPU after ${Ln.min_samples} checks at ${Math.round(100 * Ln.promote_at)}%+ agreement with Claude, and back below ${Math.round(100 * Ln.demote_at)}%.</p><table><tr><th>task</th><th>runs on</th><th>checks</th><th>agrees with Claude</th><th>examples learned</th></tr>${learnRows}</table>` : "";
   $("gpu").innerHTML = `<div class="grid">${tiles.map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join("")}</div>`
-    + (rows ? `<table><tr><th>task</th><th>tries</th><th>answered</th><th>avg ms</th><th>p95 ms</th></tr>${rows}</table>` : "");
+    + (rows ? `<table><tr><th>task</th><th>tries</th><th>answered</th><th>avg ms</th><th>p95 ms</th></tr>${rows}</table>` : "") + learnHtml;
 }
 async function control(action) { await api("/api/control", {method: "POST", json: {action}}); toast(action + " ok"); loadStatus(); }
 async function toggleLive() {
