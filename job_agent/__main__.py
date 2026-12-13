@@ -631,7 +631,9 @@ def main(argv: list[str] | None = None) -> int:
         from .inference import sysstats
         from .inference.router import get_router
         r = get_router(p.settings.llm.local)
+        from .inference import learning
         print(json.dumps({"local": r.status() if r else {"enabled": False}, "usage_24h": istore.summary(24),
+                          "learning": learning.status(p.settings.llm.local) if r else None,
                           "system": sysstats.snapshot()}, indent=1, default=str))
         return 0
     if a.cmd == "ai-test":

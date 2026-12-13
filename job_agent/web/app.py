@@ -84,7 +84,12 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
             sent_per_hour = platform_metrics(p.db, hours, s.rate_limits.parallel_workers)["total"]["sent_per_hour"]
         except Exception:
             sent_per_hour = None
-        return {"local": r.status() if r else {"enabled": False}, "usage": store.summary(hours),
+        from ..inference import learning
+        try:
+            learned = learning.status(s.llm.local) if r else None
+        except Exception:
+            learned = None
+        return {"local": r.status() if r else {"enabled": False}, "usage": store.summary(hours), "learning": learned,
                 "system": sysstats.snapshot(), "sent_per_hour": sent_per_hour}
 
     def _ai_status(s) -> dict:

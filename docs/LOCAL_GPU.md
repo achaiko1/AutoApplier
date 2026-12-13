@@ -69,3 +69,20 @@ llm:
   `--num-ctx 8192` tries a larger context.
 * The dashboard's Overview shows a **Local GPU model** card: local, cloud and cache answers, fallbacks,
   rejected answers, tokens per second, latency, queue, GPU, VRAM, RAM, CPU, and applications sent per hour.
+
+## Learning over time (`llm.local.learning`)
+
+The local model isn't retrained. It improves through the app (`job_agent/inference/learning.py`):
+
+* **Answer memory:** answers Claude gave (after the app's checks) are kept with their question. When the
+  local model meets a similar question (same options, overlapping words), the closest few go into its prompt
+  as `<earlier_answers>`. The local model's own answers are never used as examples.
+* **Shadow checks:** when Claude makes a call the GPU could make (fit check, resume match, option pick, field
+  classification, eligibility answer), the GPU makes it too in the background at the lowest priority, and
+  the answers are compared. 5% of local answers are also checked against Claude (`shadow_cloud_rate`). A local
+  answer that fails its format check counts as a disagreement.
+* **Routing by results:** a task moves to the GPU after `min_samples` (50) comparisons at `promote_at` (90%)
+  agreement or better, and moves back to Claude if a local task drops below `demote_at` (80%). Agreement is
+  measured over the last `window` (100) comparisons. `auto_route: false` keeps the configured task list.
+* The dashboard's Local GPU card shows, per task, where it runs, the number of checks, agreement, and
+  examples learned. `python -m job_agent llm-status` shows the same.

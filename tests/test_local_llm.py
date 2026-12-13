@@ -52,7 +52,7 @@ class FakeCloud:
         return self.reply(prompt, schema) if callable(self.reply) else self.reply
 
 
-def make_llm(fake, cloud=None, **local):
+def make_llm(fake, cloud=None, learn=False, **local):
     from job_agent.inference.router import LocalRouter
     from job_agent.profile.llm import LLM
     cfg = LlmSettings(backend="api", fallback="none", local=LocalLlmSettings(**local))
@@ -61,6 +61,8 @@ def make_llm(fake, cloud=None, **local):
     llm.local = LocalRouter(cfg.local, httpx.MockTransport(fake))
     llm.cache_days = cfg.local.cache_days if cfg.local.cache else 0
     llm.fallback_to_cloud = cfg.local.fallback_to_cloud
+    # learning off unless a test asks for it, so no random spot check or background run changes the counts
+    llm.learn = cfg.local.learning.model_copy(update={"shadow_cloud_rate": 0.0}) if learn else None
     return llm
 
 
