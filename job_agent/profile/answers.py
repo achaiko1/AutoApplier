@@ -961,6 +961,10 @@ RULES: list[Rule] = [
                              r"(year|month|week|quarter)|(company|team) (events|offsites|gatherings).{0,40}(require|attend)"),
      lambda p, f, c: Answer(True, "profile:open_to_onsite") if p.open_to_onsite is not False
      else Unresolved("onsite not confirmed")),
+    ("search_timeline", re.compile(r"job search timeline|competing (interview )?process|deadlines? .{0,40}(aware|know)"),
+     lambda p, f, c: Unresolved("search timeline") if f.options else Answer(
+         ("I'm actively interviewing with other companies, " if p.actively_interviewing else "") +
+         "I have no offer deadlines right now, and I can move quickly through your process.", "profile:actively_interviewing")),
     ("other_offers", re.compile(r"other (processes|offers|interviews)|offers?/timelines?|competing offers?|"
                                 r"other (companies|opportunities).{0,30}(timeline|deadline)"),
      lambda p, f, c: Answer("No other offers or deadlines at this time.", "rule:no_deadlines") if not f.options else

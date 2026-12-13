@@ -397,3 +397,10 @@ def test_transgender_answer(profile):
     p = profile.model_copy(update={"eeo_policy": "answers", "eeo_answers": {"gender": "Male", "transgender": "No"}})
     assert res(p, "Do you identify as transgender?", "select", ["Yes", "No", "Decline to answer"]).value == "No"
     assert res(p, "Gender", "select", ["Male", "Female", "Decline"]).value == "Male"
+
+
+def test_search_timeline(profile):
+    p = profile.model_copy(update={"actively_interviewing": True})
+    a = res(p, "What is your current job search timeline? Are there any deadlines or competing processes we should be "
+               "aware of?", "textarea")
+    assert "actively interviewing" in a.value
