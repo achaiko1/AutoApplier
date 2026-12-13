@@ -417,10 +417,10 @@ llm:
     enabled: true
     endpoint: http://127.0.0.1:11434
     model: gpt-oss:20b
-    num_ctx: 4096
+    num_ctx: 8192
     think: low
     keep_alive: 30m
-    tasks: [deep_match, classify, choose, legal, generate, cover_letter]   # fit_check: after llm-bench agrees
+    tasks: [classify, choose, legal, generate, cover_letter]   # fit_check / deep_match stay on Claude (llm-bench)
     when_cloud_limited: []   # e.g. [generate, choose]: keep applying on the local model while Claude resets
     fallback_to_cloud: true
     concurrency: 1           # raise only after llm-bench shows a gain (and OLLAMA_NUM_PARALLEL >= this)

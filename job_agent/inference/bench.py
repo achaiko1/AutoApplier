@@ -143,14 +143,14 @@ def run(jobs: int = 10, cloud: int = 4, sweep: str = "1,2,4", num_ctx: Optional[
         dp = lambda c: deep_prompt(_facts(prof, c), ctx.company, ctx.title, ctx.location,
                                    ctx.description[:2500 if c else 9000], [], None)
         res["deep"] = timed("deep_match", lambda: parse_deep(loc.call(dp, 1500, "medium", DEEP_SCHEMA, "deep_match")))
-        for label, opts in CHOICE_QUESTIONS[:2]:
-            timed("choose", lambda: loc.choose(Field("q", label, "radio", options=opts), ctx, prof))
+        res["choose"] = [timed("choose", lambda: loc.choose(Field("q", label, "radio", options=opts), ctx, prof))
+                         for label, opts in CHOICE_QUESTIONS[:2]]
         q = OPEN_QUESTIONS[j["id"] % len(OPEN_QUESTIONS)].format(company=ctx.company)
         res["answer"] = timed("generate", lambda: loc.generate(Field("q", q, "textarea"), ctx, prof))
     if picks:
         ctx = JobContext(picks[0]["company"], picks[0]["title"], picks[0]["location"] or "", "")
-        for label in CLASSIFY_LABELS:
-            timed("classify", lambda: loc.classify(Field("q", label, "text"), ctx, prof))
+        classified = {label: timed("classify", lambda: loc.classify(Field("q", label, "text"), ctx, prof))
+                      for label in CLASSIFY_LABELS}
         for label, opts in CHOICE_QUESTIONS[2:]:
             timed("choose", lambda: loc.choose(Field("q", label, "radio" if "many" in label else "checkbox_group",
                                                      options=opts), ctx, prof))
@@ -172,12 +172,15 @@ def run(jobs: int = 10, cloud: int = 4, sweep: str = "1,2,4", num_ctx: Optional[
             cd = parse_deep(cl.call(dp, 1500, "medium", DEEP_SCHEMA, "deep_match"))
             q = OPEN_QUESTIONS[j["id"] % len(OPEN_QUESTIONS)].format(company=ctx.company)
             ca = cl.generate(Field("q", q, "textarea"), ctx, prof)
+            cc = [cl.choose(Field("q", label, "radio", options=opts), ctx, prof) for label, opts in CHOICE_QUESTIONS[:2]]
             row = {"job": j["id"],
                    "apply_local": (lr.get("fit") or {}).get("apply"), "apply_cloud": (cf or {}).get("apply"),
                    "level_local": (lr.get("fit") or {}).get("level"), "level_cloud": (cf or {}).get("level"),
                    "fit_local": (lr.get("fit") or {}).get("fit"), "fit_cloud": (cf or {}).get("fit"),
                    "score_local": (lr.get("deep") or {}).get("score"), "score_cloud": (cd or {}).get("score"),
                    "answer_local": bool(lr.get("answer")), "answer_cloud": bool(ca),
+                   "choose_same": sum(a == b for a, b in zip(lr.get("choose") or [], cc) if b is not None),
+                   "choose_n": sum(b is not None for b in cc),
                    "cloud_answer_flagged": bool(ca and grounding.issue(ca, f"<candidate_facts>{_facts(prof)}</candidate_facts>"
                                                                        f"<job_posting>{ctx.company} {ctx.title} {ctx.description}</job_posting>"))}
             cmp_rows.append(row)
@@ -190,7 +193,15 @@ def run(jobs: int = 10, cloud: int = 4, sweep: str = "1,2,4", num_ctx: Optional[
             "match_score_mean_gap": round(statistics.mean(gaps), 1) if gaps else None,
             "match_score_max_gap": max(gaps) if gaps else None,
             "rows": cmp_rows}
+        if picks:
+            ctx0 = JobContext(picks[0]["company"], picks[0]["title"], picks[0]["location"] or "", "")
+            same = sum(cl.classify(Field("q", label, "text"), ctx0, prof) == classified.get(label) for label in CLASSIFY_LABELS)
+            report["vs_cloud"]["classify_agreement"] = round(same / len(CLASSIFY_LABELS), 2)
+        n_ch = sum(r["choose_n"] for r in cmp_rows)
+        report["vs_cloud"]["choose_agreement"] = round(sum(r["choose_same"] for r in cmp_rows) / n_ch, 2) if n_ch else None
         v = report["vs_cloud"]
+        out(f"  same multiple-choice pick: {v['choose_agreement']}, same field classification: "
+            f"{v.get('classify_agreement')}")
         out(f"  same apply decision: {v['apply_agreement']}, match score gap: mean {v['match_score_mean_gap']}, "
             f"max {v['match_score_max_gap']}")
         for r in cmp_rows:

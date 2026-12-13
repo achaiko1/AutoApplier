@@ -8,15 +8,15 @@ Claude, then ChatGPT through the Codex CLI, as the fallback. Everything goes thr
 
 | task | where | how often | size (tokens in → out) | runs on |
 |---|---|---|---|---|
-| `fit_check` | pipeline, before each application | once per application | ~2.5k → 150 | Claude until `llm-bench` shows the same apply decisions (first run: 2 of 4) |
-| `deep_match` | resume-match scoring after each scan | up to `match.per_cycle` (25) per scan | ~3k (compact) → 600 | local |
+| `fit_check` | pipeline, before each application | once per application | ~2.5k → 150 | Claude: same apply decision as Claude on only 6 of 10 jobs in `llm-bench` |
+| `deep_match` | resume-match scoring after each scan | up to `match.per_cycle` (25) per scan | ~3k (compact) → 600 | Claude: local scores averaged 18 points higher (max gap 42) |
 | `classify` | a form label no rule matched | per unfamiliar field | ~150 → 20 | local (the same answer is reused across jobs) |
 | `choose` | multiple-choice field no rule matched | per field | ~2k → 50 | local |
 | `legal` | eligibility question no rule matched | per field | ~300 → 50 | local (confirmed facts only) |
 | `generate` | open text questions | per field | ~2.5k → 300 | local, with the facts check below |
 | `cover_letter` | jobs that ask for one | per application | ~2.5k → 700 | local, with the facts check below |
-| `tailor` | resume rewording | per application | ~3k → up to 6k | Claude: the output alone needs more than a 4k context |
-| `insights` | after 5+ new 90+ matches | rarely | ~6k → 900 | Claude: the prompt doesn't fit a 4k context |
+| `tailor` | resume rewording | per application | ~3k → up to 6k | Claude: prompt plus output don't fit the context |
+| `insights` | after 5+ new 90+ matches | rarely | ~6k → 900 | Claude: rare, and needs the larger model's judgment |
 
 Already deterministic, no AI: the answer rules in `profile/answers.py`, saved answers, eligibility, title and
 location filters, quick match scoring, and the tailoring validator. The app makes no vision calls. CAPTCHAs
@@ -53,9 +53,9 @@ llm:
   local:
     enabled: true            # false = cloud only, exactly as before
     model: gpt-oss:20b
-    num_ctx: 4096
+    num_ctx: 8192
     think: low
-    tasks: [deep_match, classify, choose, legal, generate, cover_letter]
+    tasks: [classify, choose, legal, generate, cover_letter]
     when_cloud_limited: []   # e.g. [generate, choose]: keep applying locally while Claude's limit resets
     fallback_to_cloud: true
     concurrency: 1
