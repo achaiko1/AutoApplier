@@ -14,7 +14,7 @@ from typing import Callable, Optional
 from ..config import REPO_ROOT, data_dir
 from ..db import iso, parse_iso
 from ..models import utcnow
-from . import detect, errors, fixer, report
+from . import checkpoints, detect, errors, fixer, report
 
 log = logging.getLogger("job_agent.oncall")
 
@@ -83,6 +83,12 @@ class OnCall:
         if rep["did"]:
             db.log("oncall", "did: " + "; ".join(rep["did"])[:1500], "warning")
         db.set_state("oncall", rep)
+        try:
+            rep["checkpoint"] = self.versions(now)
+        except Exception as e:
+            log.exception("version checkpoint failed")
+            rep["checkpoint"] = f"failed: {e}"
+            db.set_state("oncall", rep)
         if oc.report_every_minutes > 0 and report.due(p, oc, now) and not self._reporting:
             self._reporting = True
             if self.sync_reports:
@@ -209,6 +215,44 @@ class OnCall:
                 "settings": {"live_mode": s.live_mode, "scan_interval_minutes": s.scan_interval_minutes,
                              "parallel_workers": s.rate_limits.parallel_workers, "llm_backend": s.llm.backend},
                 "recovery_already_tried": "restart browsers / rescan / release held jobs, every few minutes"}
+
+    # ------------------------------------------------------------ version checkpoints
+    def versions(self, now: datetime) -> Optional[str]:
+        """Every few hours: store each version's numbers; roll back if the running one is clearly worse."""
+        p, db = self.p, self.p.db
+        oc = p.settings.oncall
+        if oc.checkpoint_every_minutes <= 0 or not checkpoints.due(db, oc.checkpoint_every_minutes, now):
+            return None
+        head = self.head()
+        checkpoints.checkpoint(db, head, now)
+        h = fixer.history()
+        bad = tuple(e.get("bad") for e in h if e.get("action") == "rollback" and e.get("bad"))
+        reg = checkpoints.regression(db, head, oc, now, bad=bad)
+        if not reg:
+            return "checkpoint saved"
+        key = f"rollback:{reg['bad']}"
+        if not oc.rollback_enabled:
+            return self._tell_once(key, f"version {reg['bad'][:8]} applies worse than {reg['good'][:8]} "
+                                        f"({'; '.join(reg['reasons'])}). Automatic rollback is off, so this needs you.")
+        if any(e.get("key") == key for e in h):
+            return "rollback already tried for this version"
+        cut = now - timedelta(hours=24)
+        if sum(1 for e in h if e.get("action") == "rollback" and (parse_iso(e.get("at")) or cut) > cut) >= oc.max_rollbacks_per_day:
+            return self._tell_once(key, f"version {reg['bad'][:8]} applies worse than {reg['good'][:8]} "
+                                        f"({'; '.join(reg['reasons'])}), but a rollback already ran today: this needs you.")
+        if fixer.Lock().held() or fixer.active().get("status") in ("shipped", "deployed", "reverting"):
+            return "regression found; waiting for the current fix to finish"
+        reg["id"] = now.strftime("%Y%m%d-%H%M%S") + "-rollback"
+        path = fixer.oncall_dir() / "incidents" / f"{reg['id']}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(reg, indent=1, default=str), encoding="utf-8")
+        self.spawn(["rollback", str(path)])
+        fixer.notify(f"version {reg['bad'][:8]} applies worse than {reg['good'][:8]} ({'; '.join(reg['reasons'])}): "
+                     "rolling back to it and looking for the change that caused it", "error", db)
+        return "rolling back: " + "; ".join(reg["reasons"])
+
+    def head(self) -> str:
+        return fixer.git_head()
 
     # ------------------------------------------------------------ probation
     def probation(self, findings: list[detect.Finding], now: datetime) -> Optional[str]:

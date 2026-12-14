@@ -16,6 +16,7 @@ import sys
 from dataclasses import dataclass, field
 
 TRAILER = "On-call-Incident:"
+ROLLBACK_TRAILER = "Rollback-To:"
 
 # never changed by an unattended fix: the deploy path, CI, the on-call agent itself, dependencies
 PROTECTED = (".github/", "scripts/", "job_agent/oncall/", "pyproject.toml", "config/employer_policies.yaml",
@@ -135,6 +136,22 @@ def main(argv: list[str] | None = None) -> int:
     if TRAILER not in msg:
         bad.append(f"the commit message has no '{TRAILER}' line: not an on-call commit")
     mode = "revert" if msg.startswith("Revert ") else "fix"
+    rb = re.search(ROLLBACK_TRAILER + r"\s*([0-9a-f]{40})", msg)
+    if rb:  # back to an earlier version of main that applied better: the tree must be exactly that version
+        to = rb.group(1)
+        if subprocess.run(["git", "merge-base", "--is-ancestor", to, a.base]).returncode != 0:
+            bad.append(f"{to[:8]} is not an earlier version of main")
+        elif _git("diff", "--name-only", to, "HEAD", "--", ".", ":(exclude)docs/regressions").strip():
+            bad.append("a rollback must restore the earlier version exactly (only docs/regressions may differ)")
+        elif subprocess.run(["git", "cat-file", "-e", f"{to}:job_agent/oncall/guards.py"]).returncode != 0:
+            bad.append("rolling back that far would remove the on-call agent")
+        changed = parse_diff(_git("diff", "--no-color", f"{a.base}..HEAD", "--", "docs/regressions"))
+        if any(f.removed for f in changed):
+            bad.append("a rollback may only add regression write-ups")
+        for b in bad:
+            print("BLOCKED:", b)
+        print("ok: on-call rollback may ship" if not bad else "")
+        return 1 if bad else 0
     if mode == "revert":
         m = re.search(r"This reverts commit ([0-9a-f]{7,40})", msg)
         if not m or TRAILER not in _git("log", "-1", "--format=%B", m.group(1)):

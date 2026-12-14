@@ -149,6 +149,9 @@ def cmd_oncall(a) -> int:
             print("usage: python -m job_agent oncall fix data/oncall/incidents/<id>.json"); return 2
         res = fixer.run_fix(a.incident)
         print(json.dumps(res, indent=1, default=str)); return 0 if res.get("outcome") in ("shipped", "newer_version") else 1
+    if a.action == "rollback":
+        res = fixer.run_rollback(a.incident)
+        print(json.dumps(res, indent=1, default=str)); return 0 if res.get("outcome") == "rolled_back" else 1
     if a.action == "revert":
         res = fixer.run_revert(a.reason)
         print(json.dumps(res, indent=1, default=str)); return 0 if res.get("outcome") == "reverted" else 1
@@ -164,6 +167,13 @@ def cmd_oncall(a) -> int:
         for i in rep.get("issues", []):
             print(f"  - {i['issue']}" + ("  (likely code bug)" if i.get("likely_code_bug") else ""))
         print("full report:", rep["file"])
+        return 0
+    if a.action == "versions":  # each installed version's numbers (the * one is running)
+        from .oncall import checkpoints
+        print("Live applications by code version, last 3 days (success = sent / tries not stopped by a CAPTCHA):")
+        print(checkpoints.format_table(checkpoints.by_version(p.db, days=3), fixer.git_head()))
+        reg = checkpoints.regression(p.db, fixer.git_head(), p.settings.oncall)
+        print("\nregression: " + ("; ".join(reg["reasons"]) + f" (vs {reg['good'][:8]})" if reg else "none"))
         return 0
     if a.action == "check":  # what the detectors see right now; fixes nothing
         from .oncall import detect
@@ -460,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
     lv = sub.add_parser("live"); lv.add_argument("onoff", choices=["on", "off"])
     so = sub.add_parser("sources"); so.add_argument("--markdown", action="store_true")
     oc = sub.add_parser("oncall", help="on-call agent: status | check | doctor | fix INCIDENT | revert --reason R")
-    oc.add_argument("action", choices=["status", "check", "report", "doctor", "fix", "revert"])
+    oc.add_argument("action", choices=["status", "check", "report", "versions", "doctor", "fix", "revert", "rollback"])
     oc.add_argument("incident", nargs="?")
     oc.add_argument("--reason", default="reverted by hand")
     a = ap.parse_args(argv)

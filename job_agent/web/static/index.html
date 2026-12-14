@@ -297,7 +297,9 @@ async function loadStatus() {
     const fix = s.oncall.fix && s.oncall.fix.status ? `<div>Code fix: ${esc(s.oncall.fix.status)}${s.oncall.fix.summary ? " · " + esc(s.oncall.fix.summary) : ""}</div>` : "";
     const notice = s.oncall.notice ? `<div class="muted">Latest on-call note: ${esc(s.oncall.notice.message)}</div>` : "";
     $("oncallBody").innerHTML = (R.issues || []).map(i => `<div>• ${esc(i.issue)}${i.likely_code_bug ? " <span class='muted'>(looks like a code bug: on-call will fix it if it shows again)</span>" : ""}</div>`).join("")
-      + fix + notice + (s.oncall.history || []).slice(-12).map(h => `<span title="${esc(new Date(h.at).toLocaleString() + ': ' + h.headline)}" style="display:inline-block;width:10px;height:10px;border-radius:2px;margin:6px 2px 0 0;background:${{healthy: "#1a7f37", slowed: "#d4a72c", blocked: "#cf222e"}[h.status]}"></span>`).join("");
+      + fix + notice
+      + ((s.oncall.versions || []).length ? "<table style='margin-top:8px'><tr><th>version</th><th>since</th><th>tries</th><th>success</th><th>sent/h</th><th>errors</th><th>CAPTCHAs</th></tr>" + s.oncall.versions.slice().reverse().map(v => { const pc = x => x == null ? "–" : Math.round(100 * x) + "%"; return `<tr><td title="${esc(v.subject)}"><code>${esc(v.sha.slice(0, 8))}</code></td><td>${new Date(v.first_start).toLocaleString()}</td><td>${v.tries}</td><td>${pc(v.success_rate)}</td><td>${v.sent_per_hour ?? "–"}</td><td>${pc(v.error_rate)}</td><td>${pc(v.captcha_rate)}</td></tr>`; }).join("") + "</table>" : "")
+      + (s.oncall.history || []).slice(-12).map(h => `<span title="${esc(new Date(h.at).toLocaleString() + ': ' + h.headline)}" style="display:inline-block;width:10px;height:10px;border-radius:2px;margin:6px 2px 0 0;background:${{healthy: "#1a7f37", slowed: "#d4a72c", blocked: "#cf222e"}[h.status]}"></span>`).join("");
   }
   $("stats").innerHTML = items.map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join("");
   $("nextCycle").textContent = s.next_cycle_at ? " · next scan " + new Date(s.next_cycle_at).toLocaleTimeString() : "";

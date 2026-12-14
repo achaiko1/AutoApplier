@@ -37,6 +37,12 @@ class Scheduler:
         from .oncall import errors
         from .oncall.agent import OnCall
         errors.install()  # keeps recent tracebacks for the on-call agent
+        try:  # which code version runs from now on, for the version checkpoints
+            from .oncall import checkpoints, fixer
+            sha = fixer.git_head()
+            checkpoints.record_start(self.p.db, sha, fixer.git("log", "-1", "--format=%s")[1].strip() if sha else "")
+        except Exception:
+            log.exception("could not record the running version")
         self.oncall = OnCall(self)
         self._thread = threading.Thread(target=self.loop, name="job-agent-scheduler", daemon=True)
         self._thread.start()

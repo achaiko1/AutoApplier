@@ -443,3 +443,7 @@ oncall:
   report_ai: true
   report_model: sonnet
   notify_url: ""       # optional phone push: an ntfy topic URL only you know, e.g. https://ntfy.sh/<long-random-name>
+  # version checkpoints every 3 hours: success rate, sends/hour, errors (CAPTCHA rate shown, never used to decide)
+  # per installed version; a version clearly worse than the last good one is rolled back with a write-up
+  checkpoint_every_minutes: 180
+  rollback_enabled: true

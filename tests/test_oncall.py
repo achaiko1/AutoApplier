@@ -23,6 +23,7 @@ def _pipeline(profile, live=False, workers=2):
     s.live_mode = live
     s.rate_limits.parallel_workers = workers
     s.oncall.report_every_minutes = 0  # report tests turn it on and run it inline
+    s.oncall.checkpoint_every_minutes = 0  # version-checkpoint tests turn it on
     store.save_settings(s)
     p = Pipeline(store=store, db=DB())
     p.set_state("running")
@@ -578,3 +579,121 @@ def test_claude_reading_a_code_bug_twice_starts_a_fix(profile, monkeypatch):
     assert spawned and spawned[0][0] == "fix"
     inc = json.loads(Path(spawned[0][1]).read_text(encoding="utf-8"))
     assert inc["kind"] == "report_issue" and inc["diagnose"].startswith("SLOWED")
+
+
+# ---------------------------------------------------------------- version checkpoints
+
+def _tries(db, jid, start, n, sent=0, captcha=0, failed=0):
+    from job_agent.db import iso
+    k = 0
+    for status, reason, count in (("SUBMITTED_CONFIRMED", "", sent), ("BLOCKED", "CAPTCHA shown", captcha),
+                                  ("FAILED", "TypeError", failed), ("NEEDS_REVIEW", "question", n - sent - captcha - failed)):
+        for _ in range(count):
+            t = start + timedelta(minutes=2 * k)
+            k += 1
+            db.x("INSERT INTO attempts(job_id, mode, started_at, finished_at, status, reason) VALUES(?,?,?,?,?,?)",
+                 (jid, "live", iso(t), iso(t + timedelta(minutes=1)), status, reason))
+
+
+def _versions(p, now, good=(60, 30, 0, 2), bad=(60, 8, 0, 2)):
+    from job_agent.oncall import checkpoints
+    jid = _job(p.db, "Acme")
+    checkpoints.record_start(p.db, "a" * 40, "good version", now - timedelta(hours=10))
+    _tries(p.db, jid, now - timedelta(hours=10), *good)
+    checkpoints.record_start(p.db, "b" * 40, "new version", now - timedelta(hours=5))
+    _tries(p.db, jid, now - timedelta(hours=5), *bad)
+
+
+def test_version_numbers_and_regression(profile):
+    from job_agent.models import utcnow
+    from job_agent.oncall import checkpoints
+    p = _pipeline(profile, live=True)
+    now = utcnow()
+    _versions(p, now)
+    vs = checkpoints.by_version(p.db, now)
+    assert [v["sha"][0] for v in vs] == ["a", "b"]
+    assert vs[0]["success_rate"] == 0.5 and vs[1]["success_rate"] == round(8 / 60, 3) and vs[0]["hours"] == 5
+    reg = checkpoints.regression(p.db, "b" * 40, p.settings.oncall, now)
+    assert reg and reg["good"] == "a" * 40 and "success rate" in reg["reasons"][0]
+    assert checkpoints.regression(p.db, "b" * 40, p.settings.oncall, now, bad=("a" * 40,)) is None
+    cp = checkpoints.checkpoint(p.db, "b" * 40, now)
+    assert len(cp["versions"]) == 2 and "b" * 8 in checkpoints.format_table(vs, "b" * 40)
+
+
+def test_captchas_alone_never_trigger_a_rollback(profile):
+    """More CAPTCHAs on the new version (sites, not code) with the same success on the rest: no rollback."""
+    from job_agent.models import utcnow
+    from job_agent.oncall import checkpoints
+    p = _pipeline(profile, live=True)
+    now = utcnow()
+    _versions(p, now, good=(60, 30, 0, 0), bad=(60, 15, 30, 0))  # half the tries hit CAPTCHAs, 15 of 30 sent
+    assert checkpoints.regression(p.db, "b" * 40, p.settings.oncall, now) is None
+
+
+def test_more_errors_trigger_a_rollback_small_samples_do_not(profile):
+    from job_agent.oncall import checkpoints
+    base = {"success_rate": 0.5, "eligible": 60, "sent": 30, "error_rate": 0.05, "tries": 60, "errors": 3}
+    worse = {"success_rate": 0.45, "eligible": 60, "sent": 27, "error_rate": 0.3, "tries": 60, "errors": 18}
+    assert any("errors" in r for r in checkpoints.compare(worse, base))
+    small = {"success_rate": 0.2, "eligible": 5, "sent": 1, "error_rate": 0.2, "tries": 5, "errors": 1}
+    assert checkpoints.compare(small, base) == []  # too few tries to be sure
+
+
+def test_on_call_rolls_back_a_worse_version_once(profile, monkeypatch):
+    from job_agent.models import utcnow
+    from job_agent.oncall import fixer
+    from job_agent.oncall.agent import OnCall
+    p = _pipeline(profile, live=True)
+    s = p.store.settings(); s.oncall.checkpoint_every_minutes = 180; p.store.save_settings(s)
+    now = utcnow()
+    _versions(p, now)
+    spawned = []
+    oc = OnCall(FakeSched(p), spawn=spawned.append)
+    monkeypatch.setattr(oc, "head", lambda: "b" * 40)
+    assert oc.check(now)["checkpoint"].startswith("rolling back")
+    assert spawned[0][0] == "rollback"
+    reg = json.loads(Path(spawned[0][1]).read_text(encoding="utf-8"))
+    assert reg["good"] == "a" * 40 and reg["bad"] == "b" * 40
+    fixer.record({"action": "rollback", "key": "rollback:" + "b" * 40, "bad": "b" * 40, "outcome": "error"})
+    assert oc.check(now + timedelta(hours=4))["checkpoint"] == "rollback already tried for this version"
+    assert len(spawned) == 1
+
+
+def test_rollback_restores_the_better_version_with_a_write_up(scratch, data_dir):
+    from job_agent.oncall import fixer
+    local = scratch["local"]
+    (local / "job_agent" / "oncall").mkdir(parents=True)
+    for f in ("checkpoints.py", "guards.py"):
+        (local / "job_agent" / "oncall" / f).write_text("# stand-in\n")
+    _g(local, "add", "-A"); _g(local, "commit", "-qm", "on-call exists")
+    good = _g(local, "rev-parse", "HEAD")
+    (local / "calc.py").write_text("def parse(x):\n    return x.lower().strip()\n")
+    (local / "extra.py").write_text("X = 1\n")
+    _g(local, "add", "-A"); _g(local, "commit", "-qm", "faster parsing")
+    bad = _g(local, "rev-parse", "HEAD")
+    _g(local, "push", "-q", "origin", "main")
+    reg = {"id": "20261214-1-rollback", "good": good, "bad": bad, "reasons": ["success rate 13% vs 50%"],
+           "base": {"sha": good, "hours": 5, "tries": 60, "sent": 30, "success_rate": 0.5, "sent_per_hour": 6,
+                    "error_rate": 0.03, "captcha_rate": 0.03},
+           "new": {"sha": bad, "hours": 5, "tries": 60, "sent": 8, "success_rate": 0.13, "sent_per_hour": 1.6,
+                   "error_rate": 0.03, "captcha_rate": 0.03}}
+    path = data_dir / "reg.json"
+    path.write_text(json.dumps(reg))
+
+    def ci(sha, minutes):
+        _g(local, "push", "-q", "origin", f"{sha}:refs/heads/main")
+        return True
+    pm = lambda reg, cwd, model: {"title": "Parsing change broke form answers", "suspect_commits": [bad],
+                                   "cause": "strip() dropped required text", "lesson": "test parsing with real answers",
+                                   "confidence": "medium"}
+    res = fixer.run_rollback(path, wait=ci, update=lambda: None, postmortem=pm)
+    assert res["outcome"] == "rolled_back", res
+    _g(local, "fetch", "-q", "origin"); _g(local, "checkout", "-q", "--detach", "origin/main")
+    assert (local / "calc.py").read_text() == "def parse(x):\n    return x.lower()\n" and not (local / "extra.py").exists()
+    doc = (local / "docs" / "regressions" / "20261214-1-rollback.md").read_text()
+    assert "Parsing change broke" in doc and "**Lesson:** test parsing" in doc and "13%" in doc
+    assert "strip() dropped" in fixer.past_lessons(local) or "test parsing" in fixer.past_lessons(local)
+    guards = str(Path(__file__).resolve().parents[1] / "job_agent" / "oncall" / "guards.py")
+    check = subprocess.run([sys.executable, guards, "--base", "HEAD~1"], cwd=local, capture_output=True, text=True)
+    assert check.returncode == 0, check.stdout
+    assert "rolled back" in __import__("job_agent.db", fromlist=["DB"]).DB().get_state("oncall_notice")["message"]

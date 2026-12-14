@@ -149,6 +149,17 @@ code bug in two reports in a row goes to the fixer below, like any other blockag
   ntfy app and subscribe to it). Only the one-line headline is sent;
 - `data\oncall\reports\` keeps a week of full reports; `python -m job_agent oncall report` makes one now.
 
+**Version checkpoints.** Each time the agent starts, the code version it runs is recorded. Every 3 hours
+(`checkpoint_every_minutes`) a checkpoint stores each recent version's own live numbers: success rate (sent /
+tries not stopped by a CAPTCHA), sends per hour, error rate, and the CAPTCHA rate for information. When the
+running version has 40+ tries over 3+ hours and is clearly worse than the previous version with enough data
+(success down by a quarter and 8+ points, or errors up 10+ points, both statistically clear), the on-call agent
+rolls the code back to that version through the same CI path. Claude Code writes up which change most likely
+caused it in `docs/regressions/`. Those lessons are shown to every later fix, so the same mistake is not
+repeated. CAPTCHA rates never decide a rollback. Limits: 1 rollback a day, once per version, never to a version
+from before the checkpoints existed. See them with `python -m job_agent oncall versions` or on the On-call card.
+Turn it off with `rollback_enabled: false`.
+
 **Escalation.** A blockage that is probably in the code (an exception, sites resting because applications
 there fail rather than CAPTCHAs, a hang) and is still there after the on-the-spot fixes (2 to 4 checks)
 goes to Claude Code (`oncall.model`, default opus, on your subscription). It runs in its own process, in a

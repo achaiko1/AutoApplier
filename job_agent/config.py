@@ -280,6 +280,12 @@ class OncallSettings(BaseModel):
     report_model: str = "sonnet"
     notify_url: str = ""  # optional phone push: an ntfy topic URL you own, e.g. https://ntfy.sh/<long-random-name>
     notify_every_report: bool = False  # false: notify only when things get worse, a new problem appears or it recovers
+    # version checkpoints: each installed version's success rate, sends/hour, errors (and CAPTCHAs, shown only)
+    checkpoint_every_minutes: int = 180
+    rollback_enabled: bool = True  # put the code back to the last version that applied clearly better
+    rollback_min_tries: int = 40  # live tries each version needs before it is compared
+    rollback_min_hours: float = 3
+    max_rollbacks_per_day: int = 1
 
 
 class Settings(BaseModel):
