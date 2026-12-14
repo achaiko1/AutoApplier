@@ -20,7 +20,7 @@ from ..models import RawJob
 from .base import Source, log, parse_ats_url, register
 from .feeds import _attach_ats
 
-_REGISTRY_ATS = ("greenhouse", "lever", "ashby", "smartrecruiters")  # boards the registry can scan by slug
+_REGISTRY_ATS = ("greenhouse", "lever", "ashby", "smartrecruiters", "workday")  # boards the registry can scan by slug
 _US_HINT = re.compile(r"united states|\busa?\b|\bu\.s\.|americas|north america|anywhere|worldwide|remote", re.I)
 _LOC_ALIASES = {"nyc": "New York, NY", "sf": "San Francisco, CA", "la": "Los Angeles, CA", "dc": "Washington, DC"}
 _PREFERRED = re.compile(r"new york|\bnyc\b|manhattan|brooklyn|jersey|hoboken|\bnj\b|remote", re.I)

@@ -98,9 +98,12 @@ class VerificationSettings(BaseModel):
     wait_after_submit_seconds: float = 15  # let an invisible check clear before calling it blocked
     retry_after_hours: float = 6  # risk-based checks often don't come back on a later try
     max_tries: int = 2  # a check that shows twice on a form nearly always shows again
+    # a job on a site that often shows checks moves to another of the same employer's forms when it has one
+    # (an older Greenhouse board, a Workday site, another listing's link); the check itself is never touched
+    reroute: bool = True
     per_ats_concurrent: int = 2  # bursts on one ATS make checks more likely
     # sites that rarely show checks and host each company separately can take more browsers
-    per_ats_overrides: dict[str, int] = Field(default_factory=lambda: {"greenhouse": 4, "workday": 4,
+    per_ats_overrides: dict[str, int] = Field(default_factory=lambda: {"greenhouse": 4, "workday": 8,
                                                                        "ashby": 1, "lever": 1})
 
 

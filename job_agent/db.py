@@ -118,6 +118,11 @@ SCHEMA = [
     CREATE TABLE IF NOT EXISTS claims (key TEXT PRIMARY KEY, job_id INTEGER NOT NULL, owner TEXT, at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_claims_job ON claims(job_id);
     """,
+    # v8: the site each attempt ran on (a job can move to another of the employer's forms)
+    """
+    ALTER TABLE attempts ADD COLUMN ats TEXT;
+    UPDATE attempts SET ats=(SELECT ats FROM jobs WHERE jobs.id=attempts.job_id);
+    """,
 ]
 
 
@@ -344,8 +349,8 @@ class DB:
 
     # ------------------------------------------------------------ attempts
     def start_attempt(self, job_id: int, mode: str) -> int:
-        aid = self.x("INSERT INTO attempts(job_id,mode,started_at,status) VALUES(?,?,?,?)",
-                     (job_id, mode, iso(utcnow()), JobStatus.IN_PROGRESS.value))
+        aid = self.x("INSERT INTO attempts(job_id,mode,started_at,status,ats) VALUES(?,?,?,?,"
+                     "(SELECT ats FROM jobs WHERE id=?))", (job_id, mode, iso(utcnow()), JobStatus.IN_PROGRESS.value, job_id))
         self.x("UPDATE jobs SET attempts=attempts+1, status=?, updated_at=? WHERE id=?",
                (JobStatus.IN_PROGRESS.value, iso(utcnow()), job_id))
         return aid

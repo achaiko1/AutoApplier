@@ -307,6 +307,10 @@ class Workday(_BoardSource):
         api = f"{host}/wday/cxs/{tenant}/{site}"
         max_age = int(self.options.get("max_age_days", getattr(self.ctx, "max_age_days", 365) or 365))
         seen: set[str] = set()
+        # a posting read in full in the last 20 hours is not read again: with 300+ career sites, re-reading
+        # every posting each scan would make one scan take longer than the time between scans
+        fresh = self._detail_seen()
+        now_ts = datetime.now(timezone.utc).timestamp()
         for q in self.options.get("queries", ["software engineer", "software developer", "engineer"]):
             for page in range(int(self.options.get("max_pages", 5))):
                 data = self.ctx.http.post_json(f"{api}/jobs", {"appliedFacets": {}, "limit": 20, "offset": page * 20,
@@ -325,8 +329,11 @@ class Workday(_BoardSource):
                         continue
                     if not self.ctx.title_filter(title):
                         continue
+                    if now_ts - fresh.get(f"{slug}{path}", 0) < 20 * 3600:
+                        continue
                     try:
                         d = self.ctx.http.get_json(f"{api}{path}").get("jobPostingInfo", {})
+                        fresh[f"{slug}{path}"] = now_ts
                     except RateLimited:
                         raise
                     except Exception as e:
@@ -349,3 +356,27 @@ class Workday(_BoardSource):
                     )
                 if len(posts) < 20 or stale >= 15:  # results are newest first
                     break
+
+    def fetch(self) -> Iterator[RawJob]:
+        try:
+            yield from super().fetch()
+        finally:
+            self._detail_save()
+
+    def _detail_seen(self) -> dict:
+        if getattr(self, "_seen", None) is None:
+            try:
+                self._seen = dict(usage.get_value("workday_detail_seen", {}) or {})
+            except Exception:
+                self._seen = {}
+        return self._seen
+
+    def _detail_save(self) -> None:
+        fresh = getattr(self, "_seen", None)
+        if not fresh:
+            return
+        cut = datetime.now(timezone.utc).timestamp() - 3 * 86400
+        try:
+            usage.set_value("workday_detail_seen", {k: v for k, v in fresh.items() if v >= cut})
+        except Exception:
+            pass

@@ -68,11 +68,44 @@ class Resolver:
                 d = self.http.get_json(f"https://api.ashbyhq.com/posting-api/job-board/{slug}")
                 jobs = [{"id": j["id"], "title": j["title"], "location": j.get("location", ""),
                          "url": j.get("applyUrl") or j.get("jobUrl")} for j in d.get("jobs", [])]
+            elif ats == "workday":
+                jobs = self._workday_jobs(slug, "software")
         except Exception as e:
             log.debug("board %s/%s unavailable: %s", ats, slug, e)
             jobs = []
         self._boards[key] = jobs
         return jobs
+
+    def _workday_jobs(self, slug: str, text: str) -> list[dict]:
+        """Postings on an employer's Workday career site that match a search (the site's own JSON)."""
+        tenant, wd, site = slug.split("/", 2)
+        host = f"https://{tenant}.{wd}.myworkdayjobs.com"
+        d = self.http.post_json(f"{host}/wday/cxs/{tenant}/{site}/jobs",
+                                {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": text}, retries=1)
+        out = []
+        for j in d.get("jobPostings", []) or []:
+            path = j.get("externalPath") or ""
+            if path:
+                out.append({"id": path.rsplit("_", 1)[-1], "title": j.get("title") or "",
+                            "location": j.get("locationsText") or "", "url": f"{host}/{site}{path}"})
+        return out
+
+    def find_title(self, ats: str, slug: str, title: str) -> Optional[tuple[str, str, str, str]]:
+        """The same role on one employer board: (ats, slug, job_id, apply_url) or None. Workday sites are
+        searched by the title itself (their lists are too long to read whole)."""
+        if ats == "workday":
+            key = (ats, f"{slug.lower()}|{norm_text(title)}")
+            if key not in self._boards:
+                try:
+                    self._boards[key] = self._workday_jobs(slug, title)
+                except Exception as e:
+                    log.debug("workday %s search failed: %s", slug, e)
+                    self._boards[key] = []
+            best = max(self._boards[key], key=lambda j: title_similarity(title, j["title"]), default=None)
+            if best and (norm_text(best["title"]) == norm_text(title) or title_similarity(title, best["title"]) >= 0.75):
+                return ats, slug, best["id"], best["url"]
+            return None
+        return self._match(ats, slug, title)
 
     def _match(self, ats: str, slug: str, title: str) -> Optional[tuple[str, str, str, str]]:
         best, best_s = None, 0.0

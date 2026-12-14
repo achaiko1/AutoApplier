@@ -46,6 +46,15 @@ def form_url(r) -> str:
     return url
 
 
+def submit_host(r) -> str:
+    """The site that receives a submission, for the pause between two submissions to one site. Greenhouse,
+    Lever and Ashby host every employer on one site; each employer's Workday career site is its own host."""
+    ats = r["ats"] or ""
+    if ats == "workday" and r["ats_company"]:
+        return "workday:" + str(r["ats_company"]).split("/", 1)[0].lower()
+    return ats
+
+
 # bump when qualification logic changes, so queued jobs are re-checked after an update
 RULES_VERSION = 9
 
@@ -148,6 +157,8 @@ class Pipeline:
         self.db = db or DB()
         self.http = Http(rps_per_host=self.settings.rate_limits.discovery_requests_per_second)
         self.resolver = Resolver(self.http, self.store)
+        from .reroute import Rerouter
+        self.rerouter = Rerouter(self.db, self.store, self.resolver, SUBMITTABLE)
 
     @property
     def settings(self) -> Settings:
@@ -397,13 +408,12 @@ class Pipeline:
                    GROUP BY lower(trim(company)) HAVING count(*) >= ?)""" + gate + (
                 " AND COALESCE(ats,'') NOT IN (" + ",".join("?" * len(skip_ats)) + ")" if skip_ats else "") + """ ORDER BY
                CASE WHEN COALESCE(attempts, 0) > 0 THEN 1 ELSE 0 END,""" + tier_case(m.tiers) + """,
+               """ + self._clean_send_case() + """,
                CASE WHEN posted_at IS NULL THEN 2
                     WHEN posted_at >= ? THEN 0 WHEN posted_at >= ? THEN 1 WHEN posted_at >= ? THEN 2 ELSE 3 END,
-               """ + self._low_completion_case() + """,
                CASE WHEN COALESCE(json_extract(score_detail,'$.components.min_years'), 0) < 1 THEN 0
                     WHEN json_extract(score_detail,'$.components.min_years') <= 2 THEN 1 ELSE 2 END,
                COALESCE(json_extract(score_detail,'$.area_rank'), geo_priority * 10, 99),
-               """ + self._challenge_case() + """,
                COALESCE(match_score, 0) DESC, score DESC LIMIT ?""",
             (iso(utcnow()), iso(utcnow() - timedelta(hours=24)), int(s.rate_limits.per_company_daily or 10 ** 6), int(s.rate_limits.per_company_total or 10 ** 6),
              iso(utcnow() - timedelta(days=self._cooldown()[1])), self._cooldown()[0],
@@ -446,6 +456,20 @@ class Pipeline:
         tries = int(job["attempts"] or 0) + 1
         v = self.settings.verification
         why = reason or ""
+        if (status == JobStatus.BLOCKED and re.search(r"captcha|bot check", why, re.I)
+                and getattr(v, "reroute", True)):
+            # the employer may take the same application on another of its forms: send it there next
+            from .reroute import preference
+            try:
+                cur = self.db.job(job["id"]) or job
+                to = self.rerouter.try_job(cur, preference(self._rates(), SUBMITTABLE),
+                                           f"{job['ats']} showed a bot check")
+            except Exception as e:
+                log.warning("looking for another form failed: %s", e)
+                to = None
+            if to:
+                return JobStatus.QUALIFIED, {"not_before": None, "attempts": 0,
+                                             "blocker": f"{job['ats']} showed a bot check; sending through {to} instead"}
         if (status == JobStatus.BLOCKED and re.search(r"captcha|bot check", why, re.I) and tries < v.max_tries
                 and (job["ats"] or "") not in self._heavy_cached()):  # a site that nearly always checks: no retry
             return JobStatus.QUALIFIED, {"not_before": iso(utcnow() + timedelta(hours=v.retry_after_hours)),
@@ -485,7 +509,7 @@ class Pipeline:
         out = set()
         # each job's FIRST try only: re-tries of jobs that were already blocked once would make a site look
         # walled when fresh applications go through
-        for r in self.db.q("SELECT COALESCE(j.ats,'') ats, count(*) n, sum(a.status='BLOCKED' AND "
+        for r in self.db.q("SELECT COALESCE(a.ats,j.ats,'') ats, count(*) n, sum(a.status='BLOCKED' AND "
                            "(a.reason LIKE '%CAPTCHA%' OR a.reason LIKE '%bot check%')) b FROM attempts a "
                            "JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' AND a.started_at>=? AND "
                            "a.id=(SELECT min(id) FROM attempts WHERE job_id=a.job_id AND mode='live') GROUP BY 1",
@@ -594,40 +618,46 @@ class Pipeline:
             # a site that almost never does gets one every few hours. Bot checks are never solved: those jobs skip.
             tries, sent = self.db.one(
                 "SELECT count(*), sum(CASE WHEN a.status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') THEN 1 ELSE 0 END) "
-                "FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' AND COALESCE(j.ats,'')=? AND a.started_at>=?",
+                "FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' AND COALESCE(a.ats,j.ats,'')=? AND a.started_at>=?",
                 (ats, iso(utcnow() - timedelta(days=3))))
             hours = 0.5 if tries and (sent or 0) / tries >= 0.25 else probe_hours
             since = iso(utcnow() - timedelta(hours=hours))
             recent = self.db.one("SELECT count(*) FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' "
-                                 "AND COALESCE(j.ats,'')=? AND a.started_at>=?", (ats, since))[0]
+                                 "AND COALESCE(a.ats,j.ats,'')=? AND a.started_at>=?", (ats, since))[0]
             if recent:
                 out.add(ats)
         return out
 
-    def _challenge_case(self) -> str:
-        """Within the same location tier, sites that rarely show a bot check go first (measured over the last
-        3 days of live tries), so most of the volume goes where applications get through."""
-        now = time.time()
-        c = getattr(self, "_challenge_cache", None)
-        if not c or now - c[0] > 900:
-            ranks: dict[str, int] = {}
+    def _rates(self) -> dict:
+        """Measured clean-send rates per site (cached for 5 minutes)."""
+        from .reroute import clean_send_rates
+        c = getattr(self, "_rates_cache", None)
+        if not c or time.time() - c[0] > 300:
             try:
-                for r in self.db.q("SELECT COALESCE(j.ats,'') ats, count(*) n, sum(CASE WHEN lower(a.reason) LIKE '%captcha%' "
-                                   "OR lower(a.reason) LIKE '%bot check%' THEN 1 ELSE 0 END) b FROM attempts a JOIN jobs j "
-                                   "ON j.id=a.job_id WHERE a.mode='live' AND a.started_at>=? GROUP BY 1",
-                                   (iso(utcnow() - timedelta(days=3)),)):
-                    if r["ats"] and r["n"] >= 5:
-                        rate = (r["b"] or 0) / r["n"]
-                        ranks[r["ats"]] = 0 if rate < 0.1 else (1 if rate < 0.4 else 2)
-            except Exception:
-                pass
-            c = (now, ranks)
-            self._challenge_cache = c
-        ranks = c[1]
-        if not ranks:
-            return "NULL"  # (a bare 0 would read as a column number)
-        whens = " ".join(f"WHEN '{a}' THEN {v}" for a, v in ranks.items() if re.fullmatch(r"[a-z0-9_]+", a))
-        return f"CASE COALESCE(ats,'') {whens} ELSE 1 END" if whens else "NULL"
+                c = (time.time(), clean_send_rates(self.db))
+            except Exception as e:
+                log.warning("clean-send rates failed: %s", e)
+                c = (time.time(), {})
+            self._rates_cache = c
+        return c[1]
+
+    def _clean_send_case(self) -> str:
+        """Within a match tier, jobs on the sites most likely to take an application cleanly go first: the
+        measured share of live tries that went through without a bot check over the last 3 days (Greenhouse,
+        Workday, then Lever, Ashby until there is data). Freshness, years and area order the rest."""
+        from .reroute import preference
+        order = preference(self._rates(), SUBMITTABLE)
+        whens = " ".join(f"WHEN '{a}' THEN {i}" for i, a in enumerate(order) if re.fullmatch(r"[a-z0-9_]+", a))
+        return f"CASE COALESCE(ats,'') {whens} ELSE {len(order)} END" if whens else "COALESCE(NULL, 0)"
+
+    def reroute_walled(self, limit: int = 60, budget_s: float = 120.0) -> dict:
+        """Move queued jobs (and jobs a bot check stopped) off sites that often show bot checks, onto
+        another of the same employer's forms when it has one. See reroute.py."""
+        from .reroute import preference, walled
+        if not getattr(self.settings.verification, "reroute", True):
+            return {"off": True}
+        rates = self._rates()
+        return self.rerouter.sweep(walled(rates), preference(rates, SUBMITTABLE), limit=limit, budget_s=budget_s)
 
     def _heavy_cached(self) -> set[str]:
         now = time.time()
@@ -645,7 +675,7 @@ class Pipeline:
         What one browser ran into is shared with all of them: those sites rest, and every browser works on
         other sites meanwhile."""
         out = set()
-        rows = self.db.q("SELECT COALESCE(j.ats,'') ats, a.status, a.reason FROM attempts a JOIN jobs j ON j.id=a.job_id "
+        rows = self.db.q("SELECT COALESCE(a.ats,j.ats,'') ats, a.status, a.reason FROM attempts a JOIN jobs j ON j.id=a.job_id "
                          "WHERE a.mode='live' AND a.finished_at IS NOT NULL AND a.started_at>=? ORDER BY a.id DESC",
                          (iso(utcnow() - timedelta(minutes=minutes)),))
         last: dict[str, list[bool]] = {}
@@ -658,7 +688,7 @@ class Pipeline:
                 out.add(ats)
         # a site that is erroring for everyone right now (timeouts, crashes): 5 of its last 6 tries in 20 minutes
         broke: dict[str, list[bool]] = {}
-        for r in self.db.q("SELECT COALESCE(j.ats,'') ats, a.status FROM attempts a JOIN jobs j ON j.id=a.job_id "
+        for r in self.db.q("SELECT COALESCE(a.ats,j.ats,'') ats, a.status FROM attempts a JOIN jobs j ON j.id=a.job_id "
                            "WHERE a.mode='live' AND a.finished_at IS NOT NULL AND a.started_at>=? ORDER BY a.id DESC",
                            (iso(utcnow() - timedelta(minutes=20)),)):
             seen = broke.setdefault(r["ats"], [])
@@ -668,19 +698,6 @@ class Pipeline:
             if ats and len(hits) >= 5 and sum(hits) >= 5:
                 out.add(ats)
         return out
-
-    def _low_completion_case(self) -> str:
-        """1 for platforms where most recent tries ended blocked or unanswered (measured, last 14 days),
-        so channels that finish on their own go first; 0 otherwise."""
-        low = []
-        for r in self.db.q("SELECT COALESCE(j.ats,'') ats, count(*) n, sum(a.status='SUBMITTED_CONFIRMED') sent "
-                           "FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' AND a.finished_at IS NOT NULL "
-                           "AND a.started_at>=? GROUP BY 1", (iso(utcnow() - timedelta(days=14)),)):
-            if r["n"] >= 5 and (r["sent"] or 0) / r["n"] < 0.3 and re.fullmatch(r"[a-z_]+", r["ats"] or ""):
-                low.append(r["ats"])
-        if not low:
-            return "COALESCE(NULL, 0)"  # an expression: a bare number would mean "sort by column N"
-        return "CASE WHEN COALESCE(ats,'') IN (" + ",".join(f"'{a}'" for a in low) + ") THEN 1 ELSE 0 END"
 
     def _tz_offset(self) -> float:
         from zoneinfo import ZoneInfo
@@ -780,7 +797,7 @@ class Pipeline:
                         self.db.update_job(r["id"], status=JobStatus.SKIPPED.value,
                                            blocker=f"{r['company']} allows {cap} applications a year; already used")
                         return "next"
-                host = r["ats"] or ""
+                host = submit_host(r)
                 with lock:
                     wait = last_host.get(host, 0) + s.rate_limits.per_host_min_seconds - time.time()
                 if wait > 0:
@@ -880,7 +897,7 @@ class Pipeline:
                     if n:
                         self.db.log("apply", f"{r['ats']} is letting applications through again: re-queued {n}")
                 with lock:
-                    last_host[r["ats"] or ""] = time.time()
+                    last_host[submit_host(r)] = time.time()
                     self.db.set_state("last_submit_by_host", dict(last_host))
             upd.update(routed)
             if fit is not None:
@@ -1271,7 +1288,7 @@ class Pipeline:
         """Measured results for the last `hours`: sends per hour, bot-check rate per ATS, AI calls per send."""
         since = iso(utcnow() - timedelta(hours=hours))
         by_ats: dict = {}
-        for r in self.db.q("SELECT COALESCE(j.ats,'other') ats, a.status, a.reason FROM attempts a JOIN jobs j ON "
+        for r in self.db.q("SELECT COALESCE(a.ats,j.ats,'other') ats, a.status, a.reason FROM attempts a JOIN jobs j ON "
                            "j.id=a.job_id WHERE a.started_at>=? AND a.mode='live' AND a.finished_at IS NOT NULL", (since,)):
             e = by_ats.setdefault(r["ats"], {"tries": 0, "sent": 0, "bot_check": 0, "needs_you": 0})
             e["tries"] += 1
@@ -1759,6 +1776,10 @@ class Pipeline:
         except Exception as e:
             log.exception("discovery failed")
             out["discover_error"] = str(e)[:200]
+        try:
+            out["reroute"] = self.reroute_walled()
+        except Exception as e:
+            log.warning("looking for other forms failed: %s", e)
         try:
             out["match"] = self.match_jobs()
         except Exception as e:

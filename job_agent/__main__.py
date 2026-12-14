@@ -293,7 +293,9 @@ def cmd_diagnose() -> None:
     print("\n== Last 24 hours ==")
     since = (now - dt.timedelta(hours=24)).isoformat()
     tot = {"tries": 0, "sent": 0, "bot": 0}
-    for r in c.execute("SELECT COALESCE(j.ats,'other') ats, count(*) n, sum(a.status='SUBMITTED_CONFIRMED') sent, "
+    site = ("COALESCE(a.ats,j.ats,'other')" if any(x[1] == "ats" for x in c.execute("PRAGMA table_info(attempts)"))
+            else "COALESCE(j.ats,'other')")  # a database the agent has not updated yet
+    for r in c.execute("SELECT " + site + " ats, count(*) n, sum(a.status='SUBMITTED_CONFIRMED') sent, "
                        "sum(a.status='BLOCKED' AND (a.reason LIKE '%CAPTCHA%' OR a.reason LIKE '%bot check%')) bot, "
                        "sum(a.status='NEEDS_REVIEW') rev FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE "
                        "a.started_at>=? AND a.finished_at IS NOT NULL GROUP BY 1 ORDER BY n DESC", (since,)):
