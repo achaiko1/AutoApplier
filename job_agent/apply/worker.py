@@ -451,7 +451,7 @@ class BrowserWorker:
                     return ApplyResult(JobStatus.NEEDS_REVIEW, f"could not fill '{f.label[:80]}'",
                                        questions=[{"label": f.label, "reason": "widget not fillable", "required": True}],
                                        screenshot=shot)
-                filled.append({"label": f.label[:120], "value": "[redacted]" if ans.sensitive else str(ans.value)[:200],
+                filled.append({"label": f.label[:120], "value": "[redacted]" if ans.sensitive else str(ans.value)[:4000],
                                "source": ans.source})
                 if ans.source == "generated" and re.search(r"cover", f.label, re.I):
                     cover_generated = True
@@ -469,7 +469,7 @@ class BrowserWorker:
                                        "required": f.required, "key": f.key})
                 elif res.value is not None:
                     self._fill(page, f, res.value)
-                    filled.append({"label": f.label[:120], "value": "[redacted]" if res.sensitive else str(res.value)[:200],
+                    filled.append({"label": f.label[:120], "value": "[redacted]" if res.sensitive else str(res.value)[:4000],
                                    "source": res.source})
             if self.handoff:
                 return self._handoff_wait(page, prof, filled, unresolved)
