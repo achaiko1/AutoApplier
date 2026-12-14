@@ -60,9 +60,13 @@ def score(text: str, question: str, resume_text: str, posting: str = "", max_wor
                 r"i have no |unfortunately|while i (have not|haven.t))", t):
         s -= 20
         issues.append("opens with what the candidate has not done: lead with the closest real example")
-    if len(re.findall(r"(?i)\b(have not|haven.t|has not|hasn.t|no one|not been|did not|didn.t)\b", t)) >= 3:
-        s -= 10
-        issues.append("repeats the gap: mention it once, briefly")
+    disc = re.findall(r"(?i)\b(i have not|i haven.t|has not been|hasn.t been|no one|not (yet )?been (used|measured|"
+                      r"deployed)|personal project|did not (build|track|measure)|didn.t (build|track|measure)|so far "
+                      r"only|unfortunately|to be (honest|transparent)|i should note|admittedly)\b", t)
+    if disc and kind == "answer":
+        s -= min(30, 12 * len(disc))
+        issues.append("volunteers disclaimers about what the candidate hasn't done: pitch the real work and its "
+                      "result instead")
     bz = buzzwords(t)
     if bz:
         s -= min(30, 8 * len(bz))

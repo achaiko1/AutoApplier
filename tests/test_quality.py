@@ -113,3 +113,9 @@ def test_answer_that_opens_with_a_gap_is_rewritten():
             "is a Python ingestion service at ExampleCo using PostgreSQL and Redis; it has not been used by a team.")
     q = score(weak, "Describe something you built that changed how someone else worked.", RESUME)
     assert q.score < 75 and any("opens with" in i for i in q.issues)
+
+
+def test_disclaimers_are_marked_down():
+    q = score("At ExampleCo I built a Python ingestion service on PostgreSQL and Redis that cut report latency by 40%. "
+              "It was a personal project and no one used it.", "Describe something you built.", RESUME)
+    assert any("disclaimers" in i for i in q.issues)
