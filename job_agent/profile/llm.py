@@ -147,6 +147,8 @@ def _facts(p: Profile, compact: bool = False) -> str:
             "needs_sponsorship": p.sponsorship_now, "languages": p.languages, "high_school": p.high_school,
         }.items() if v not in (None, "", [])},
         "about_me": p.about_me,
+        # true events in the candidate's own words: usable facts for written answers
+        "stories": p.stories,
         # the candidate's own answers to earlier questions: reuse and adapt them to new wordings
         "candidate_answers": dict(answers),
     }, ensure_ascii=False, separators=(",", ":") if compact else None)
@@ -580,8 +582,12 @@ class LLM:
             if fld.type == "number":
                 limit += " Digits only."
         ex = self._examples("generate", fld.label)
+        voice = ("<candidate_voice>" + "\n---\n".join(p.voice_samples[:6]) + "</candidate_voice>\nThese are answers the "
+                 "candidate wrote themselves. Match their voice: plain, direct, modest but confident, simple sentences, "
+                 "a fast learner who builds things. Fix their typos and grammar; never copy their sentences.\n"
+                 ) if p.voice_samples else ""
         prompt = lambda c: (f"<candidate_facts>{_facts(p, c)}</candidate_facts>\n" + _posting(ctx, 8000, c) +
-                  (ex if c else "") +
+                  (ex if c else "") + voice +
                   f"Answer this application question for the candidate: \"{fld.label}\".{limit} "
                   "Open-ended questions (why this company or role, interests, a project, a challenge, strengths, "
                   "what you want to learn, anything else to share) always get an answer built from the resume and the "
@@ -673,7 +679,7 @@ class LLM:
         A draft that still cites numbers the resume doesn't have is dropped (the question goes to review)."""
         from .quality import score
         resume = (p.resume_text or "") + " " + json.dumps([e.model_dump() for e in p.experience]) + " " + \
-            json.dumps(p.projects) + " " + (p.about_me or "")
+            json.dumps(p.projects) + " " + (p.about_me or "") + " " + " ".join(p.stories)
         q = score(text, question, resume, ctx.description or "", max_words, kind)
         best, best_q = text, q
         from .quality import disclaimers as _disc

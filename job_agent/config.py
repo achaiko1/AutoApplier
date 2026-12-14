@@ -9,6 +9,7 @@ from the dashboard or by hand. Nothing user-specific is hardcoded in code.
 """
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import threading
@@ -17,6 +18,8 @@ from typing import Any, Literal, Optional
 
 import yaml
 from pydantic import BaseModel, Field
+
+log = logging.getLogger("job_agent.config")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = REPO_ROOT / "config"
@@ -415,6 +418,10 @@ class Profile(BaseModel):
     # what the candidate is adding to the next resume (e.g. a new project): used only to pre-score matches until
     # the new resume is uploaded, never in application text or tailoring
     pending_resume_additions: str = ""
+    # the candidate's own stories (true events, in their words) and sample answers that set the writing voice;
+    # kept in data/voice.yaml (never committed) and merged in on load
+    stories: list[str] = Field(default_factory=list)
+    voice_samples: list[str] = Field(default_factory=list)
     actively_interviewing: Optional[bool] = None
     preferred_work_locations: list[str] = Field(default_factory=list)  # for 'which offices?' questions
     projects: list[dict[str, Any]] = Field(default_factory=list)
@@ -478,7 +485,17 @@ class ConfigStore:
 
     def profile(self) -> Profile:
         with self._lock:
-            return Profile.model_validate(self._read(self.profile_path))
+            data = self._read(self.profile_path)
+            voice = self.profile_path.parent / "voice.yaml"  # stories and writing samples, edited by hand
+            if voice.exists():
+                try:
+                    v = yaml.safe_load(voice.read_text(encoding="utf-8")) or {}
+                    for k in ("stories", "voice_samples"):
+                        if isinstance(v.get(k), list):
+                            data[k] = [str(x).strip() for x in v[k] if str(x).strip()]
+                except Exception as e:
+                    log.warning("data/voice.yaml could not be read: %s", e)
+            return Profile.model_validate(data)
 
     def save_profile(self, p: Profile) -> None:
         with self._lock:
