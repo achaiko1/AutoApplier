@@ -128,10 +128,6 @@ def _workday_style(part: str) -> str:
 class Geocoder:
     """Offline gazetteer first; optional OSM Nominatim fallback (1 req/s, cached in SQLite)."""
 
-    TIMEOUT = 10.0  # seconds per online lookup (the shared client's 30 s is too long for one location)
-    BACKOFF = 600.0  # after a failed/stalled lookup, stay offline this long (shared by every Geocoder)
-    _down_until = 0.0
-
     def __init__(self, db=None, online: bool = False, http=None):
         self.db = db
         self.online = online and http is not None
@@ -165,8 +161,6 @@ class Geocoder:
                 return (r["lat"], r["lon"], r["label"] or state) if r["lat"] is not None else None
         if not self.online:
             return None
-        if Geocoder._down_until > time.monotonic():
-            return None  # the geocoder just failed or stalled: don't spend a timeout on every location
         with self._lock:
             wait = self._last + 1.1 - time.monotonic()
             if wait > 0:
@@ -175,11 +169,10 @@ class Geocoder:
         try:
             res = self.http.get_json("https://nominatim.openstreetmap.org/search",
                                      params={"q": query.replace(", USA", ""), "format": "json", "limit": 1,
-                                             "addressdetails": 1}, retries=1, timeout=self.TIMEOUT)
+                                             "addressdetails": 1}, retries=1)
             if res and (res[0].get("address") or {}).get("country_code") != "us":
                 res = []  # a foreign city: never map it onto a US region
         except Exception:
-            Geocoder._down_until = time.monotonic() + self.BACKOFF
             return None
         out = None
         if res:
