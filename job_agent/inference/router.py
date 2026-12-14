@@ -24,6 +24,11 @@ _routers: dict[str, "LocalRouter"] = {}
 _scheduler: Optional[GpuScheduler] = None
 
 # expected answer size per task (tokens), used only to decide whether a prompt fits in num_ctx
+# Tasks whose output is submitted to employers (or decides what is): mapping a question, picking an option, legal
+# answers, written answers, cover letters, resume bullets, and the relevance review. The local model runs none of
+# them, not even when the cloud plans are out of usage: applications wait for Claude instead (2026-12-14).
+NEVER_LOCAL = frozenset({"classify", "choose", "legal", "generate", "cover_letter", "tailor", "judge"})
+
 EXPECTED_OUTPUT = {"classify": 40, "choose": 80, "legal": 80, "fit_check": 150, "deep_match": 600,
                    "generate": 300, "cover_letter": 700, "tailor": 2500, "insights": 900}
 
@@ -90,6 +95,8 @@ class LocalRouter:
 
     def handles(self, task: str, cloud_limited: bool = False) -> bool:
         from .learning import routed_tasks
+        if task in NEVER_LOCAL and not getattr(self.cfg, "allow_submitted_tasks", False):
+            return False  # anything that ends up typed into an application is written by Claude, never locally
         return task in routed_tasks(self.cfg) or (cloud_limited and task in self.cfg.when_cloud_limited)
 
     def covers_cloud_limit(self) -> bool:

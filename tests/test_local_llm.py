@@ -57,6 +57,7 @@ def make_llm(fake, cloud=None, learn=False, **local):
     from job_agent.profile.llm import LLM
     local.setdefault("tasks", ["classify", "choose", "legal", "judge", "generate", "cover_letter"])
     local.setdefault("when_cloud_limited", [])
+    local.setdefault("allow_submitted_tasks", True)
     cfg = LlmSettings(backend="api", fallback="none", local=LocalLlmSettings(**local))
     llm = LLM(cfg, 100)
     llm.backend = cloud

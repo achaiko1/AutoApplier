@@ -196,9 +196,16 @@ class LocalLlmSettings(BaseModel):
     # (deep_match), with low or medium reasoning alike.
     # Written answers and cover letters go to Claude: on 2026-12-13 the local model typed "None" into a required
     # question, gave a one-line answer to an open question and answered a yes/no question with a city.
-    tasks: list[str] = Field(default_factory=lambda: ["classify", "choose", "legal", "judge"])
+    # Nothing that is submitted runs locally (see inference/router.py NEVER_LOCAL); the local model is limited to
+    # job screening tasks the person turns on here.
+    # The local model does the tedious screening work: is a job entry level and a fit (fit_check), how well the
+    # resume matches it (deep_match, used to sort the queue) and the hourly insights summary. Claude spot-checks
+    # a sample (learning.shadow_cloud_rate) and a task that drifts from Claude moves back to it automatically.
+    tasks: list[str] = Field(default_factory=lambda: ["fit_check", "deep_match", "insights"])
+    # off: the local model never writes or picks anything that is submitted (only for tests and benchmarks)
+    allow_submitted_tasks: bool = False
     # when every cloud plan is out of usage, these tasks may use the local model instead of pausing
-    when_cloud_limited: list[str] = Field(default_factory=lambda: ["generate", "cover_letter"])
+    when_cloud_limited: list[str] = Field(default_factory=list)
     fallback_to_cloud: bool = True
     # GPU scheduling: one request at a time to start with; raise only after llm-bench shows a gain
     # (Ollama's OLLAMA_NUM_PARALLEL must be at least this value)

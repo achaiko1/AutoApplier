@@ -72,7 +72,7 @@ def test_spot_check_of_local_answers(profile):
 def test_tasks_move_by_agreement():
     from job_agent.config import LocalLlmSettings
     from job_agent.inference.learning import record, routed_tasks
-    lc = LocalLlmSettings(tasks=["choose"])
+    lc = LocalLlmSettings(tasks=["choose"], allow_submitted_tasks=True)
     assert routed_tasks(lc) == {"choose"}
     for _ in range(49):
         record("fit_check", True, "local_vs_cloud")
