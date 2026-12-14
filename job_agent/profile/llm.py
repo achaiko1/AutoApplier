@@ -161,6 +161,36 @@ def _clean(text: Optional[str]) -> Optional[str]:
     return None if not text or text == "NO_ANSWER" else text
 
 
+# stock phrasing that makes an answer read as generated: (pattern, replacement)
+_POLISH = [
+    (r"^(certainly|sure|absolutely|great question|of course)[!,.]\s*", ""),
+    (r"\bI(?: am|'m) (?:so |very |truly )?(?:excited|thrilled|eager) to\b", "I want to"),
+    (r"\bI(?: am|'m) (?:so |very |truly )?(?:excited|thrilled|eager) about\b", "I'm interested in"),
+    (r"\b(deeply |truly |genuinely )?passionate about\b", "genuinely interested in"),
+    (r"\bleverag(e|ed|ing)\b", lambda m: {"e": "use", "ed": "used", "ing": "using"}[m.group(1)]),
+    (r"\butiliz(e|ed|ing)\b", lambda m: {"e": "use", "ed": "used", "ing": "using"}[m.group(1)]),
+    (r"\bdelv(e|ed|ing) into\b", lambda m: {"e": "dig into", "ed": "dug into", "ing": "digging into"}[m.group(1)]),
+    (r"\b[Ii]n today's (fast-paced|ever-changing|rapidly evolving) [a-z ]+?,\s*", ""),
+    (r"\bI hope this (message|letter) finds you well\.?\s*", ""),
+    (r"\s*\u2014\s*", ", "),  # em dash
+    (r"\s+\u2013\s+", ", "),  # spaced en dash used as a dash
+]
+
+
+def polish(text: Optional[str]) -> Optional[str]:
+    """Remove the phrasing that marks text as machine-written; meaning and facts are unchanged."""
+    if not text:
+        return text
+    t = text.strip().strip('"').strip()
+    for rx, rep in _POLISH:
+        t = re.sub(rx, rep, t, flags=re.I)
+    t = re.sub(r",\s*,", ",", t)
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    # a sentence that now starts lowercase after a removed opener
+    t = re.sub(r"(^|[.!?]\s+)([a-z])", lambda m: m.group(1) + m.group(2).upper(), t)
+    return t
+
+
 class _ApiBackend:
     name = "api"
 
@@ -539,16 +569,26 @@ class LLM:
                   "'about_me' (test scores, interests, strengths) and the situation block. If the facts show there is "
                   "none (no certifications, no licenses), answer 'None'. For willingness questions the candidate is "
                   "flexible. Reply NO_ANSWER only when the question asks for a specific fact that is not in the facts "
-                  "(an ID number, a reference's contact details, a legal status).")
-        out = self.call(prompt, task="generate")
+                  "(an ID number, a reference's contact details, a legal status). "
+                  "Write it the way a strong candidate would: answer the exact question in the first sentence, then "
+                  "back it with one specific project, role or result from the facts (with its real number if there is "
+                  "one) that fits what this posting asks for. Name the company or product once if it helps. Vary sentence "
+                  "length, keep it natural and direct, and stop when the point is made: no summary sentence, no filler, "
+                  "no repeating the question.")
+        out = polish(self.call(prompt, task="generate"))
         self._remember("generate", fld.label, None, out)
         return out
 
     def cover_letter(self, ctx: JobContext, p: Profile) -> Optional[str]:
         prompt = lambda c: (f"<candidate_facts>{_facts(p, c)}</candidate_facts>\n" + _posting(ctx, 10000, c) +
-                  "Write a cover letter (250-350 words) connecting the candidate's actual experience to this role. "
-                  "Start with 'Dear Hiring Team,' and end with the candidate's name.")
-        return self.call(prompt, max_tokens=3000, task="cover_letter")
+                  "Write a cover letter (220-320 words) connecting the candidate's actual experience to this role. "
+                  "Start with 'Dear Hiring Team,' and end with the candidate's name. Structure: an opening that names "
+                  "the role and one specific thing about this team or product from the posting that draws the candidate; "
+                  "one or two paragraphs that each take a requirement from the posting and answer it with a concrete "
+                  "project or internship result from the facts (real numbers only); a two-sentence close about what the "
+                  "candidate would work on first and availability. Do not restate the resume line by line, do not list "
+                  "skills, and do not use generic praise of the company.")
+        return polish(self.call(prompt, max_tokens=3000, task="cover_letter"))
 
     def choose(self, fld: Field, ctx: JobContext, p: Profile):
         """Pick the option(s) a truthful candidate would choose, grounded in the resume facts.

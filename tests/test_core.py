@@ -309,3 +309,11 @@ def test_tailor_targets_screener_keywords_truthfully(profile):
     assert "C++" in owned and "Rust" not in owned  # only terms the resume backs are offered
     assert "before" in t.coverage and any("keyword match" in c for c in t.changes)
     assert keyword_coverage(jd, "C++ on Linux")[0] > keyword_coverage(jd, "Java")[0]
+
+
+def test_polish_removes_generated_phrasing():
+    from job_agent.profile.llm import polish
+    out = polish("Certainly! I am excited to join ExampleCo — I leverage Python. I'm thrilled about the team. "
+                 "In today's fast-paced world, speed matters.")
+    assert out == "I want to join ExampleCo, I use Python. I'm interested in the team. Speed matters."
+    assert polish(None) is None and polish("Built a 3x faster parser.") == "Built a 3x faster parser."
