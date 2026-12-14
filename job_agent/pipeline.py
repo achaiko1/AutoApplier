@@ -1215,8 +1215,15 @@ class Pipeline:
         from .profile.answers import AnswerEngine, Answer as _A, Field as _F, JobContext as _C
         eng = AnswerEngine(self.store.profile())
         ids = []
+        # one fresh try a day for questions the AI answers during the application (open text, a choice whose
+        # options are worded differently): the check here runs without AI, so these would otherwise wait forever
+        ai_ok = bool(self.settings.llm.backend != "none")
+        today = utcnow().date().isoformat()
+        tried = {k: v for k, v in (self.db.get_state("requeue_ai_tried", {}) or {}).items() if v == today}
+        HARD = re.compile(r"legal|eligib|negated|eeo|salary history|clearance|disclosure|not confirmed|upload|"
+                          r"transcript|signature|attestation|login|password", re.I)
         for r in self.db.q("SELECT j.id, j.company, j.title, j.location, a.questions FROM jobs j JOIN attempts a ON "
-                           "a.id=(SELECT max(id) FROM attempts WHERE job_id=j.id) WHERE COALESCE(j.attempts,0) < 5 AND "
+                           "a.id=(SELECT max(id) FROM attempts WHERE job_id=j.id) WHERE COALESCE(j.attempts,0) < 12 AND "
                            "(j.status='NEEDS_REVIEW' OR (j.status='PARKED' AND j.parked_status='NEEDS_REVIEW'))"):
             try:
                 qs = json.loads(r["questions"] or "[]")
@@ -1225,7 +1232,7 @@ class Pipeline:
             if not qs:
                 continue
             ctx = _C(company=r["company"] or "", title=r["title"] or "", location=r["location"] or "", description="")
-            ok = True
+            ok, ai_pending = True, False
             for q in qs:
                 if re.search(r"widget|rejected on submit|upload|cover letter|transcript|signature", q.get("reason") or "", re.I):
                     continue  # a form problem, not a missing answer: the fixes for those ship in updates
@@ -1233,10 +1240,18 @@ class Pipeline:
                        required=True, options=[str(o) for o in (q.get("options") or [])])
                 a = eng.resolve(f, ctx)
                 if not isinstance(a, _A) or a.value in (None, "", []):
+                    if ai_ok and str(r["id"]) not in tried and not HARD.search(
+                            f"{q.get('reason') or ''} {getattr(a, 'reason', '')}"):
+                        ai_pending = True  # the AI gets a go at it during the application
+                        continue
                     ok = False
                     break
             if ok:
                 ids.append(r["id"])
+                if ai_pending:
+                    tried[str(r["id"])] = today
+        if tried:
+            self.db.set_state("requeue_ai_tried", tried)
         for i in ids:
             self.db.update_job(i, status=JobStatus.QUALIFIED.value, parked_status=None)
         return len(ids)

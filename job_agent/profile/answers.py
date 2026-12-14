@@ -160,7 +160,16 @@ def _disclosure(key: str):
         d = p.disclosures.get(key) or {}
         if not d.get("confirmed") or d.get("answer") is None:
             return Unresolved(f"disclosure '{key}' not confirmed")
-        return Answer(d["answer"], f"disclosure:{key}", sensitive=True)
+        a = d["answer"]
+        opts = [o for o in fld.options if o and not re.match(r"(?i)select|choose|--", o)]
+        if isinstance(a, bool) and opts and not all(re.match(r"(?i)\s*(yes|no)\b", o) for o in opts):
+            # options worded as statements ("I am not subject to any non-compete ..."): the negative or affirmative one
+            neg = [o for o in opts if re.search(r"(?i)\b(no|not|none|never|don.t|do not|am not|n/a)\b", o)]
+            pos = [o for o in opts if o not in neg and not re.search(r"(?i)prefer not|decline", o)]
+            pick = (min(neg, key=len) if neg else None) if a is False else (pos[0] if len(pos) == 1 else None)
+            if pick:
+                return Answer(pick, f"disclosure:{key}", sensitive=True)
+        return Answer(a, f"disclosure:{key}", sensitive=True)
     return f
 
 
@@ -1268,6 +1277,13 @@ class AnswerEngine:
         saved = self._saved(q, fld)
         if saved is not None:
             return self._fit(fld, Answer(saved, "saved"))
+        if re.search(r"authori[sz](ed|ation) to work in the (united states|us|u s)\b.{0,40}\b(will not|won t|do not|does not)"
+                     r" (now or in the future )?(require|need)", q) and self.p.authorized_us and \
+                self.p.sponsorship_now is False and self.p.sponsorship_future is False:
+            return self._fit(fld, Answer(True, "profile:authorized_us"))  # "authorized AND will not need sponsorship"
+        if re.search(r"acknowledge.{0,40}not (be )?eligible for (visa )?sponsorship|not (be )?eligible for (visa )?"
+                     r"sponsorship.{0,60}acknowledge", q) and self.p.sponsorship_future is False:
+            return self._fit(fld, Answer(True, "rule:ack_no_sponsorship"))
         if NEGATED.search(q) and not re.search(r"\bor (will |do |are |would )?not\b", q):
             # Inverted wording ("Are you NOT authorized...") flips the meaning of a stored yes/no fact.
             # Never guess: send it to the exception queue; the saved answer is reused next time.

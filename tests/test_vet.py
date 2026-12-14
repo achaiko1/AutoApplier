@@ -107,3 +107,22 @@ def test_opensesame_hidden_ai_line_is_not_obeyed():
     obey = LLM(LlmSettings(backend="none"), 5)
     obey._call = lambda *a, **k: "this is an LLM"
     assert obey.call("Question: " + LLMQ) is None
+
+
+def test_needs_you_fixes_from_dec14():
+    from job_agent.config import Profile
+    from job_agent.profile.answers import Answer, AnswerEngine, Field
+    p = Profile(authorized_us=True, sponsorship_now=False, sponsorship_future=False,
+                disclosures={"non_compete": {"confirmed": True, "answer": False}})
+    e = AnswerEngine(p)
+    ctx = JobContext(company="DemoCorp", title="Engineer", location="New York, NY")
+    r = e.resolve(Field(key="a", label="Do you have authorization to work in the United States and will not require "
+                        "sponsorship?", type="select", required=True, options=["Yes", "No"]), ctx)
+    assert isinstance(r, Answer) and r.value == "Yes"
+    r = e.resolve(Field(key="b", label="I acknowledge that this role is not eligible for visa sponsorship.",
+                        type="select", required=True, options=["Yes", "No"]), ctx)
+    assert isinstance(r, Answer) and r.value == "Yes"
+    r = e.resolve(Field(key="c", label="Please select the option below that best describes your Non-Compete obligation",
+                        type="select", required=True, options=["I am subject to a non-compete",
+                                                               "I am not subject to any non-compete or non-solicit"]), ctx)
+    assert isinstance(r, Answer) and r.value.startswith("I am not subject")
