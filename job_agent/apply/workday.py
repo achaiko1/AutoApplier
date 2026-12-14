@@ -228,12 +228,14 @@ class WorkdayFlow:
         return False
 
     # ------------------------------------------------------------------ account
-    def _sign_in(self) -> Optional["ApplyResult"]:
+    def _sign_in(self, force: bool = False) -> Optional["ApplyResult"]:
         prof = self.w.profile
         email = prof.email
         if not email:
             return self._result(JobStatus.NEEDS_REVIEW, "no email in profile", questions=[{"label": "Email", "reason": "profile"}])
         on_auth = self._visible("createAccountSubmitButton") or self._visible("signInSubmitButton")
+        if not on_auth and force and (self._visible("createAccountLink") or self._visible("signInLink")):
+            on_auth = True  # an account page that shows only the links to its two forms
         if not on_auth:
             return None  # already signed in, or this tenant lets candidates apply without an account
         if self.accounts is None:
@@ -323,7 +325,7 @@ class WorkdayFlow:
 
     # ------------------------------------------------------------------ wizard
     def _wizard(self) -> "ApplyResult":
-        last, same, recovered = "", 0, 0
+        last, same, recovered, auth = "", 0, 0, 0
         for _ in range(14):
             if hasattr(self.w, "check_deadline"):
                 self.w.check_deadline()
@@ -342,6 +344,19 @@ class WorkdayFlow:
                                     + "; ".join(errs)[:300], questions=self.unresolved or
                                     [{"label": e, "reason": "Workday error"} for e in errs])
             last = step
+            if re.search(r"sign.?in|create account", step, re.I) or self._visible("createAccountSubmitButton") \
+                    or self._visible("signInSubmitButton") or (not step and (
+                        self._visible("createAccountLink") or self._visible("signInLink"))):
+                auth += 1
+                if auth > 2:
+                    return self._result(JobStatus.FAILED_RETRYABLE, "Workday: the account page would not let us "
+                                        f"through ({self._landmarks()})")
+                # the account page can be a wizard step of its own (step name "Create Account/Sign In")
+                res = self._sign_in(force=True)
+                if res is not None:
+                    return res
+                last, same = "", 0
+                continue
             if re.search(r"review", step, re.I):
                 return self._review()
             if re.search(r"experience", step, re.I):
@@ -360,7 +375,8 @@ class WorkdayFlow:
                     self._settle(5000)
                     last, same = "", 0
                     continue
-                return self._result(JobStatus.FAILED_RETRYABLE, f"Workday: no way forward on '{step}'")
+                return self._result(JobStatus.FAILED_RETRYABLE, f"Workday: no way forward on '{step}' "
+                                    f"(page shows: {self._landmarks()})")
         return self._result(JobStatus.NEEDS_REVIEW, "Workday wizard did not finish in 14 pages")
 
     def _recover_blank(self):
@@ -382,6 +398,22 @@ class WorkdayFlow:
             res = self._sign_in()
             return res if res is not None else True
         return False
+
+    def _landmarks(self) -> str:
+        """What the page shows when the flow is stuck: the visible buttons and Workday ids, for the log."""
+        try:
+            return self.page.evaluate("""() => {
+              const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+              const ids = Array.from(document.querySelectorAll('[data-automation-id]')).filter(vis)
+                .map(e => e.getAttribute('data-automation-id'))
+                .filter(a => /button|link|apply|sign|account|step|error|modal|popup/i.test(a));
+              const btns = Array.from(document.querySelectorAll('button,a[role=button],[role=button]')).filter(vis)
+                .map(e => (e.innerText || e.getAttribute('aria-label') || '').trim()).filter(Boolean);
+              return 'ids=' + [...new Set(ids)].slice(0, 15).join(',') + '; buttons=' +
+                     [...new Set(btns)].slice(0, 12).join('|') + '; url=' + location.pathname.slice(-60);
+            }""")[:500]
+        except Exception:
+            return "unknown"
 
     def _next(self) -> bool:
         for sel in NEXT:
