@@ -576,6 +576,9 @@ class LLM:
                   "length, keep it natural and direct, and stop when the point is made: no summary sentence, no filler, "
                   "no repeating the question.")
         out = polish(self.call(prompt, task="generate"))
+        long_form = fld.type == "textarea" or re.search(r"why|describe|tell us|explain|share", fld.label, re.I)
+        if out and long_form:
+            out = self._refine(out, fld.label, ctx, p, "answer", 150 if not fld.max_length else fld.max_length // 6)
         self._remember("generate", fld.label, None, out)
         return out
 
@@ -588,7 +591,33 @@ class LLM:
                   "project or internship result from the facts (real numbers only); a two-sentence close about what the "
                   "candidate would work on first and availability. Do not restate the resume line by line, do not list "
                   "skills, and do not use generic praise of the company.")
-        return polish(self.call(prompt, max_tokens=3000, task="cover_letter"))
+        out = polish(self.call(prompt, max_tokens=3000, task="cover_letter"))
+        return self._refine(out, "cover letter for " + ctx.title, ctx, p, "cover_letter", 320) if out else out
+
+    def _refine(self, text: str, question: str, ctx: JobContext, p: Profile, kind: str, max_words: int,
+                floor: int = 75) -> Optional[str]:
+        """Score the draft (no AI call); below the bar, one rewrite with the reasons, and the better one is kept.
+        A draft that still cites numbers the resume doesn't have is dropped (the question goes to review)."""
+        from .quality import score
+        resume = (p.resume_text or "") + " " + json.dumps([e.model_dump() for e in p.experience]) + " " + \
+            json.dumps(p.projects) + " " + (p.about_me or "")
+        q = score(text, question, resume, ctx.description or "", max_words, kind)
+        best, best_q = text, q
+        if q.score < floor:
+            fix = lambda c: (f"<candidate_facts>{_facts(p, c)}</candidate_facts>\n" + _posting(ctx, 6000, c) +
+                             f"<draft>{text}</draft>\nThis draft for \"{question}\" scored {q.score}/100 against the "
+                             "application-writing rubric. Problems: " + "; ".join(q.issues) + ". Rewrite it to fix every "
+                             "problem. Keep only facts from <candidate_facts>; use no number that is not in them. Plain, "
+                             "specific, first person. Reply with the rewritten text only.")
+            again = polish(self.call(fix, max_tokens=3000 if kind == "cover_letter" else 1200, task=kind))
+            if again:
+                q2 = score(again, question, resume, ctx.description or "", max_words, kind)
+                if q2.score > best_q.score:
+                    best, best_q = again, q2
+        if any(i.startswith("numbers not on the resume") for i in best_q.issues):
+            log.info("dropped a draft citing numbers that are not on the resume (%s)", question[:60])
+            return None
+        return best
 
     def choose(self, fld: Field, ctx: JobContext, p: Profile):
         """Pick the option(s) a truthful candidate would choose, grounded in the resume facts.

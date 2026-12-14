@@ -130,6 +130,10 @@ def validate_bullet(original: str, rewrite: str, resume_text: str) -> Optional[s
     new_nouns = {w for w in _proper_nouns(rewrite) - allowed if not re.match(r"^[A-Z][a-z]+(ed|ing|s)$", w)}
     if new_nouns:
         return f"new names: {sorted(new_nouns)}"
+    from .quality import buzzwords
+    added = set(buzzwords(rewrite)) - set(buzzwords(original))
+    if added:
+        return f"buzzwords: {sorted(added)}"
     return None
 
 
