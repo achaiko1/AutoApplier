@@ -15,7 +15,9 @@ Safety rails that stay on in live mode:
   become *Submission uncertain* and are never retried automatically.
 - Duplicate detection across sources and against everything already submitted.
 - At most `rate_limits.per_company_daily` applications per company per day, spacing per ATS host.
-- CAPTCHA, bot check or login wall: the job is marked Blocked; nothing is bypassed.
+- CAPTCHA, bot check or login wall: nothing is bypassed, solved or disguised. A job a bot check stopped
+  goes to a back queue, and the agent looks for the same posting on another of the employer's own forms
+  (see "Other forms for the same job" below).
 - `data/KILL` stops all applying at the start of the next job.
 
 ## Running continuously
@@ -131,6 +133,25 @@ Some portals email a code or a confirmation link in the middle of an application
 
 The scope is gmail.readonly: the app cannot send, delete or change email. Without Gmail, those
 applications go to "Needs you" with the reason, and everything else keeps going.
+
+## Other forms for the same job
+
+Ashby and Lever show bot checks on a large share of applications; Greenhouse and Workday rarely do. The
+agent never works around a check. Instead it sends more of the volume where checks don't appear:
+
+- **Queue order.** Within a match tier, jobs go first on the sites with the best measured share of clean
+  sends over the last 3 days (Greenhouse, Workday, then Lever, Ashby until there is data).
+- **Other forms.** For queued jobs on a check-heavy site, and for jobs a check already stopped, the agent
+  looks (once a day per job) for the same role on another of the employer's forms: a copy it already found
+  on another board, any other application link a job board listed, the employer's other boards in the
+  registry (by company name), or a Greenhouse board under the company's name (whose board name must match).
+  When one is found the job moves there and goes out on the next free browser; the old form is kept in the
+  job's history and the other copy is linked, so the role is only ever sent once. When a check stops a job,
+  the same lookup runs at once. `verification.reroute: false` turns this off.
+- **More boards.** Workday career sites linked from the new-grad lists are added to the registry and
+  scanned (about 300 sites ship with this version); a posting read in full in the last 20 hours is not
+  read again, so a scan of all of them stays short. The pause between two submissions to one site counts
+  each employer's Workday site separately.
 
 ## Workday
 

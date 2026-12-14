@@ -46,7 +46,7 @@ def platform_metrics(db, hours: float = 24, workers: int = 16) -> dict:
     """Numbers by platform (ATS) for the last `hours`."""
     now = datetime.now(timezone.utc)
     since = now - timedelta(hours=hours)
-    rows = db.q("SELECT COALESCE(NULLIF(j.ats,''),'other') plat, a.status, a.reason, a.started_at, a.finished_at "
+    rows = db.q("SELECT COALESCE(NULLIF(COALESCE(a.ats,j.ats),''),'other') plat, a.status, a.reason, a.started_at, a.finished_at "
                 "FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' AND a.started_at>=?", (iso(since),))
     plats: dict = {}
     busy_total = 0.0
