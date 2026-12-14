@@ -536,3 +536,24 @@ def test_new_resume_rescores_queue(profile, monkeypatch):
     p.store.save_profile(prof)
     p.match_jobs(limit=0)
     assert db.one("SELECT match_score FROM jobs WHERE id=?", (j,))[0] != 1  # matched again
+
+
+def test_site_that_lets_some_through_gets_a_try_every_30_minutes(profile, monkeypatch):
+    from datetime import timedelta
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.db import iso, utcnow
+    from job_agent.models import JobStatus
+    p, db = _setup(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.DRY_RUN_OK, "ok"))
+    old = iso(utcnow() - timedelta(days=1))
+    for i in range(10):
+        j = _job(db, f"AshHist{i}", ats="ashby")
+        st, why = ("BLOCKED", "CAPTCHA challenge after submit") if i < 6 else ("SUBMITTED_CONFIRMED", "confirmation shown")
+        db.x("INSERT INTO attempts(job_id, mode, started_at, finished_at, status, reason) VALUES(?,?,?,?,?,?)",
+             (j, "live", old, old, st, why))
+    assert "ashby" in p.bot_check_heavy_ats()
+    assert "ashby" not in p.walled_ats()  # 40% get through: tried again
+    j = _job(db, "AshNow", ats="ashby")
+    now = iso(utcnow() - timedelta(minutes=10))
+    db.x("INSERT INTO attempts(job_id, mode, started_at, finished_at, status, reason) VALUES(?,?,?,?,?,?)",
+         (j, "live", now, now, "BLOCKED", "CAPTCHA challenge after submit"))
+    assert "ashby" in p.walled_ats()  # but only one try per 30 minutes

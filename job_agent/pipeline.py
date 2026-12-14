@@ -589,8 +589,15 @@ class Pipeline:
         if not heavy:
             return set()
         out = set()
-        since = iso(utcnow() - timedelta(hours=probe_hours))
         for ats in heavy:
+            # a site that still lets a fair share through (25%+ sent over 3 days) gets one try every 30 minutes,
+            # a site that almost never does gets one every few hours. Bot checks are never solved: those jobs skip.
+            tries, sent = self.db.one(
+                "SELECT count(*), sum(CASE WHEN a.status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') THEN 1 ELSE 0 END) "
+                "FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' AND COALESCE(j.ats,'')=? AND a.started_at>=?",
+                (ats, iso(utcnow() - timedelta(days=3))))
+            hours = 0.5 if tries and (sent or 0) / tries >= 0.25 else probe_hours
+            since = iso(utcnow() - timedelta(hours=hours))
             recent = self.db.one("SELECT count(*) FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' "
                                  "AND COALESCE(j.ats,'')=? AND a.started_at>=?", (ats, since))[0]
             if recent:

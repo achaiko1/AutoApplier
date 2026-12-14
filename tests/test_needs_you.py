@@ -422,3 +422,14 @@ def test_dec13_questions(profile):
     p = profile.model_copy(update={"resume_text": "Built tools with the Claude API and OpenAI"})
     assert res(p, "Which LLM platforms have you built production solutions with?", "checkbox_group",
                ["Claude", "OpenAI", "Gemini"]).value == ["Claude", "OpenAI"]
+
+
+def test_dec13_evening_questions(profile):
+    from job_agent.profile.answers import AnswerEngine, Field, JobContext
+    ctx = JobContext(company="Air", title="SWE", location="New York, NY", description="", geo_priority=1)
+    p = profile.model_copy(update={"open_to_onsite": True})
+    r = lambda lab, opts: AnswerEngine(p).resolve(Field(key="k", label=lab, type="select", required=True, options=opts), ctx)
+    assert r("What is your current location? We are unable to hire candidates based in Quebec.",
+             ["United States", "Canada (outside Quebec)", "Other"]).value == "United States"
+    assert r("Are you willing to work 5 days a week from our New York (Flatiron) office?", ["Yes", "No"]).value == "Yes"
+    assert r("Have you applied for another role with Air within the last 6 months?", ["Yes", "No"]).value == "No"

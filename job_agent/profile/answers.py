@@ -753,7 +753,14 @@ def _how_heard(p: Profile, fld: Field, ctx: JobContext):
 def _location(p: Profile, fld: Field, ctx: JobContext):
     if not p.city:
         return Unresolved("profile.city missing")
-    return Answer(", ".join(x for x in (p.city, p.state) if x), "profile:city")
+    full = ", ".join(x for x in (p.city, p.state) if x)
+    if fld.options and not choose_option(fld.options, full):
+        # a short list of regions or countries ("United States", "Canada (outside Quebec)"): the candidate's own
+        for want in (p.city, US_STATES_NAME.get((p.state or "").upper(), p.state or "zzzz"), r"united states|\busa?\b|u\.s\."):
+            o = next((o for o in fld.options if want and re.search(want, o, re.I)), None)
+            if o:
+                return Answer(o, "profile:city")
+    return Answer(full, "profile:city")
 
 
 def _name(part: str):
@@ -1074,7 +1081,8 @@ RULES: list[Rule] = [
                                      r"previous employee|"
                                      r"(have|had) you (ever )?been employed (by|at|with)|"
                                      r"(former|current) employee|worked (here|for us) before"), _previous_employee),
-    ("applied_before", re.compile(r"(applied|interviewed).{0,30}before|previously applied"), _applied_before),
+    ("applied_before", re.compile(r"(applied|interviewed).{0,30}before|previously applied|"
+                                  r"applied (for|to) (another|a|any|other|an) (other )?(role|position|job|opening)"), _applied_before),
     ("relative", re.compile(r"relat(ed|ive|ionship).{0,40}(employ|work|staff|board)|family member"),
      _disclosure("related_to_employee")),
     ("employment_restrictions", re.compile(r"(employment|work) restriction|restricted from (working|employment)|"
@@ -1103,6 +1111,7 @@ RULES: list[Rule] = [
     ("onsite", re.compile(r"(on ?site|in (the )?office|in person|hybrid|commut).{0,60}(\?|willing|able|comfortable|days)|"
                           r"open to (working )?(in person|on ?site|hybrid|in (the )?office)|"
                           r"(work|report) (from|to|in) (the|our|one of our) offices?|days (a|per) week in|"
+                          r"days (a|per) week (from|in|at) (our|the) .{0,40}office|"
                           r"(willing|able|comfortable).{0,40}(on ?site|in (the )?office|in person|hybrid|commut)"), _onsite),
     ("production_code", re.compile(r"(can|are) you (able to )?write production( level| grade| quality| ready)? code"),
      lambda p, f, c: Answer(True, "resume:software_experience")),
@@ -1193,7 +1202,7 @@ RULES: list[Rule] = [
      lambda p, f, c: _current_job(p, f, "title")),
     ("city_only", re.compile(r"^city$|^town$|^city town$"),
      lambda p, f, c: Answer(p.city, "profile:city") if p.city else Unresolved("profile.city missing")),
-    ("location", re.compile(r"^(current )?(location|city)|where (are you|do you) (currently )?(located|live|based)|"
+    ("location", re.compile(r"^(current )?(location|city)|^what is your (current )?(location|city)\b|where (are you|do you) (currently )?(located|live|based)|"
                             r"(your|current) city( of residence)?$|city of residence|"
                             r"city.{0,10}state|current address city"), _location),
     ("state", re.compile(r"^(state|province|state province|state or province|state province region|state region)$|"
