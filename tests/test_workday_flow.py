@@ -39,3 +39,29 @@ def test_account_page_that_never_clears_gives_up_with_details():
     f._sign_in = lambda force=False: None
     r = f._wizard()
     assert r.status == JobStatus.FAILED_RETRYABLE and "ids=x" in r.reason
+
+
+def test_cloudflare_security_page_is_a_bot_check():
+    f = _flow(["", ""], set())
+    f._body = lambda: "workday Security Check\nVerify you are human\nCLOUDFLARE Privacy Help Support ID: x"
+    r = f._wizard()
+    assert r.status == JobStatus.BLOCKED and "CAPTCHA" in r.reason
+
+
+def test_turnstile_box_counts_as_visible_challenge():
+    from job_agent.apply.verification import challenge_visible
+
+    class El:
+        def bounding_box(self): return {"x": 490, "y": 388, "width": 300, "height": 65}
+        def is_visible(self): return True
+        def evaluate(self, js): return True
+
+    class Loc:
+        def __init__(self, hit): self.hit = hit
+        def count(self): return 1 if self.hit else 0
+        def nth(self, i): return El()
+
+    class Page:
+        viewport_size = {"width": 1280, "height": 1800}
+        def locator(self, sel): return Loc("cloudflare" in sel)
+    assert challenge_visible(Page())

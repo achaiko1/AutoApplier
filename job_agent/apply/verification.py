@@ -23,6 +23,9 @@ CHALLENGE_FRAMES = [
     "iframe[src*='hcaptcha.com'][title*='challenge' i]", "iframe[title*='hCaptcha challenge' i]",
     "iframe[src*='challenges.cloudflare.com']", "iframe[src*='arkoselabs']", "iframe[src*='funcaptcha']",
 ]
+SECURITY_CHECK = re.compile(r"security check[\s\S]{0,400}verify (that )?you are (a )?human|"
+                            r"performing security verification|checking (if the site connection is secure|your browser)",
+                            re.I)
 BLOCK_TEXT = re.compile(r"verify (that )?you are (a )?human|are you a robot|unusual traffic|access denied|"
                         r"sign in to (continue|apply)|create an account to apply|log ?in to apply", re.I)
 FORM_INPUTS_JS = "() => document.querySelectorAll('input:not([type=hidden]), textarea, select').length"
@@ -44,7 +47,9 @@ def challenge_visible(page, min_size: int = 100) -> bool:
             try:
                 el = loc.nth(i)
                 bb = el.bounding_box()
-                if not (el.is_visible() and bb and bb["width"] > min_size and bb["height"] > min_size):
+                # Cloudflare's "Verify you are human" box is wide and short (about 300 x 65)
+                short_ok = "cloudflare" in sel and bb and bb["width"] > 200 and bb["height"] > 40
+                if not (el.is_visible() and bb and ((bb["width"] > min_size and bb["height"] > min_size) or short_ok)):
                     continue
                 # parked off screen (how reCAPTCHA keeps an unused challenge): not shown
                 if bb["x"] + bb["width"] < 0 or bb["y"] + bb["height"] < 0 or bb["x"] > vw["width"] * 3 \

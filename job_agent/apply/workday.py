@@ -41,6 +41,8 @@ ALREADY_TEXT = re.compile(r"you (have|.ve) already applied|already (submitted|ap
 EXISTS_TEXT = re.compile(r"(account|user).{0,40}already exists|already (have|has) an account|email address is already", re.I)
 VERIFY_TEXT = re.compile(r"verify your (account|email)|verification email|check your (email|inbox)|"
                          r"sent (you )?an? (email|link)|activate your account", re.I)
+UNVERIFIED_TEXT = re.compile(r"verify your account before you sign in|account (is )?not (yet )?verified|"
+                             r"request a (new )?verification email", re.I)
 BAD_LOGIN = re.compile(r"wrong email address or password|invalid (user ?name|email|password)|incorrect password|"
                        r"account (is )?locked", re.I)
 
@@ -161,6 +163,12 @@ class WorkdayFlow:
         except Exception:
             return ""
 
+    def _bot_check(self) -> bool:
+        """Cloudflare's full-page 'Security Check / Verify you are human' that some Workday sites show, or any
+        visible challenge. Never solved or clicked: the job is recorded as stopped by a bot check."""
+        from .verification import SECURITY_CHECK
+        return bool(SECURITY_CHECK.search(self._body()[:3000])) or self.w._captcha_visible(self.page)
+
     def _result(self, status: JobStatus, reason: str, **kw) -> "ApplyResult":
         from .worker import ApplyResult
         qs = kw.pop("questions", None)
@@ -183,6 +191,8 @@ class WorkdayFlow:
         if self._visible("legalNoticeAcceptButton"):
             self._click(self._aid("legalNoticeAcceptButton"))
         body = self._body()
+        if self._bot_check():
+            return self._result(JobStatus.BLOCKED, "CAPTCHA: Workday security check (bot check, not bypassed)")
         if "maintenance" in p.url or MAINT_TEXT.search(body[:3000]):
             return self._result(JobStatus.FAILED_RETRYABLE, "Workday site under maintenance; tried again in 3 hours")
         if re.search(r"(job|posting) (is )?(no longer|not) (available|open)|page (you.re looking for )?(doesn.t|does not) exist", body, re.I):
@@ -233,6 +243,7 @@ class WorkdayFlow:
         email = prof.email
         if not email:
             return self._result(JobStatus.NEEDS_REVIEW, "no email in profile", questions=[{"label": "Email", "reason": "profile"}])
+        self._email_option()
         on_auth = self._visible("createAccountSubmitButton") or self._visible("signInSubmitButton")
         if not on_auth and force and (self._visible("createAccountLink") or self._visible("signInLink")):
             on_auth = True  # an account page that shows only the links to its two forms
@@ -282,7 +293,21 @@ class WorkdayFlow:
         self.accounts.set_status(acc["id"], "active")
         return None
 
-    def _do_sign_in(self, email: str, pw: str) -> Optional["ApplyResult"]:
+    def _email_option(self) -> bool:
+        """Some sites first ask how to sign in ('Sign in with Google' / 'Sign in with email'): pick email."""
+        for loc in (self._aid("SignInWithEmailButton"),
+                    self.page.get_by_role("button", name=re.compile(r"sign in with email|continue with email|"
+                                                                    r"use (my )?email", re.I)).first):
+            try:
+                if loc.count() and loc.is_visible():
+                    self._click(loc)
+                    self._settle(1500)
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def _do_sign_in(self, email: str, pw: str, resent: bool = False) -> Optional["ApplyResult"]:
         if not self._visible("signInSubmitButton") and self._visible("signInLink"):
             self._click(self._aid("signInLink"))
             self._settle(1000)
@@ -294,11 +319,24 @@ class WorkdayFlow:
         if BAD_LOGIN.search(body):
             return self._result(JobStatus.BLOCKED, "Workday rejected the saved login; check it under Logins",
                                 questions=[{"label": "Workday sign-in failed", "reason": "login"}])
-        if VERIFY_TEXT.search(body) and self._visible("signInSubmitButton"):
+        if UNVERIFIED_TEXT.search(body) and not resent:
+            # the account was made earlier but its email link was never opened: ask for a new one
+            link = self.page.get_by_role("link", name=re.compile(r"resend (account )?verification", re.I)).first
+            try:
+                if link.count() and link.is_visible():
+                    self._click(link)
+                    self._settle(2000)
+            except Exception:
+                pass
             res = self._verify_email()
             if res is not None:
                 return res
-            return self._do_sign_in(email, pw)
+            return self._do_sign_in(email, pw, resent=True)
+        if VERIFY_TEXT.search(body) and self._visible("signInSubmitButton") and not resent:
+            res = self._verify_email()
+            if res is not None:
+                return res
+            return self._do_sign_in(email, pw, resent=True)
         if self.account:
             self.accounts.touch(self.account["id"], self.job_id)
         return None
@@ -335,8 +373,8 @@ class WorkdayFlow:
             if DONE_TEXT.search(body) and not self._visible("bottom-navigation-next-button"):
                 return self._result(JobStatus.SUBMITTED_CONFIRMED, "Workday confirmation shown",
                                     confirmation=f"Workday: {DONE_TEXT.search(body).group(0)}")
-            if self.w._captcha_visible(self.page):
-                return self._result(JobStatus.BLOCKED, "CAPTCHA shown on Workday (not bypassed)")
+            if self._bot_check():
+                return self._result(JobStatus.BLOCKED, "CAPTCHA: Workday security check (bot check, not bypassed)")
             same = same + 1 if step == last else 0
             if same >= 2:
                 errs = self._errors()
@@ -372,6 +410,11 @@ class WorkdayFlow:
             if not self._next():
                 if not step and recovered < 2:
                     recovered += 1  # page still loading or an interstitial: give it time, then look again
+                    if recovered == 2:  # still an empty page under the site header: load it once more
+                        try:
+                            self.page.reload(wait_until="domcontentloaded", timeout=45000)
+                        except Exception:
+                            pass
                     self._settle(5000)
                     last, same = "", 0
                     continue
