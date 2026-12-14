@@ -194,10 +194,11 @@ class LocalLlmSettings(BaseModel):
     # Judgment calls stay on Claude: in llm-bench (2026-12-13, 10 jobs) the local model made the same apply
     # decision as Claude on 6 of 10 (fit_check) and scored resume matches 18 points higher on average
     # (deep_match), with low or medium reasoning alike.
-    tasks: list[str] = Field(default_factory=lambda: ["classify", "choose", "legal",
-                                                      "generate", "cover_letter"])
+    # Written answers and cover letters go to Claude: on 2026-12-13 the local model typed "None" into a required
+    # question, gave a one-line answer to an open question and answered a yes/no question with a city.
+    tasks: list[str] = Field(default_factory=lambda: ["classify", "choose", "legal", "judge"])
     # when every cloud plan is out of usage, these tasks may use the local model instead of pausing
-    when_cloud_limited: list[str] = Field(default_factory=list)
+    when_cloud_limited: list[str] = Field(default_factory=lambda: ["generate", "cover_letter"])
     fallback_to_cloud: bool = True
     # GPU scheduling: one request at a time to start with; raise only after llm-bench shows a gain
     # (Ollama's OLLAMA_NUM_PARALLEL must be at least this value)

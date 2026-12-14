@@ -48,10 +48,16 @@ def test_eeo_answers(profile):
 
 
 def test_open_question_with_related_to_is_generated(profile):
+    txt = "At my internship I built a distributed systems service that streamed data to several client sessions."
+    eng = AnswerEngine(profile, generator=lambda f, c, p: txt)
+    r = eng.resolve(Field(key="q", label="Describe a relatively complex project related to distributed systems",
+                          type="textarea", required=True), CTX)
+    assert not isinstance(r, Unresolved) and r.value == txt
+    # a one-line answer to an open question is held back instead of being sent
     eng = AnswerEngine(profile, generator=lambda f, c, p: "My internship work.")
     r = eng.resolve(Field(key="q", label="Describe a relatively complex project related to distributed systems",
                           type="textarea", required=True), CTX)
-    assert not isinstance(r, Unresolved) and r.value == "My internship work."
+    assert isinstance(r, Unresolved) and "weak answer" in r.reason
 
 
 def test_update_drain_stops_new_applications(data_dir):

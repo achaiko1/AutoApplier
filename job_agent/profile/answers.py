@@ -10,12 +10,15 @@ Rules:
 """
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from ..config import Profile
 from ..models import norm_text
+
+log = logging.getLogger("job_agent.answers")
 
 
 @dataclass
@@ -1238,6 +1241,26 @@ class AnswerEngine:
         self.chooser = chooser  # optional LLM that picks an option for a non-legal multiple-choice question
 
     def resolve(self, fld: Field, ctx: JobContext) -> Answer | Unresolved:
+        """The answer for one field. Every typed answer, whatever produced it, passes vet.problem(): the right
+        kind of answer for the question, and a real answer to every part of an open question. A weak one is
+        rewritten once by the AI; if that is still weak, the question goes to Needs you instead of being sent."""
+        res = self._resolve(fld, ctx)
+        if not isinstance(res, Answer) or res.source in ("saved", "file", "skip") or res.sensitive:
+            return res
+        from .vet import problem
+        why = problem(fld.label, fld.type, res.value, fld.options, res.source)
+        if not why:
+            return res
+        log.info("weak answer for %r (%s): %s", fld.label[:60], res.source, why)
+        if self.generator:
+            hint = Field(key=fld.key, label=fld.label, type=fld.type, required=fld.required, options=fld.options,
+                         description=fld.description, max_length=fld.max_length, section=fld.section)
+            txt = self.generator(hint, ctx, self.p)
+            if txt and not problem(fld.label, fld.type, txt, fld.options, "generated"):
+                return Answer(txt[: fld.max_length or 4000], "generated")
+        return self._optional(fld, Unresolved(f"weak answer held back: {why}"))
+
+    def _resolve(self, fld: Field, ctx: JobContext) -> Answer | Unresolved:
         q = norm_q(fld.label)
         if fld.type == "file":
             return Answer(None, "file")  # handled by the form filler (resume / cover letter)

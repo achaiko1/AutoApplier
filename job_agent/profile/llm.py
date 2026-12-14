@@ -585,7 +585,10 @@ class LLM:
                   "what you want to learn, anything else to share) always get an answer built from the resume and the "
                   "candidate's situation. Use the facts as context clues: education and graduation, degree, skills, "
                   "'about_me' (test scores, interests, strengths) and the situation block. If the facts show there is "
-                  "none (no certifications, no licenses), answer 'None'. For willingness questions the candidate is "
+                  "none (no certifications, no licenses), say so in a short sentence ('I don't hold any professional "
+                  "licenses yet.'). If the question asks about a kind of work the candidate hasn't done exactly, answer "
+                  "with the closest real example from the facts and say plainly how it differs. Answer every part of a "
+                  "multi-part question, in order. A yes/no question starts with Yes or No. For willingness questions the candidate is "
                   "flexible. Reply NO_ANSWER only when the question asks for a specific fact that is not in the facts "
                   "(an ID number, a reference's contact details, a legal status). "
                   "Write it the way a strong candidate would: answer the exact question in the first sentence, then "
@@ -597,6 +600,8 @@ class LLM:
         long_form = fld.type == "textarea" or re.search(r"why|describe|tell us|explain|share", fld.label, re.I)
         if out and long_form:
             out = self._refine(out, fld.label, ctx, p, "answer", 150 if not fld.max_length else fld.max_length // 6)
+        if out and long_form:
+            out = self._on_topic(out, fld.label, ctx, p)
         self._remember("generate", fld.label, None, out)
         return out
 
@@ -611,6 +616,45 @@ class LLM:
                   "skills, and do not use generic praise of the company.")
         out = polish(self.call(prompt, max_tokens=3000, task="cover_letter"))
         return self._refine(out, "cover letter for " + ctx.title, ctx, p, "cover_letter", 320) if out else out
+
+    def judge(self, question: str, answer: str) -> Optional[dict]:
+        """Does the answer respond to exactly what was asked, every part of it? {"ok": bool, "missing": str}.
+        None when no model is available (the deterministic checks in vet.py still apply)."""
+        schema = {"type": "object", "additionalProperties": False, "required": ["ok", "missing"],
+                  "properties": {"ok": {"type": "boolean"}, "missing": {"type": "string"}}}
+        prompt = (f"<question>{question}</question>\n<answer>{answer}</answer>\n"
+                  "You review job-application answers before they are sent. ok = true only if the answer directly "
+                  "responds to what the question asks, covers every part of it (each thing it asks for, in a "
+                  "multi-part question), and stays on that topic. ok = false if it dodges, answers a different "
+                  "question, is generic filler that would fit any question, or skips a part. 'missing' names what is "
+                  "not answered (empty when ok). Reply with JSON only.")
+        out = self.call(prompt, max_tokens=300, effort="low", schema=schema, task="judge")
+        try:
+            v = json.loads(out or "")
+            return v if isinstance(v, dict) and "ok" in v else None
+        except (json.JSONDecodeError, TypeError):
+            return None
+
+    def _on_topic(self, text: str, question: str, ctx: JobContext, p: Profile) -> Optional[str]:
+        """Strict relevance gate for written answers: off-topic or partial answers get one rewrite aimed at what
+        is missing; if the rewrite still misses, nothing is sent (the question goes to Needs you)."""
+        v = self.judge(question, text)
+        if v is None or v.get("ok"):
+            return text
+        miss = str(v.get("missing") or "")[:300]
+        fix = lambda c: (f"<candidate_facts>{_facts(p, c)}</candidate_facts>\n" + _posting(ctx, 6000, c) +
+                         f"<draft>{text}</draft>\nThe draft answer to \"{question}\" does not fully answer it. Missing: "
+                         f"{miss}. Rewrite it so it answers exactly what is asked, every part, in order, using only the "
+                         "facts (if the candidate has not done something, say so plainly and give the closest real "
+                         "example). Plain, specific, first person. Reply with the answer only.")
+        again = polish(self.call(fix, max_tokens=1200, task="generate"))
+        if not again:
+            return None
+        v2 = self.judge(question, again)
+        if v2 is None or v2.get("ok"):
+            return again
+        log.info("held back an answer that still misses part of %r: %s", question[:60], v2.get("missing"))
+        return None
 
     def _refine(self, text: str, question: str, ctx: JobContext, p: Profile, kind: str, max_words: int,
                 floor: int = 75) -> Optional[str]:

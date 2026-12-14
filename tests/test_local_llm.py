@@ -55,6 +55,8 @@ class FakeCloud:
 def make_llm(fake, cloud=None, learn=False, **local):
     from job_agent.inference.router import LocalRouter
     from job_agent.profile.llm import LLM
+    local.setdefault("tasks", ["classify", "choose", "legal", "judge", "generate", "cover_letter"])
+    local.setdefault("when_cloud_limited", [])
     cfg = LlmSettings(backend="api", fallback="none", local=LocalLlmSettings(**local))
     llm = LLM(cfg, 100)
     llm.backend = cloud
@@ -63,6 +65,7 @@ def make_llm(fake, cloud=None, learn=False, **local):
     llm.fallback_to_cloud = cfg.local.fallback_to_cloud
     # learning off unless a test asks for it, so no random spot check or background run changes the counts
     llm.learn = cfg.local.learning.model_copy(update={"shadow_cloud_rate": 0.0}) if learn else None
+    llm.judge = lambda q, a: None  # the relevance check is tested in test_vet.py
     return llm
 
 
