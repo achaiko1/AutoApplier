@@ -55,6 +55,14 @@ def score(text: str, question: str, resume_text: str, posting: str = "", max_wor
     if bad:
         s -= 60
         issues.append(f"numbers not on the resume: {', '.join(sorted(set(bad)))}")
+    # leads with a weakness ("I have not built ...") or keeps repeating it
+    if re.match(r"(?i)\s*(i (have not|haven.t|do not|don.t|did not|didn.t) (built|had|have|worked|done|used|led)|"
+                r"i have no |unfortunately|while i (have not|haven.t))", t):
+        s -= 20
+        issues.append("opens with what the candidate has not done: lead with the closest real example")
+    if len(re.findall(r"(?i)\b(have not|haven.t|has not|hasn.t|no one|not been|did not|didn.t)\b", t)) >= 3:
+        s -= 10
+        issues.append("repeats the gap: mention it once, briefly")
     bz = buzzwords(t)
     if bz:
         s -= min(30, 8 * len(bz))

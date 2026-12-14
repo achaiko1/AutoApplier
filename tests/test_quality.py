@@ -106,3 +106,10 @@ def test_five_days_in_office_is_onsite_question():
     from job_agent.profile.answers import RULES
     rx = dict((r[0], r[1]) for r in RULES)["onsite"]
     assert rx.search("can you work 5 days in our nyc office?")
+
+
+def test_answer_that_opens_with_a_gap_is_rewritten():
+    weak = ("I have not built an LLM system that changed how a team works. No one else's work has changed. The closest "
+            "is a Python ingestion service at ExampleCo using PostgreSQL and Redis; it has not been used by a team.")
+    q = score(weak, "Describe something you built that changed how someone else worked.", RESUME)
+    assert q.score < 75 and any("opens with" in i for i in q.issues)
