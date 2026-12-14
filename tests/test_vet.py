@@ -126,3 +126,26 @@ def test_needs_you_fixes_from_dec14():
                         type="select", required=True, options=["I am subject to a non-compete",
                                                                "I am not subject to any non-compete or non-solicit"]), ctx)
     assert isinstance(r, Answer) and r.value.startswith("I am not subject")
+
+
+def test_dual_citizen_salary_relatives_clearance_race():
+    from job_agent.config import Profile
+    from job_agent.profile.answers import Answer, AnswerEngine, Field
+    p = Profile(us_citizen=True, citizenships=["United States", "Examplestan"], current_salary="0", eeo_policy="answers",
+                eeo_answers={"race": "Two or More Races", "race_fallback": ["White"]},
+                disclosures={"related_to_employee": {"confirmed": True, "answer": False},
+                             "has_no_clearance": {"confirmed": True, "answer": True},
+                             "clearance_eligible": {"confirmed": True, "answer": True}})
+    e = AnswerEngine(p)
+    ctx = JobContext(company="DemoCorp", title="Engineer", location="New York, NY")
+
+    def r(label, t="text", opts=()):
+        a = e.resolve(Field(key="k", label=label, type=t, required=True, options=list(opts)), ctx)
+        assert isinstance(a, Answer), (label, a)
+        return a.value
+    assert r("Do you currently hold dual citizenship with another country?", "select", ["Yes", "No"]) == "Yes"
+    assert r("Current Compensation") == "0"
+    assert r("Do you have any relatives at DemoCorp? (If so, please provide their name)") in ("No", False)
+    assert r("Have you held a U.S. government clearance or Public Trust in the past 5 years?", "select",
+             ["Yes - Secret", "No"]) == "No"
+    assert r("Please identify your race", "combobox") == "White"

@@ -389,6 +389,10 @@ class Profile(BaseModel):
     open_to_remote: Optional[bool] = None
     over_18: Optional[bool] = None
     security_clearance: Optional[str] = None  # never inferred
+    # every citizenship the candidate holds, as confirmed by them (e.g. ["United States", "Russia"])
+    citizenships: list[str] = Field(default_factory=list)
+    # the candidate's own figure for current/previous pay questions ("0" for a new grad not employed); never inferred
+    current_salary: Optional[str] = None
     salary_expectation: Optional[str] = None  # None -> leave optional blank / review
     salary_number: Optional[str] = None  # used only when a form insists on a number and the posting gives none
     interview_recording_ok: Optional[bool] = None

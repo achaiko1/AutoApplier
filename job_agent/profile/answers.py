@@ -224,6 +224,17 @@ def _citizen(p: Profile, fld: Field, ctx: JobContext):
     """Citizenship questions answered from the confirmed U.S. citizenship, including 'which country' and
     'if no, ...' follow-ups that don't apply to a U.S. citizen."""
     lab = norm_text(fld.label)
+    others = [c for c in p.citizenships if norm_text(c) not in ("united states", "usa", "us", "united states of america")]
+    if re.search(r"dual (citizen|national)|more than one (citizenship|nationality)|(any )?other (citizenship|"
+                 r"nationalit)|citizen of (any |another )?(other )?countr", lab) and p.citizenships:
+        if fld.options and not all(re.match(r"(?i)\s*(yes|no)\b", o) for o in fld.options):
+            o = next((x for x in fld.options for c in others if re.search(rf"\b{re.escape(c)}\b", x, re.I)), None)
+            if o:
+                return Answer(o, "profile:citizenships")
+        else:
+            return Answer(bool(others), "profile:citizenships")
+    if re.search(r"(which|what|list|all) (countr|citizenship|nationalit)", lab) and p.citizenships and not fld.options:
+        return Answer(", ".join(p.citizenships), "profile:citizenships")
     asks_country = re.search(r"(which|what) (country|countries)|country (of|of your) (citizenship|nationality)|"
                              r"citizenship (country|status)|nationality|if (no|not)\b|other (country|citizenship)|"
                              r"(country|countries) (of|where).{0,30}citizen", lab)
@@ -266,6 +277,15 @@ def _salary(p: Profile, fld: Field, ctx: JobContext):
     range when a number is required)."""
     lab = fld.label.lower()
     if re.search(r"current|previous|history|last", lab):
+        if p.current_salary is not None and str(p.current_salary).strip() != "":
+            v = str(p.current_salary).strip()
+            if fld.type == "number":
+                return Answer(re.sub(r"[^\d.]", "", v) or "0", "profile:current_salary")
+            if fld.options:
+                o = choose_option(fld.options, v) or next((x for x in fld.options if re.search(
+                    r"(?i)\b(n/?a|not applicable|none|not currently employed|unemployed|student)\b|^\$?0\b", x)), None)
+                return Answer(o, "profile:current_salary") if o else Unresolved("salary option not found")
+            return Answer(v, "profile:current_salary")
         return Unresolved("salary history question")  # legally restricted in NY/NJ; never invented
     if p.salary_expectation:
         v = p.salary_expectation
@@ -477,6 +497,11 @@ def _eeo(p: Profile, fld: Field, ctx: JobContext):
                     (o for o in fld.options if re.search(rf"\b{re.escape(cand)}\b", o, re.I)), None)
             if opt:
                 return Answer(opt, "profile:eeo_answers", sensitive=True)
+    if p.eeo_policy == "answers" and not fld.options and re.search(r"\brace\b|ethnic", lab):
+        fb = p.eeo_answers.get("race_fallback")
+        first = fb if isinstance(fb, str) else (list(fb or []) or [None])[0]
+        if first:
+            return Answer(first, "profile:eeo_answers", sensitive=True)  # a type-to-search list with no options read
     if p.eeo_policy == "answers":
         for k, v in p.eeo_answers.items():
             if k in ("race", "race_multi", "ethnicity"):
@@ -1043,7 +1068,8 @@ RULES: list[Rule] = [
      _disclosure("military_service")),
     ("export_control", re.compile(r"export|itar|\bear\b|u s person|us person|deemed export"),
      _disclosure("export_control_eligible")),
-    ("clearance_have", re.compile(r"(do you|currently) (have|hold|possess).{0,30}clearance|active.{0,20}clearance"),
+    ("clearance_have", re.compile(r"(do you|currently) (have|hold|possess).{0,30}clearance|active.{0,20}clearance|"
+                                  r"(have|did) you (ever )?(held|hold|had|have) .{0,40}(clearance|public trust)"),
      _clearance_have),
     ("clearance_obtain", re.compile(r"clearance"), _disclosure("clearance_eligible")),
     ("us_worker", re.compile(r"\b(united states|u s|us) worker\b"),
@@ -1095,7 +1121,8 @@ RULES: list[Rule] = [
                                      r"(former|current) employee|worked (here|for us) before"), _previous_employee),
     ("applied_before", re.compile(r"(applied|interviewed).{0,30}before|previously applied|"
                                   r"applied (for|to) (another|a|any|other|an) (other )?(role|position|job|opening)"), _applied_before),
-    ("relative", re.compile(r"relat(ed|ive|ionship).{0,40}(employ|work|staff|board)|family member"),
+    ("relative", re.compile(r"relat(ed|ive|ionship).{0,40}(employ|work|staff|board)|family member|"
+                            r"\brelatives? (at|in|with|working|who)\b"),
      _disclosure("related_to_employee")),
     ("employment_restrictions", re.compile(r"(employment|work) restriction|restricted from (working|employment)|"
                                            r"prevent you from (working|performing|accepting)"), _disclosure("employment_restrictions")),
