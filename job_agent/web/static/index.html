@@ -57,6 +57,8 @@
 <main>
 <section id="overview">
   <div class="card"><div class="grid" id="stats"></div></div>
+  <div class="card" id="oncallCard" style="display:none"><b>On-call report</b> <span class="small muted" id="oncallAt"></span>
+    <div id="oncallHead" style="margin:6px 0"></div><div id="oncallBody" class="small"></div></div>
   <div class="card">
     <div class="row"><b>Controls</b><span class="muted small" id="nextCycle"></span></div>
     <div class="row" style="margin-top:8px">
@@ -284,7 +286,21 @@ async function loadStatus() {
     ["Blocked", c.BLOCKED || 0], ["Waiting for a later day (best shown first)", c.PARKED || 0], ["Failed", c.FAILED || 0], ["Dry-run completed", c.DRY_RUN_OK || 0],
     ["Success rate", s.success_rate == null ? "–" : s.success_rate + "%"], ["Jobs seen", Object.values(c).reduce((a,b)=>a+b,0)],
     ["AI", s.ai.backend === "none" ? "off" : (s.ai.limited_until ? "waiting until " + new Date(s.ai.limited_until).toLocaleTimeString() : (s.ai.claude_limited_until && s.ai.fallback ? "ChatGPT (Claude resets " + new Date(s.ai.claude_limited_until).toLocaleTimeString() + ")" : (s.ai.ready ? s.ai.backend.replace("_", " ") + (s.ai.fallback ? " + ChatGPT backup" : "") : s.ai.backend + " (not set up)")))],
-    ["AI calls · $ today", `${s.ai.calls_today} · $${(+s.ai.usd_today).toFixed(2)}`]];
+    ["AI calls · $ today", `${s.ai.calls_today} · $${(+s.ai.usd_today).toFixed(2)}`],
+    ["On-call", !s.oncall || !s.oncall.enabled ? "off" : (s.oncall.fix && ["shipped", "deployed", "reverting"].includes(s.oncall.fix.status) ? "fix " + s.oncall.fix.status : (s.oncall.findings && s.oncall.findings.length ? "handling: " + s.oncall.findings[0] : "all clear"))]];
+  const R = s.oncall && s.oncall.report;
+  $("oncallCard").style.display = R ? "" : "none";
+  if (R) {
+    const col = {healthy: "#1a7f37", slowed: "#9a6700", blocked: "#cf222e"}[R.status] || "inherit";
+    $("oncallAt").textContent = "· " + new Date(R.at).toLocaleString() + (R.delivered && R.delivered.length ? " · notified" : "");
+    $("oncallHead").innerHTML = `<b style="color:${col}">${esc(R.status)}</b> · ${esc(R.headline)}`;
+    const fix = s.oncall.fix && s.oncall.fix.status ? `<div>Code fix: ${esc(s.oncall.fix.status)}${s.oncall.fix.summary ? " · " + esc(s.oncall.fix.summary) : ""}</div>` : "";
+    const notice = s.oncall.notice ? `<div class="muted">Latest on-call note: ${esc(s.oncall.notice.message)}</div>` : "";
+    $("oncallBody").innerHTML = (R.issues || []).map(i => `<div>• ${esc(i.issue)}${i.likely_code_bug ? " <span class='muted'>(looks like a code bug: on-call will fix it if it shows again)</span>" : ""}</div>`).join("")
+      + fix + notice
+      + ((s.oncall.versions || []).length ? "<table style='margin-top:8px'><tr><th>version</th><th>since</th><th>tries</th><th>success</th><th>sent/h</th><th>errors</th><th>CAPTCHAs</th></tr>" + s.oncall.versions.slice().reverse().map(v => { const pc = x => x == null ? "–" : Math.round(100 * x) + "%"; return `<tr><td title="${esc(v.subject)}"><code>${esc(v.sha.slice(0, 8))}</code></td><td>${new Date(v.first_start).toLocaleString()}</td><td>${v.tries}</td><td>${pc(v.success_rate)}</td><td>${v.sent_per_hour ?? "–"}</td><td>${pc(v.error_rate)}</td><td>${pc(v.captcha_rate)}</td></tr>`; }).join("") + "</table>" : "")
+      + (s.oncall.history || []).slice(-12).map(h => `<span title="${esc(new Date(h.at).toLocaleString() + ': ' + h.headline)}" style="display:inline-block;width:10px;height:10px;border-radius:2px;margin:6px 2px 0 0;background:${{healthy: "#1a7f37", slowed: "#d4a72c", blocked: "#cf222e"}[h.status]}"></span>`).join("");
+  }
   $("stats").innerHTML = items.map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join("");
   $("nextCycle").textContent = s.next_cycle_at ? " · next scan " + new Date(s.next_cycle_at).toLocaleTimeString() : "";
   $("events").innerHTML = "<table>" + s.events.map(e => `<tr><td class="muted" style="white-space:nowrap">${new Date(e.ts).toLocaleString()}</td><td>${esc(e.kind)}</td><td>${esc(e.message)}</td></tr>`).join("") + "</table>";

@@ -426,3 +426,24 @@ llm:
     concurrency: 1           # raise only after llm-bench shows a gain (and OLLAMA_NUM_PARALLEL >= this)
     max_queue: 32
     cache: true
+# On-call agent: every 5 minutes it looks for blockages (scans failing again and again, browsers idle while
+# jobs are ready, scans going stale, all queued work stuck behind a resting site, the same error repeating)
+# and fixes what it can on the spot. A blockage that survives that goes to Claude Code, which finds the cause
+# and writes a fix with a test; the fix ships only if every test passes, and is reverted automatically if the
+# blockage comes back. See docs/OPERATIONS.md "On-call agent".
+oncall:
+  enabled: true
+  auto_fix: true      # false: diagnose and report, never change code
+  auto_ship: true     # false: fixes are pushed to an oncall/ branch for you to merge
+  model: opus
+  max_fixes_per_day: 3
+  # every 2 hours: the diagnose checks as a report on the dashboard, a Windows notification when things get
+  # worse, recover or a new problem appears, and Claude reading it for bugs the fixed checks miss
+  report_every_minutes: 120
+  report_ai: true
+  report_model: sonnet
+  notify_url: ""       # optional phone push: an ntfy topic URL only you know, e.g. https://ntfy.sh/<long-random-name>
+  # version checkpoints every 3 hours: success rate, sends/hour, errors (CAPTCHA rate shown, never used to decide)
+  # per installed version; a version clearly worse than the last good one is rolled back with a write-up
+  checkpoint_every_minutes: 180
+  rollback_enabled: true

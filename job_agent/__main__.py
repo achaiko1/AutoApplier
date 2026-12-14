@@ -142,6 +142,85 @@ def health(p, stale_minutes: int = 45) -> tuple[int, str]:
     return 0, f"ok: last heartbeat {int(age)} minutes ago"
 
 
+def cmd_oncall(a) -> int:
+    from .oncall import fixer
+    if a.action == "fix":
+        if not a.incident:
+            print("usage: python -m job_agent oncall fix data/oncall/incidents/<id>.json"); return 2
+        res = fixer.run_fix(a.incident)
+        print(json.dumps(res, indent=1, default=str)); return 0 if res.get("outcome") in ("shipped", "newer_version") else 1
+    if a.action == "rollback":
+        res = fixer.run_rollback(a.incident)
+        print(json.dumps(res, indent=1, default=str)); return 0 if res.get("outcome") == "rolled_back" else 1
+    if a.action == "revert":
+        res = fixer.run_revert(a.reason)
+        print(json.dumps(res, indent=1, default=str)); return 0 if res.get("outcome") == "reverted" else 1
+    if a.action == "doctor":
+        return oncall_doctor()
+    from .db import DB
+    from .pipeline import Pipeline
+    p = Pipeline(db=DB())
+    if a.action == "report":  # the periodic report, right now (also notifies if something is wrong)
+        from .oncall import detect, report
+        rep = report.make_report(p, detect.run(p, p.settings.oncall.idle_minutes), p.settings.oncall)
+        print(f"{rep['status'].upper()}: {rep['headline']}")
+        for i in rep.get("issues", []):
+            print(f"  - {i['issue']}" + ("  (likely code bug)" if i.get("likely_code_bug") else ""))
+        print("full report:", rep["file"])
+        return 0
+    if a.action == "versions":  # each installed version's numbers (the * one is running)
+        from .oncall import checkpoints
+        print("Live applications by code version, last 3 days (success = sent / tries not stopped by a CAPTCHA):")
+        print(checkpoints.format_table(checkpoints.by_version(p.db, days=3), fixer.git_head()))
+        reg = checkpoints.regression(p.db, fixer.git_head(), p.settings.oncall)
+        print("\nregression: " + ("; ".join(reg["reasons"]) + f" (vs {reg['good'][:8]})" if reg else "none"))
+        return 0
+    if a.action == "check":  # what the detectors see right now; fixes nothing
+        from .oncall import detect
+        fs = detect.run(p, p.settings.oncall.idle_minutes)
+        for f in fs:
+            print(f"- [{f.kind}{' -> code fix if it persists' if f.escalate else ''}] {f.summary}")
+        print("no blockages found" if not fs else "")
+        return 0
+    print("last check:", json.dumps(p.db.get_state("oncall") or {}, indent=1, default=str)[:4000])
+    print("last notice:", json.dumps(p.db.get_state("oncall_notice") or {}, default=str))
+    print("fix on probation:", json.dumps(fixer.active(), default=str))
+    for e in fixer.history()[-10:]:
+        print(f"  {e.get('at')} {e.get('action')} {e.get('outcome')} {e.get('key', '')[:80]}")
+    return 0
+
+
+def oncall_doctor() -> int:
+    """Can the on-call agent fix and ship on this computer? Checks every prerequisite."""
+    from .config import REPO_ROOT
+    from .oncall import fixer
+    from .profile.llm import _cli_launcher
+    s = ConfigStore().settings()
+    ok = True
+
+    def line(good: bool, text: str, fix: str = "") -> None:
+        nonlocal ok
+        ok = ok and good
+        print(("  ok   " if good else "  FIX  ") + text + ("" if good or not fix else f"\n         -> {fix}"))
+    print("On-call agent prerequisites")
+    line(s.oncall.enabled, "on-call checks are on", "set oncall.enabled: true in data/settings.yaml")
+    line(s.oncall.auto_fix, "automatic code fixes are on", "set oncall.auto_fix: true")
+    line(bool(_cli_launcher(s.llm.cli_path)), "Claude Code is installed", "irm https://claude.ai/install.ps1 | iex, then run claude once")
+    rc, out = fixer.git("rev-parse", "--is-inside-work-tree")
+    line(rc == 0, "the code folder is a git checkout", "reinstall from git (see README)")
+    rc, out = fixer.git("ls-remote", "origin", "refs/heads/main", timeout=60)
+    line(rc == 0, "can read origin/main", out.strip()[-200:])
+    rc, out = fixer.git("push", "--dry-run", "origin", "HEAD:refs/heads/oncall/doctor-check", timeout=120)
+    line(rc == 0, "can push oncall/ branches (git sign-in works without a prompt)",
+         "run once in this folder: git push --dry-run origin HEAD:refs/heads/oncall/doctor-check, and sign in")
+    line((REPO_ROOT / ".github" / "workflows" / "oncall-ship.yml").exists(), "the CI workflow that merges fixes is present")
+    if os.name == "nt":
+        rc, out = fixer.run(["schtasks", "/Query", "/TN", "JobAgentUpdate"], REPO_ROOT, 30)
+        line(rc == 0, "the JobAgentUpdate task exists (installs fixes)", "powershell -File scripts\\install-updater.ps1")
+    print("ready" if ok else "not ready: fix the lines marked FIX")
+    return 0 if ok else 1
+
+
 def cmd_diagnose() -> None:
     """What the agent is doing right now. Read-only: safe while the agent runs."""
     import sqlite3
@@ -392,6 +471,10 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser(c)
     lv = sub.add_parser("live"); lv.add_argument("onoff", choices=["on", "off"])
     so = sub.add_parser("sources"); so.add_argument("--markdown", action="store_true")
+    oc = sub.add_parser("oncall", help="on-call agent: status | check | doctor | fix INCIDENT | revert --reason R")
+    oc.add_argument("action", choices=["status", "check", "report", "versions", "doctor", "fix", "revert", "rollback"])
+    oc.add_argument("incident", nargs="?")
+    oc.add_argument("--reason", default="reverted by hand")
     a = ap.parse_args(argv)
 
     _setup_logging()
@@ -402,6 +485,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd_sources(a.markdown); return 0
     if a.cmd == "diagnose":
         cmd_diagnose(); return 0
+    if a.cmd == "oncall":
+        return cmd_oncall(a)
     if a.cmd == "resume":
         from .profile.resume import add_resume
         rv = add_resume(store, Path(a.file), a.label)

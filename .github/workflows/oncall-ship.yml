@@ -1,0 +1,59 @@
+# Ships fixes written by the on-call agent (job_agent/oncall). The agent pushes one commit on top of main to
+# an oncall/<incident> branch; this workflow checks it with main's own copy of the guardrails, runs the
+# whole test suite on Windows and Linux, and only then fast-forwards main. The self-update on the PC installs
+# main from there (tests again, restart, roll back if the agent does not start). Anything that fails here
+# stays on its branch for a person to look at.
+name: oncall-ship
+on:
+  push:
+    branches: ["oncall/**"]
+concurrency:
+  group: oncall-ship
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Guardrails (main's copy, so a fix cannot loosen its own checks)
+        run: |
+          git fetch origin main
+          git show origin/main:job_agent/oncall/guards.py > "$RUNNER_TEMP/guards.py"
+          python "$RUNNER_TEMP/guards.py" --base origin/main
+  test:
+    needs: guard
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q
+  ship:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fast-forward main to the fix
+        run: |
+          git fetch origin main
+          if [ "$(git rev-parse HEAD~1)" != "$(git rev-parse origin/main)" ]; then
+            echo "main moved since the fix was written; not shipping (the on-call agent redoes it on top of the new main)"
+            exit 1
+          fi
+          git push origin "HEAD:refs/heads/main"
+          git push origin --delete "${GITHUB_REF#refs/heads/}" || true

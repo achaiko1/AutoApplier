@@ -258,7 +258,41 @@ class MatchSettings(BaseModel):
     fallback_quick_min: float = 70  # without Claude: quick score needed to apply
 
 
+class OncallSettings(BaseModel):
+    """The on-call agent: checks for blockages every few minutes, fixes what it can on the spot, and when a
+    problem survives that, has Claude Code find the cause and write a fix that ships through CI and the
+    self-update (tests must pass; a fix that does not clear the problem is reverted automatically)."""
+    enabled: bool = True  # detection and on-the-spot fixes every check_minutes
+    check_minutes: int = 5
+    idle_minutes: int = 15  # browsers with nothing started for this long while jobs are ready = blockage
+    auto_fix: bool = True  # hand a blockage that survives the on-the-spot fixes to Claude Code for a code fix
+    auto_ship: bool = True  # push a fix that passed every check so CI merges it and the updater installs it
+    model: str = "opus"  # `claude --model` for diagnosis and fixes
+    fix_timeout_minutes: int = 40
+    max_fixes_per_day: int = 3
+    max_tries_per_problem: int = 2
+    max_changed_lines: int = 300
+    max_changed_files: int = 8
+    require_failing_test: bool = True  # the fix must add a test that fails on the old code
+    probation_minutes: int = 60  # a shipped fix is watched this long; the same blockage again = revert
+    ship_wait_minutes: int = 45  # how long to wait for CI to merge a pushed fix
+    # the report: the diagnose checks every report_every_minutes, as a dashboard card and a notification when
+    # something is wrong (0 = no reports)
+    report_every_minutes: int = 120
+    report_ai: bool = True  # Claude reads each report for problems the fixed checks don't know
+    report_model: str = "sonnet"
+    notify_url: str = ""  # optional phone push: an ntfy topic URL you own, e.g. https://ntfy.sh/<long-random-name>
+    notify_every_report: bool = False  # false: notify only when things get worse, a new problem appears or it recovers
+    # version checkpoints: each installed version's success rate, sends/hour, errors (and CAPTCHAs, shown only)
+    checkpoint_every_minutes: int = 180
+    rollback_enabled: bool = True  # put the code back to the last version that applied clearly better
+    rollback_min_tries: int = 40  # live tries each version needs before it is compared
+    rollback_min_hours: float = 3
+    max_rollbacks_per_day: int = 1
+
+
 class Settings(BaseModel):
+    oncall: OncallSettings = Field(default_factory=OncallSettings)
     verification: VerificationSettings = Field(default_factory=VerificationSettings)
     # most applications a day that are handed to the candidate (questions, bot checks, personal submit);
     # the rest wait, best first, for the next day. 0 = no limit

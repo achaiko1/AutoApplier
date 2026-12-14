@@ -121,6 +121,83 @@ if the code folder has local edits. Log: `data\logs\update.log`. Update now:
 `powershell -ExecutionPolicy Bypass -File scripts\update-windows.ps1`. Turn off:
 `Unregister-ScheduledTask -TaskName JobAgentUpdate -Confirm:$false`.
 
+## On-call agent
+
+The agent watches itself so a bug does not silently cost hours of applications. Every 5 minutes, whether
+or not anything was sent recently, it checks for active blockages:
+
+| Blockage | What it looks at | Fixed on the spot by |
+|---|---|---|
+| scans failing again and again | 2+ failed cycles (or failed phases: re-checking, discovery, matching) in a row, with the traceback | starting a scan now; restarting the scan loop if it died |
+| apply loop crashing | 3+ crashes in a row | restarting the browsers |
+| browsers idle | jobs ready on sites that are not resting, but nothing started for 15 minutes | freeing stuck applications and claims, removing a leftover update pause, restarting the browsers |
+| stale scans | no scan finished for more than two intervals + 15 minutes | starting a scan; restarting the scan loop |
+| work stuck behind a resting site | all ready jobs, or 90%+ of them (20+) are on sites resting after CAPTCHAs or errors | scanning for jobs on other sites |
+| a repeating error | the same error 5+ times in an hour | (none) |
+
+Each finding and action goes to the activity list (kind `oncall`) and the dashboard's **On-call** tile.
+`python -m job_agent oncall check` shows what the checks see right now; `oncall status` shows the last
+check, any fix on probation and the recent history.
+
+**Reports.** Every 2 hours (`oncall.report_every_minutes`) the on-call agent runs the same checks as
+`python -m job_agent diagnose` and sums them up as **healthy**, **slowed** or **blocked** in one sentence:
+what was sent, how busy the browsers were, what holds the ready queue. Claude (`report_model`, default
+sonnet) also reads the full report for problems the fixed checks don't know about. An issue it calls a likely
+code bug in two reports in a row goes to the fixer below, like any other blockage. Where to see it:
+
+- the dashboard's **On-call report** card (latest report, issues, a strip of the last 12 reports);
+- a Windows notification when things get worse, recover or a new problem appears (not every 2 hours);
+- optional phone push: set `oncall.notify_url` to an [ntfy](https://ntfy.sh) topic only you know (install the
+  ntfy app and subscribe to it). Only the one-line headline is sent;
+- `data\oncall\reports\` keeps a week of full reports; `python -m job_agent oncall report` makes one now.
+
+**Version checkpoints.** Each time the agent starts, the code version it runs is recorded. Every 3 hours
+(`checkpoint_every_minutes`) a checkpoint stores each recent version's own live numbers: success rate (sent /
+tries not stopped by a CAPTCHA), sends per hour, error rate, and the CAPTCHA rate for information. When the
+running version has 40+ tries over 3+ hours and is clearly worse than the previous version with enough data
+(success down by a quarter and 8+ points, or errors up 10+ points, both statistically clear), the on-call agent
+rolls the code back to that version through the same CI path. Claude Code writes up which change most likely
+caused it in `docs/regressions/`. Those lessons are shown to every later fix, so the same mistake is not
+repeated. CAPTCHA rates never decide a rollback. Limits: 1 rollback a day, once per version, never to a version
+from before the checkpoints existed. See them with `python -m job_agent oncall versions` or on the On-call card.
+Turn it off with `rollback_enabled: false`.
+
+**Escalation.** A blockage that is probably in the code (an exception, sites resting because applications
+there fail rather than CAPTCHAs, a hang) and is still there after the on-the-spot fixes (2 to 4 checks)
+goes to Claude Code (`oncall.model`, default opus, on your subscription). It runs in its own process, in a
+separate copy of the code under `data\oncall\wt\` (your code folder is never edited), may only read and
+edit files and run the tests, and returns a diagnosis. If the cause is outside the code (a site is down,
+a usage limit, a question only you can answer) it changes nothing and says so in the activity list.
+
+**Guardrails for shipping without you** (`job_agent/oncall/guards.py`):
+
+- at most 300 changed lines in 8 files; one commit directly on top of main;
+- no changes to `.github/`, `scripts/`, `job_agent/oncall/`, `pyproject.toml`, employer policies, data or
+  secrets; no changed line that touches a safety rail (live mode, kill switch, daily and per-company
+  limits, submit-clicked marker, CAPTCHA handling, attestation, redaction, AI budgets);
+- no deleted or skipped tests, no changed assertions; a new regression test that **fails on the old code**
+  and passes with the fix; the whole suite passes on this PC;
+- then CI (`.github/workflows/oncall-ship.yml`) checks the commit again with **main's** copy of the
+  guardrails, runs the tests on Windows and Linux, and only then fast-forwards main;
+- the self-update installs it at once (tests again, restart, and back to the previous version if the agent
+  does not start or stops answering within a minute; that version is then skipped, `data\update.bad`);
+- the fix is on probation for 60 minutes: if the same blockage returns, a new repeating error starts, or
+  the update was rolled back, the fix is reverted the same way and that problem is marked as needing you.
+
+A fix that fails any guardrail, or that Claude rates high risk, is pushed to `oncall-review/<incident>` for
+you and nothing is installed. Limits: 3 fixes a day, 2 tries per problem, one at a time.
+
+Settings (`data/settings.yaml`, section `oncall`): `enabled`, `auto_fix` (false = diagnose and report
+only), `auto_ship` (false = every fix goes to an `oncall-review/` branch), `model`, `max_fixes_per_day`,
+`max_tries_per_problem`, `max_changed_lines`, `max_changed_files`, `require_failing_test`,
+`probation_minutes`, `idle_minutes`, `report_every_minutes`, `report_ai`, `report_model`, `notify_url`,
+`notify_every_report`.
+
+**One-time setup.** `python -m job_agent oncall doctor` checks every prerequisite: Claude Code signed in,
+git able to push `oncall/` branches without a prompt (run the `git push --dry-run` it prints once and sign
+in), the CI workflow present, and the `JobAgentUpdate` task. If main has branch protection that blocks
+pushes from GitHub Actions, allow the `github-actions` app to push, or set `auto_ship: false`.
+
 ## Email verification codes (Gmail, read-only)
 
 Some portals email a code or a confirmation link in the middle of an application (Greenhouse's

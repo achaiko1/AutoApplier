@@ -34,19 +34,41 @@ class Scheduler:
         n = self.p.db.recover_interrupted()
         if n:
             log.warning("recovered %d interrupted attempts", n)
+        from .oncall import errors
+        from .oncall.agent import OnCall
+        errors.install()  # keeps recent tracebacks for the on-call agent
+        try:  # which code version runs from now on, for the version checkpoints
+            from .oncall import checkpoints, fixer
+            sha = fixer.git_head()
+            checkpoints.record_start(self.p.db, sha, fixer.git("log", "-1", "--format=%s")[1].strip() if sha else "")
+        except Exception:
+            log.exception("could not record the running version")
+        self.oncall = OnCall(self)
         self._thread = threading.Thread(target=self.loop, name="job-agent-scheduler", daemon=True)
         self._thread.start()
         self._applier = threading.Thread(target=self.apply_loop, name="job-agent-apply", daemon=True)
         self._applier.start()
         self._wd_last = time.time()
+        self._oc_last = time.time()
         self._watchdog = threading.Thread(target=self.watchdog_loop, name="job-agent-watchdog", daemon=True)
         self._watchdog.start()
 
     # ------------------------------------------------------------ watchdog
     def watchdog_loop(self) -> None:
-        """Every 30 minutes: if nothing was sent in the last 30 minutes, find out why and fix what can be fixed."""
+        """Every few minutes the on-call agent looks for blockages (failing scans, idle browsers, stale scans,
+        work stuck behind resting sites, repeating errors) whether or not anything was sent. Every 30 minutes:
+        if nothing was sent in the last 30 minutes, find out why and fix what can be fixed."""
         while not self._exit:
             time.sleep(60)
+            oc = self.p.settings.oncall
+            if oc.enabled and getattr(self, "oncall", None) is not None and \
+                    time.time() - getattr(self, "_oc_last", 0) >= max(1, oc.check_minutes) * 60:
+                self._oc_last = time.time()
+                try:
+                    self.oncall.check()
+                except Exception as e:
+                    log.exception("on-call check failed")
+                    self.p.db.log("oncall", f"on-call check failed: {e}", "error")
             if time.time() - getattr(self, "_wd_last", 0) < 1800:
                 continue
             self._wd_last = time.time()
@@ -114,11 +136,45 @@ class Scheduler:
             found.append(f"only {len(ready)} jobs ready to send")
         self.poke()
         did.append("started a scan of every board now")
+        oc = db.get_state("oncall") or {}  # what the on-call checks see (they run every few minutes)
+        found += [f"on-call: {f.get('summary', '')[:160]}" for f in oc.get("findings", [])]
         db.set_state("watchdog", rep)
         db.log("watchdog", "no applications in 30 min. Found: " + ("; ".join(found) or "nothing wrong") +
                ". Did: " + "; ".join(did), "warning")
         log.warning("watchdog: %s", _json.dumps(rep))
         return rep
+
+    def loop_alive(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def restart_loop(self) -> None:
+        self._thread = threading.Thread(target=self.loop, name="job-agent-scheduler", daemon=True)
+        self._thread.start()
+
+    def restart_apply(self) -> None:
+        """A fresh apply loop; the old one retires at its next check (see apply_loop's generation)."""
+        self._applier = threading.Thread(target=self.apply_loop, name="job-agent-apply", daemon=True)
+        self._applier.start()
+
+    def _health(self, key: str, error: Exception | dict | None) -> None:
+        """Consecutive failures of the scan cycle / apply loop, with the traceback, for the on-call agent.
+        ``error``: the exception being handled, or a phase error recorded by Pipeline.cycle."""
+        import traceback
+        try:
+            h = self.p.db.get_state(key) or {}
+            if error is None:
+                if h.get("failures"):
+                    self.p.db.set_state(key, {"failures": 0, "ok_at": iso(utcnow())})
+                return
+            if isinstance(error, dict):
+                msg, tb = (f"{error.get('phase')}: {error.get('error')}", error.get("traceback") or "")
+            else:
+                msg, tb = f"{type(error).__name__}: {error}", traceback.format_exc()
+            n = int(h.get("failures") or 0) + 1
+            self.p.db.set_state(key, {"failures": n, "first_failed_at": h.get("first_failed_at") or iso(utcnow()),
+                                      "last_failed_at": iso(utcnow()), "error": msg[:600], "traceback": tb[-6000:]})
+        except Exception:
+            log.exception("could not record %s", key)
 
     def poke(self) -> None:
         """Run a cycle as soon as possible."""
@@ -142,9 +198,11 @@ class Scheduler:
                 if running() and not update_pending():
                     out = self.p.run_applications(100000, stop_check=lambda: not running(), keep_going=running)
                     self.p.db.set_state("last_apply", {"at": iso(utcnow()), "summary": out})
+                    self._health("apply_loop_health", None)
             except Exception as e:
                 log.exception("apply loop failed")
                 self.p.db.log("scheduler", f"apply loop failed: {e}", "error")
+                self._health("apply_loop_health", e)
             time.sleep(30)
 
     def _apply_between_scans(self) -> bool:
@@ -172,9 +230,11 @@ class Scheduler:
                     self.busy = True
                     interval = self.p.settings.scan_interval_minutes
                     self.p.db.set_state("next_cycle_at", iso(utcnow() + timedelta(minutes=interval)))
+                    phase_errors = []
                     if state == "running":
                         # scanning only: the apply loop runs on its own and never waits for a scan
-                        self.p.cycle(stop_check=lambda: self.p.state() != "running" or self.p.killed(), apply=False)
+                        out = self.p.cycle(stop_check=lambda: self.p.state() != "running" or self.p.killed(), apply=False)
+                        phase_errors = (out or {}).get("phase_errors") or []
                     else:
                         self.p.discover()
                         self.p.qualify()
@@ -184,9 +244,11 @@ class Scheduler:
                             self.p.db.log("scheduler", f"match while paused failed: {e}", "error")
                         self.p.sync()
                     self.busy = False
+                    self._health("cycle_health", phase_errors[0] if phase_errors else None)
             except Exception as e:  # never let the loop die
                 self.busy = False
                 log.exception("cycle failed")
                 self.p.db.log("scheduler", f"cycle failed: {e}", "error")
+                self._health("cycle_health", e)
             self._wake.wait(30)
             self._wake.clear()
