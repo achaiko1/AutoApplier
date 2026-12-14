@@ -6,12 +6,13 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-OPEN = re.compile(r"\b(describe|explain|tell us|tell me|walk (us|me) through|give (us )?an example|elaborate|briefly|"
+OPEN = re.compile(r"(?<![-\w])(describe\b|explain|tell us|tell me|walk (us|me) through|give (us )?an example|elaborate|briefly|"
                   r"share (what|how|why|an example|more|your thoughts|details|a time|something)|"
                   r"why\b|how (did|do|would|have|will) you (approach|handle|solve|build|design|decide|use|work|deal|"
-                  r"manage|learn|go about|prioriti|stay|keep)|"
+                  r"manage|go about|prioriti|stay|keep)|"
                   r"what (was|is|are|were|would|did) (the|your|a|an|one|some) .{0,40}(experience|project|approach|"
-                  r"challenge|accomplish|achievement|reason|motivat|example|interest|proud|biggest|hardest|most)|"
+                  r"challenge|accomplish|achievement|reason|motivat|example|interest|proud|biggest|hardest|"
+                  r"most (meaningful|challenging|interesting|difficult|impactful|significant|substantial))|"
                   r"which .{0,60}\b(have you|did you) (built|used|worked|led|shipped|developed|created|deployed))", re.I)
 WHERE_Q = re.compile(r"^\s*(from )?(where|what (city|address|location|state|country|timezone|time zone)|which "
                      r"(city|location|office|state|country|timezone))\b|\b(what|which) (is the )?(address|city|location)"

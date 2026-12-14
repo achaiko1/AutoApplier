@@ -60,3 +60,14 @@ def test_where_question_answered_yes_is_caught_short_fields_pass():
     assert "where" in problem("From where do you intend to work?", "text", "Yes", source="profile:country")
     assert problem("How did you hear about this job?", "text", "Company website", source="default:how_heard") is None
     assert problem("What year did you graduate high school?", "text", "2022") is None
+
+
+def test_rule_fixes_from_audit():
+    from job_agent.profile.answers import RULES
+    rx = dict((r[0], r[1]) for r in RULES)
+    assert not rx["duolingo"].search("why are you interested in duolingo?")
+    assert rx["duolingo"].search("do you have a duolingo english test score?")
+    assert rx["full_name"].search("please indicate your acceptance to the above described recording policy by typing your name.")
+    assert problem("What is the name of your current or most recent employer?", "text", "Example Corp") is None
+    assert problem("How did you learn about this position", "text", "Company website") is None
+    assert "None" in problem("Have you ever worked for Example Corp?", "text", "N/A", source="profile:previous_employers")

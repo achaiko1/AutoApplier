@@ -1124,7 +1124,7 @@ RULES: list[Rule] = [
      _licenses),
     ("ai_policy", re.compile(r"\bai\b.{0,25}polic|polic.{0,25}\b(ai|artificial intelligence)\b|"
                              r"(use of|using) (ai|artificial intelligence).{0,40}interview"), _ack_option),
-    ("duolingo", re.compile(r"duolingo"),
+    ("duolingo", re.compile(r"duolingo (english )?(test|score|det\b)|\bdet score|duolingo account|duolingo username"),
      lambda p, f, c: Answer(None, "skip") if not f.required else Answer("N/A", "rule:no_duolingo")),
     ("masters", re.compile(r"master.{0,3}s? (degree )?(qualification|classification|grade|result|award)"),
      lambda p, f, c: _no_masters(p, f)),
@@ -1175,7 +1175,8 @@ RULES: list[Rule] = [
     ("last_name", re.compile(r"^(legal |preferred )?last name|^(family|sur) ?name"), _name("last")),
     ("preferred_name", re.compile(r"preferred (first )?name|nickname"), _name("preferred")),
     ("full_name", re.compile(r"^(full |legal )?name$|^your name|full legal name|^(please )?(enter|type|provide) (your )?"
-                             r"(full |legal )*name|^(full name|name) \(?(first|as it)"), _name("full")),
+                             r"(full |legal )*name|^(full name|name) \(?(first|as it)|by typing your (full |legal )?name|"
+                             r"type your (full |legal )?name (below|here|to)"), _name("full")),
     ("email", re.compile(r"e ?mail"), _text_fact("email", True)),
     ("phone_type", re.compile(r"phone (device )?type|type of phone|phone device"),
      lambda p, f, c: Answer("Mobile", "default:phone_type")),
