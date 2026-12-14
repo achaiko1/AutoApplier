@@ -273,6 +273,13 @@ class OncallSettings(BaseModel):
     require_failing_test: bool = True  # the fix must add a test that fails on the old code
     probation_minutes: int = 60  # a shipped fix is watched this long; the same blockage again = revert
     ship_wait_minutes: int = 45  # how long to wait for CI to merge a pushed fix
+    # the report: the diagnose checks every report_every_minutes, as a dashboard card and a notification when
+    # something is wrong (0 = no reports)
+    report_every_minutes: int = 120
+    report_ai: bool = True  # Claude reads each report for problems the fixed checks don't know
+    report_model: str = "sonnet"
+    notify_url: str = ""  # optional phone push: an ntfy topic URL you own, e.g. https://ntfy.sh/<long-random-name>
+    notify_every_report: bool = False  # false: notify only when things get worse, a new problem appears or it recovers
 
 
 class Settings(BaseModel):

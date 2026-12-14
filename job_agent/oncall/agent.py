@@ -6,6 +6,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta
 from typing import Callable, Optional
@@ -13,7 +14,7 @@ from typing import Callable, Optional
 from ..config import REPO_ROOT, data_dir
 from ..db import iso, parse_iso
 from ..models import utcnow
-from . import detect, errors, fixer
+from . import detect, errors, fixer, report
 
 log = logging.getLogger("job_agent.oncall")
 
@@ -46,6 +47,9 @@ class OnCall:
         self.seen: dict[str, dict] = {}
         self._healed: dict[str, float] = {}
         self._told: set[str] = set()
+        self._reporting = False
+        self.sync_reports = False  # tests: run the report inline
+        self.report_hooks: dict = {}  # tests: fake triage / diagnose text / delivery
 
     # ------------------------------------------------------------ main check
     def check(self, now: Optional[datetime] = None) -> dict:
@@ -79,7 +83,34 @@ class OnCall:
         if rep["did"]:
             db.log("oncall", "did: " + "; ".join(rep["did"])[:1500], "warning")
         db.set_state("oncall", rep)
+        if oc.report_every_minutes > 0 and report.due(p, oc, now) and not self._reporting:
+            self._reporting = True
+            if self.sync_reports:
+                self.report(findings)
+            else:
+                threading.Thread(target=self.report, args=(findings,), name="job-agent-oncall-report",
+                                 daemon=True).start()
         return rep
+
+    def report(self, findings: list) -> Optional[dict]:
+        """The periodic report (it can take a minute when Claude reads it, so it runs on its own thread)."""
+        try:
+            rep = report.make_report(self.p, findings, self.p.settings.oncall, **self.report_hooks)
+            for issue in rep.get("recurring_bugs", []):  # named as a likely code bug in two reports in a row
+                f = detect.Finding("report_issue", "report:" + issue["key"][:80], issue["issue"][:300],
+                                   escalate=True, persist_checks=1,
+                                   detail={"evidence": issue.get("evidence", ""), "report_file": rep.get("file"),
+                                           "report_headline": rep["headline"]})
+                s = self.seen.setdefault(f.key, {"first": rep["at"], "checks": 0, "summary": f.summary})
+                s["checks"] += 1
+                self.escalate(f, utcnow())
+            return rep
+        except Exception as e:
+            log.exception("on-call report failed")
+            self.p.db.log("oncall", f"on-call report failed: {e}", "error")
+            return None
+        finally:
+            self._reporting = False
 
     # ------------------------------------------------------------ on-the-spot fixes
     def _due(self, kind: str) -> bool:
@@ -172,6 +203,8 @@ class OnCall:
                 "summary": f.summary, "detail": f.detail, "first_seen": self.seen[f.key]["first"],
                 "checks": self.seen[f.key]["checks"], "tracebacks": tbs[:4],
                 "thread_stacks": errors.thread_stacks() if f.kind in ("scan_stale", "idle_browsers") else "",
+                "diagnose": (open(f.detail["report_file"], encoding="utf-8").read()[-12000:]
+                             if f.detail.get("report_file") and os.path.exists(f.detail["report_file"]) else ""),
                 "recent_events": events, "agent_state": p.state(),
                 "settings": {"live_mode": s.live_mode, "scan_interval_minutes": s.scan_interval_minutes,
                              "parallel_workers": s.rate_limits.parallel_workers, "llm_backend": s.llm.backend},

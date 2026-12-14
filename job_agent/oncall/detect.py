@@ -135,10 +135,13 @@ def resting_pileup(p, now: datetime, resting: Optional[set] = None) -> Optional[
     resting = _resting(p) if resting is None else resting
     if not resting:
         return None
-    if p.queue(limit=10, skip_ats=tuple(sorted(resting))):
-        return None
-    held = p.queue(limit=200)
+    held = p.queue(limit=2000)
     if not held:
+        return None
+    free = [r for r in held if (r["ats"] or "") not in resting]
+    behind = len(held) - len(free)
+    # 12-13 evening: 287 of 290 ready jobs on Ashby while it rested, and the browsers sat idle
+    if free and not (len(held) >= 20 and behind >= 0.9 * len(held)):
         return None
     since = iso(now - timedelta(hours=2))
     sites, failing = {}, []
@@ -157,10 +160,11 @@ def resting_pileup(p, now: datetime, resting: Optional[set] = None) -> Optional[
         if rows and len(failed) * 2 >= len(rows):
             failing.append(ats)
     return Finding("resting_pileup", "resting_pileup:" + ",".join(sorted(resting)),
-                   f"all {len(held)} ready jobs are on resting sites ({', '.join(sorted(resting))})"
+                   f"{behind} of {len(held)} ready jobs wait on resting sites ({', '.join(sorted(resting))})"
                    + (f"; {', '.join(failing)} rest because applications there fail, not because of CAPTCHAs"
                       if failing else ""),
-                   escalate=bool(failing), persist_checks=3, detail={"sites": sites, "ready": len(held)})
+                   escalate=bool(failing), persist_checks=3,
+                   detail={"sites": sites, "ready": len(held), "behind_resting": behind, "free": len(free)})
 
 
 SKIP_BURST = re.compile(r"^(cycle failed|apply loop failed|watchdog|on-call)", re.I)

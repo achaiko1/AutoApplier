@@ -437,3 +437,9 @@ oncall:
   auto_ship: true     # false: fixes are pushed to an oncall/ branch for you to merge
   model: opus
   max_fixes_per_day: 3
+  # every 2 hours: the diagnose checks as a report on the dashboard, a Windows notification when things get
+  # worse, recover or a new problem appears, and Claude reading it for bugs the fixed checks miss
+  report_every_minutes: 120
+  report_ai: true
+  report_model: sonnet
+  notify_url: ""       # optional phone push: an ntfy topic URL only you know, e.g. https://ntfy.sh/<long-random-name>

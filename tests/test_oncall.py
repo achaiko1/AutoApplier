@@ -22,6 +22,7 @@ def _pipeline(profile, live=False, workers=2):
     s.match.enabled = False
     s.live_mode = live
     s.rate_limits.parallel_workers = workers
+    s.oncall.report_every_minutes = 0  # report tests turn it on and run it inline
     store.save_settings(s)
     p = Pipeline(store=store, db=DB())
     p.set_state("running")
@@ -210,8 +211,23 @@ def test_all_work_behind_a_resting_site(profile, monkeypatch):
     monkeypatch.setattr(p, "bot_check_burst_ats", lambda *a, **k: {"lever"})
     f = detect.resting_pileup(p, now)
     assert f and f.escalate and "lever" in f.summary and f.detail["sites"]["lever"]["failed"] == 6
-    _job(p.db, "Beta", "greenhouse", 1)
-    assert detect.resting_pileup(p, now) is None  # other sites still have work
+    for i in range(3):
+        _job(p.db, f"Beta{i}", "greenhouse", i)
+    assert detect.resting_pileup(p, now) is None  # other sites still have plenty of work
+
+
+def test_most_work_behind_a_resting_site(profile, monkeypatch):
+    """12-13 evening: 287 of 290 ready jobs were on Ashby while it rested after CAPTCHAs; browsers idle."""
+    from job_agent.models import utcnow
+    from job_agent.oncall import detect
+    p = _pipeline(profile, live=True)
+    for i in range(29):
+        _job(p.db, f"Co{i}", "ashby", i)
+    _job(p.db, "Other", "greenhouse", 99)
+    monkeypatch.setattr(p, "walled_ats", lambda *a, **k: {"ashby"})
+    monkeypatch.setattr(p, "bot_check_burst_ats", lambda *a, **k: set())
+    f = detect.resting_pileup(p, utcnow())
+    assert f and "29 of 30" in f.summary and not f.escalate  # CAPTCHAs, not our bug: report, don't patch code
 
 
 def test_error_burst(profile):
@@ -493,3 +509,72 @@ def test_revert_goes_through_the_same_path(scratch, data_dir):
     _g(local, "fetch", "-q", "origin"); _g(local, "checkout", "-q", "--detach", "origin/main")
     check = subprocess.run([sys.executable, guards, "--base", "HEAD~1"], cwd=local, capture_output=True, text=True)
     assert check.returncode == 0, check.stdout
+
+
+# ---------------------------------------------------------------- the periodic report
+
+def _report_pipeline(profile, monkeypatch, live=True):
+    p = _pipeline(profile, live=live)
+    s = p.store.settings(); s.oncall.report_every_minutes = 120; s.llm.backend = "claude_code"; p.store.save_settings(s)
+    import job_agent.profile.llm as llm_mod
+    monkeypatch.setattr(llm_mod.LLM, "waiting", lambda self: None)
+    return p
+
+
+def test_report_flags_work_stuck_behind_a_resting_site_and_notifies(profile, monkeypatch):
+    from job_agent.oncall.agent import OnCall
+    p = _report_pipeline(profile, monkeypatch)
+    for i in range(29):
+        _job(p.db, f"Co{i}", "ashby", i)
+    _job(p.db, "Other", "greenhouse", 99)
+    monkeypatch.setattr(p, "walled_ats", lambda *a, **k: {"ashby"})
+    monkeypatch.setattr(p, "bot_check_burst_ats", lambda *a, **k: set())
+    sent = []
+    oc = OnCall(FakeSched(p), spawn=lambda a: None)
+    oc.sync_reports = True
+    oc.report_hooks = {"triage": lambda snap, text, model: None, "text_fn": lambda: "== Agent ==\n  fake diagnose",
+                       "deliver_fn": lambda rep, prev, url, always: sent.append(rep) or ["windows"]}
+    oc.check()
+    rep = p.db.get_state("oncall_report")
+    assert rep["status"] == "blocked" and "ashby" in rep["headline"]
+    assert rep["snapshot"]["ready_behind_resting"] == 29 and sent
+    assert "fake diagnose" in Path(rep["file"]).read_text(encoding="utf-8")
+    oc.check()  # not due again for 2 hours
+    assert len(p.db.get_state("oncall_reports")) == 1
+
+
+def test_report_notifies_only_on_change():
+    from job_agent.oncall.report import deliver
+    shown = []
+    t = lambda title, body: shown.append(title) or True
+    ok = {"status": "healthy", "headline": "fine", "issues": []}
+    bad = {"status": "blocked", "headline": "stuck", "issues": [{"key": "a", "issue": "x"}]}
+    assert deliver(ok, {"status": "healthy"}, "", False, toast_fn=t) == []
+    assert deliver(bad, ok, "", False, toast_fn=t) == ["windows"]
+    assert deliver(bad, bad, "", False, toast_fn=t) == []  # same problem: no repeat
+    assert deliver(ok, bad, "", False, toast_fn=t) == ["windows"] and shown[-1].endswith("back to normal")
+    pushed = []
+    deliver(bad, ok, "https://ntfy.example/t", False, toast_fn=t, push_fn=lambda *a: pushed.append(a) or True)
+    assert pushed and pushed[0][3] == "high"
+
+
+def test_claude_reading_a_code_bug_twice_starts_a_fix(profile, monkeypatch):
+    from job_agent.oncall.agent import OnCall
+    p = _report_pipeline(profile, monkeypatch, live=False)
+    issue = {"key": "workday-upload-crash", "issue": "every Workday application fails at the resume upload",
+             "evidence": "FAILED | Workday | TypeError", "likely_code_bug": True}
+    triage = lambda snap, text, model: {"status": "slowed", "headline": "Workday applications all fail",
+                                        "issues": [issue]}
+    spawned = []
+    oc = OnCall(FakeSched(p), spawn=spawned.append)
+    oc.sync_reports = True
+    oc.report_hooks = {"triage": triage, "text_fn": lambda: "diag", "deliver_fn": lambda *a: []}
+    oc.check()
+    assert p.db.get_state("oncall_report")["status"] == "slowed" and not spawned  # once could be noise
+    from job_agent.db import iso
+    from job_agent.models import utcnow
+    r = p.db.get_state("oncall_report"); r["at"] = iso(utcnow() - timedelta(hours=3)); p.db.set_state("oncall_report", r)
+    oc.check()
+    assert spawned and spawned[0][0] == "fix"
+    inc = json.loads(Path(spawned[0][1]).read_text(encoding="utf-8"))
+    assert inc["kind"] == "report_issue" and inc["diagnose"].startswith("SLOWED")

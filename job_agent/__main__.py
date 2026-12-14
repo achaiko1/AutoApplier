@@ -157,6 +157,14 @@ def cmd_oncall(a) -> int:
     from .db import DB
     from .pipeline import Pipeline
     p = Pipeline(db=DB())
+    if a.action == "report":  # the periodic report, right now (also notifies if something is wrong)
+        from .oncall import detect, report
+        rep = report.make_report(p, detect.run(p, p.settings.oncall.idle_minutes), p.settings.oncall)
+        print(f"{rep['status'].upper()}: {rep['headline']}")
+        for i in rep.get("issues", []):
+            print(f"  - {i['issue']}" + ("  (likely code bug)" if i.get("likely_code_bug") else ""))
+        print("full report:", rep["file"])
+        return 0
     if a.action == "check":  # what the detectors see right now; fixes nothing
         from .oncall import detect
         fs = detect.run(p, p.settings.oncall.idle_minutes)
@@ -452,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
     lv = sub.add_parser("live"); lv.add_argument("onoff", choices=["on", "off"])
     so = sub.add_parser("sources"); so.add_argument("--markdown", action="store_true")
     oc = sub.add_parser("oncall", help="on-call agent: status | check | doctor | fix INCIDENT | revert --reason R")
-    oc.add_argument("action", choices=["status", "check", "doctor", "fix", "revert"])
+    oc.add_argument("action", choices=["status", "check", "report", "doctor", "fix", "revert"])
     oc.add_argument("incident", nargs="?")
     oc.add_argument("--reason", default="reverted by hand")
     a = ap.parse_args(argv)

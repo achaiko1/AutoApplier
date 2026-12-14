@@ -130,12 +130,24 @@ or not anything was sent recently, it checks for active blockages:
 | apply loop crashing | 3+ crashes in a row | restarting the browsers |
 | browsers idle | jobs ready on sites that are not resting, but nothing started for 15 minutes | freeing stuck applications and claims, removing a leftover update pause, restarting the browsers |
 | stale scans | no scan finished for more than two intervals + 15 minutes | starting a scan; restarting the scan loop |
-| everything behind a resting site | every ready job is on a site resting after CAPTCHAs or errors | scanning for jobs on other sites |
+| work stuck behind a resting site | all ready jobs, or 90%+ of them (20+) are on sites resting after CAPTCHAs or errors | scanning for jobs on other sites |
 | a repeating error | the same error 5+ times in an hour | (none) |
 
 Each finding and action goes to the activity list (kind `oncall`) and the dashboard's **On-call** tile.
 `python -m job_agent oncall check` shows what the checks see right now; `oncall status` shows the last
 check, any fix on probation and the recent history.
+
+**Reports.** Every 2 hours (`oncall.report_every_minutes`) the on-call agent runs the same checks as
+`python -m job_agent diagnose` and sums them up as **healthy**, **slowed** or **blocked** in one sentence:
+what was sent, how busy the browsers were, what holds the ready queue. Claude (`report_model`, default
+sonnet) also reads the full report for problems the fixed checks don't know about. An issue it calls a likely
+code bug in two reports in a row goes to the fixer below, like any other blockage. Where to see it:
+
+- the dashboard's **On-call report** card (latest report, issues, a strip of the last 12 reports);
+- a Windows notification when things get worse, recover or a new problem appears (not every 2 hours);
+- optional phone push: set `oncall.notify_url` to an [ntfy](https://ntfy.sh) topic only you know (install the
+  ntfy app and subscribe to it). Only the one-line headline is sent;
+- `data\oncall\reports\` keeps a week of full reports; `python -m job_agent oncall report` makes one now.
 
 **Escalation.** A blockage that is probably in the code (an exception, sites resting because applications
 there fail rather than CAPTCHAs, a hang) and is still there after the on-the-spot fixes (2 to 4 checks)
@@ -165,7 +177,8 @@ you and nothing is installed. Limits: 3 fixes a day, 2 tries per problem, one at
 Settings (`data/settings.yaml`, section `oncall`): `enabled`, `auto_fix` (false = diagnose and report
 only), `auto_ship` (false = every fix goes to an `oncall-review/` branch), `model`, `max_fixes_per_day`,
 `max_tries_per_problem`, `max_changed_lines`, `max_changed_files`, `require_failing_test`,
-`probation_minutes`, `idle_minutes`.
+`probation_minutes`, `idle_minutes`, `report_every_minutes`, `report_ai`, `report_model`, `notify_url`,
+`notify_every_report`.
 
 **One-time setup.** `python -m job_agent oncall doctor` checks every prerequisite: Claude Code signed in,
 git able to push `oncall/` branches without a prompt (run the `git push --dry-run` it prints once and sign

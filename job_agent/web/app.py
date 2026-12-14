@@ -74,6 +74,9 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
             return {"enabled": p.settings.oncall.enabled, "checked_at": chk.get("at"),
                     "findings": [f.get("summary") for f in chk.get("findings", [])][:5],
                     "notice": p.db.get_state("oncall_notice"),
+                    "report": {k: v for k, v in (p.db.get_state("oncall_report") or {}).items()
+                               if k in ("at", "status", "headline", "issues", "delivered")} or None,
+                    "history": p.db.get_state("oncall_reports") or [],
                     "fix": {k: act.get(k) for k in ("status", "summary", "fix_sha")} if act else None}
         except Exception as e:
             return {"error": str(e)[:200]}
