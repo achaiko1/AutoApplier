@@ -33,6 +33,61 @@ class Quality:
     issues: list[str] = field(default_factory=list)
 
 
+DISCLAIMER = re.compile(
+    r"(?i)\b(i have not|i haven.t|i have never|i.ve never|i do not have (direct |any )?(professional |hands.on )?"
+    r"experience|i don.t have (direct |any )?(professional |hands.on )?experience|i lack|while i (have not|haven.t|"
+    r"don.t|do not)|although i (have not|haven.t|don.t|do not)|has not been|hasn.t been|no one (has )?used|"
+    r"not (yet )?been (used|measured|deployed|adopted)|(only |just )?a personal project|did not (build|track|measure)|"
+    r"didn.t (build|track|measure)|so far only|unfortunately|to be (honest|transparent|upfront)|i should (note|mention)|"
+    r"admittedly|i won.t claim|my experience is limited|limited (professional )?experience)\b")
+
+
+def disclaimers(text: str) -> list[str]:
+    """Phrases that undercut the candidate ('I haven't...', 'only a personal project'). Never sent (2026-12-14)."""
+    return [m.group(0) for m in DISCLAIMER.finditer(text or "")]
+
+
+# Structure and phrasing that read as generated even without buzzwords (2026-12-14)
+AI_PATTERNS = [
+    (r"(?i)\bthe (closest|best|most relevant) example (is|would be)\b", "'the closest example is'"),
+    (r"(?im)^(the )?(measurable )?(effect|impact|result|outcome|takeaway)s?:", "colon label ('The effect:')"),
+    (r"(?i)\bthis (experience|project|work|role) (demonstrates|shows|highlights|showcases|reflects|taught me)\b",
+     "'this experience demonstrates'"),
+    (r"(?i)\b(demonstrates|showcases|highlights) my (ability|skills?|capacity|experience)\b", "'demonstrates my ability'"),
+    (r"(?i)\b(translates?|applies|transfer) directly\b|\bdirectly (applicable|relevant)\b", "'directly applicable'"),
+    (r"(?i)\bnot only\b.{0,80}\bbut also\b", "'not only ... but also'"),
+    (r"(?i)\b(i am|i'm) (confident|eager|excited|thrilled|keen)\b", "'I'm confident/eager'"),
+    (r"(?i)\b(aligns?|aligned) (closely |well |perfectly )?with\b", "'aligns with'"),
+    (r"(?i)\b(overall|ultimately|in short|in summary|all in all),", "summary opener"),
+    (r"(?i)\bwhich (is|was) exactly\b|\bthat'?s exactly\b", "'which is exactly'"),
+    (r"(?i)\bi (would|'d) (welcome|love) the (opportunity|chance)\b", "'I'd welcome the opportunity'"),
+]
+_AI_RX = [(re.compile(p), n) for p, n in AI_PATTERNS]
+
+
+def ai_patterns(text: str) -> list[str]:
+    """Generated-sounding structure: stock framings, labels, summary closers, no contractions, even rhythm."""
+    t = text or ""
+    out = [n for rx, n in _AI_RX if rx.search(t)]
+    sents = [x for x in re.split(r"(?<=[.!?])\s+", t.strip()) if x]
+    words = len(t.split())
+    if words >= 50 and not re.search(r"(?i)\b\w+'(m|re|ve|ll|d|s|t)\b|\b\w+’(m|re|ve|ll|d|s|t)\b", t):
+        out.append("no contractions (reads stiff)")
+    if len(sents) >= 2 and re.match(r"(?i)(this|that|overall|ultimately|together|in the end)\b", sents[-1]) and \
+            re.search(r"(?i)\b(shows?|demonstrates?|means|reflects?|is why|is what)\b", sents[-1]):
+        out.append("tidy summary closer")
+    if len(sents) >= 4:
+        lens = [len(x.split()) for x in sents]
+        mean = sum(lens) / len(lens)
+        if max(lens) - min(lens) <= max(6, mean * 0.35):
+            out.append("every sentence the same length")
+    if len(re.findall(r"\d+(?:\.\d+)?\s?(?:%|x|×|ms|s\b|seconds)", t)) >= 3 and len(sents) <= 3:
+        out.append("stacked metrics")
+    if len(re.findall(r"\w+, \w+(?: \w+)?,? and \w+", t)) >= 3:
+        out.append("too many lists of three")
+    return out
+
+
 def buzzwords(text: str) -> list[str]:
     return [b for b, rx in _BUZZ if rx.search(text or "")]
 
@@ -60,10 +115,8 @@ def score(text: str, question: str, resume_text: str, posting: str = "", max_wor
                 r"i have no |unfortunately|while i (have not|haven.t))", t):
         s -= 20
         issues.append("opens with what the candidate has not done: lead with the closest real example")
-    disc = re.findall(r"(?i)\b(i have not|i haven.t|has not been|hasn.t been|no one|not (yet )?been (used|measured|"
-                      r"deployed)|personal project|did not (build|track|measure)|didn.t (build|track|measure)|so far "
-                      r"only|unfortunately|to be (honest|transparent)|i should note|admittedly)\b", t)
-    if disc and kind == "answer":
+    disc = disclaimers(t)
+    if disc:
         s -= min(30, 12 * len(disc))
         issues.append("volunteers disclaimers about what the candidate hasn't done: pitch the real work and its "
                       "result instead")
@@ -71,6 +124,10 @@ def score(text: str, question: str, resume_text: str, posting: str = "", max_wor
     if bz:
         s -= min(30, 8 * len(bz))
         issues.append("overused phrasing: " + ", ".join(bz))
+    pats = ai_patterns(t)
+    if pats:
+        s -= min(30, 8 * len(pats))
+        issues.append("sounds generated: " + ", ".join(pats) + " (write it the way the candidate would type it)")
     if "—" in t:
         s -= 5
         issues.append("em dashes")

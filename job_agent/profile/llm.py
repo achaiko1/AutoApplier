@@ -568,7 +568,9 @@ class LLM:
 
     # --- tasks
     def generate(self, fld: Field, ctx: JobContext, p: Profile) -> Optional[str]:
-        limit = f" Keep it under {fld.max_length} characters." if fld.max_length else " Keep it under 150 words."
+        cap = 90  # short, confident, human (2026-12-14)
+        limit = (f" Keep it under {min(fld.max_length, cap * 6)} characters and {cap} words, 2 to 5 sentences."
+                 if fld.max_length else f" Keep it under {cap} words, 2 to 5 sentences.")
         if fld.type != "textarea" and not re.search(r"why|describe|tell us|explain|share|cover letter", fld.label, re.I):
             # a one-line field: just the value a person would type
             limit = (" This is a short form field: reply with only the value a person would type "
@@ -595,15 +597,16 @@ class LLM:
                   "multi-part question, in order. A yes/no question starts with Yes or No. For willingness questions the candidate is "
                   "flexible. Reply NO_ANSWER only when the question asks for a specific fact that is not in the facts "
                   "(an ID number, a reference's contact details, a legal status). "
-                  "Write it the way a strong candidate would: answer the exact question in the first sentence, then "
-                  "back it with one specific project, role or result from the facts (with its real number if there is "
-                  "one) that fits what this posting asks for. Name the company or product once if it helps. Vary sentence "
-                  "length, keep it natural and direct, and stop when the point is made: no summary sentence, no filler, "
-                  "no repeating the question.")
+                  "Write it the way the candidate would type it themselves: plain first person, contractions (I'm, I've, "
+                  "didn't), a mix of short and longer sentences, at most one or two numbers, and the one detail that "
+                  "matters most rather than a list. Answer the exact question first, then back it with one specific "
+                  "project, role or result from the facts that fits what this posting asks for. No stock framings ('The "
+                  "closest example is', 'This experience demonstrates', 'aligns with', 'I'm confident'), no labels with "
+                  "colons, no lists of three, no summary sentence at the end: stop when the point is made.")
         out = polish(self.call(prompt, task="generate"))
         long_form = fld.type == "textarea" or re.search(r"why|describe|tell us|explain|share", fld.label, re.I)
         if out and long_form:
-            out = self._refine(out, fld.label, ctx, p, "answer", 150 if not fld.max_length else fld.max_length // 6)
+            out = self._refine(out, fld.label, ctx, p, "answer", 90 if not fld.max_length else min(90, fld.max_length // 6))
         if out and long_form:
             out = self._on_topic(out, fld.label, ctx, p)
         self._remember("generate", fld.label, None, out)
@@ -611,15 +614,17 @@ class LLM:
 
     def cover_letter(self, ctx: JobContext, p: Profile) -> Optional[str]:
         prompt = lambda c: (f"<candidate_facts>{_facts(p, c)}</candidate_facts>\n" + _posting(ctx, 10000, c) +
-                  "Write a cover letter (220-320 words) connecting the candidate's actual experience to this role. "
+                  "Write a short cover letter (150-230 words) connecting the candidate's actual experience to this role. "
                   "Start with 'Dear Hiring Team,' and end with the candidate's name. Structure: an opening that names "
                   "the role and one specific thing about this team or product from the posting that draws the candidate; "
                   "one or two paragraphs that each take a requirement from the posting and answer it with a concrete "
                   "project or internship result from the facts (real numbers only); a two-sentence close about what the "
                   "candidate would work on first and availability. Do not restate the resume line by line, do not list "
-                  "skills, and do not use generic praise of the company.")
+                  "skills, and do not use generic praise of the company. Sound like the candidate wrote it: confident, "
+                  "plain, contractions, varied sentence length, no disclaimers about experience they lack, no "
+                  "'I am writing to express my interest', no summary paragraph.")
         out = polish(self.call(prompt, max_tokens=3000, task="cover_letter"))
-        return self._refine(out, "cover letter for " + ctx.title, ctx, p, "cover_letter", 320) if out else out
+        return self._refine(out, "cover letter for " + ctx.title, ctx, p, "cover_letter", 230) if out else out
 
     def judge(self, question: str, answer: str) -> Optional[dict]:
         """Does the answer respond to exactly what was asked, every part of it? {"ok": bool, "missing": str}.
@@ -669,7 +674,8 @@ class LLM:
             json.dumps(p.projects) + " " + (p.about_me or "")
         q = score(text, question, resume, ctx.description or "", max_words, kind)
         best, best_q = text, q
-        if q.score < floor:
+        from .quality import disclaimers as _disc
+        if q.score < floor or _disc(text):
             fix = lambda c: (f"<candidate_facts>{_facts(p, c)}</candidate_facts>\n" + _posting(ctx, 6000, c) +
                              f"<draft>{text}</draft>\nThis draft for \"{question}\" scored {q.score}/100 against the "
                              "application-writing rubric. Problems: " + "; ".join(q.issues) + ". Rewrite it to fix every "
@@ -680,6 +686,11 @@ class LLM:
                 q2 = score(again, question, resume, ctx.description or "", max_words, kind)
                 if q2.score > best_q.score:
                     best, best_q = again, q2
+        if kind in ("answer", "cover_letter"):
+            from .quality import disclaimers
+            if disclaimers(best):
+                log.info("dropped a draft with disclaimers (%s): %s", question[:60], disclaimers(best))
+                return None
         if any(i.startswith("numbers not on the resume") for i in best_q.issues):
             log.info("dropped a draft citing numbers that are not on the resume (%s)", question[:60])
             return None

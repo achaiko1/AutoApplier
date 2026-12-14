@@ -119,3 +119,28 @@ def test_disclaimers_are_marked_down():
     q = score("At ExampleCo I built a Python ingestion service on PostgreSQL and Redis that cut report latency by 40%. "
               "It was a personal project and no one used it.", "Describe something you built.", RESUME)
     assert any("disclaimers" in i for i in q.issues)
+
+
+def test_disclaimer_draft_rewritten_or_never_sent():
+    p = Profile(resume_text=RESUME)
+    ctx = JobContext(company="DemoCorp", title="Backend Engineer", location="New York, NY")
+    hedged = ("I haven't worked on a team product, but at ExampleCo I built a Python ingestion service on PostgreSQL "
+              "and Redis that cut report latency by 40%.")
+    good = ("At ExampleCo I built a Python ingestion service on PostgreSQL and Redis that cut report latency by 40%, "
+            "which is the backend engineering work I want to keep doing.")
+    assert _llm(good)._refine(hedged, Q, ctx, p, "answer", 150) == good
+    assert _llm(hedged)._refine(hedged, Q, ctx, p, "answer", 150) is None
+    from job_agent.profile.vet import problem
+    assert "disclaimer" in problem("Describe a project you are proud of.", "textarea",
+                                   "Unfortunately I have not shipped anything to users, but I built a parser.",
+                                   source="generated")
+
+
+def test_generated_sounding_structure_is_flagged():
+    from job_agent.profile.quality import ai_patterns
+    stiff = ("The closest example is the ingestion service I built at ExampleCo. This experience demonstrates my "
+             "ability to build backend systems. The measurable effect: latency fell by 40%.")
+    assert len(ai_patterns(stiff)) >= 2
+    human = ("I built ExampleCo's ingestion service in Python on PostgreSQL and Redis. Reports got 40% faster. "
+             "The tricky part wasn't the code, it was getting the old jobs off the cron box without anyone noticing.")
+    assert ai_patterns(human) == []

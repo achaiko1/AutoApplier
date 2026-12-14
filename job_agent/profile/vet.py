@@ -67,6 +67,9 @@ def problem(label: str, ftype: str, value, options: Optional[list] = None, sourc
         return None
     if not is_open(label, ftype):
         return None
+    from .quality import disclaimers
+    if source in ("generated", "ai_choice") and disclaimers(v):
+        return "the answer undercuts the candidate with a disclaimer: " + ", ".join(disclaimers(v)[:3])
     if URL.sub("", v).strip(" ,;\n") == "":
         return "an open question got only links"
     if len(v.split()) < (8 if ftype == "textarea" or re.search(r"describe|explain|tell us|walk", label or "", re.I)
