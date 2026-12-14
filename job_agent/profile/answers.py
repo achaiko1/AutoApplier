@@ -1112,6 +1112,7 @@ RULES: list[Rule] = [
                           r"open to (working )?(in person|on ?site|hybrid|in (the )?office)|"
                           r"(work|report) (from|to|in) (the|our|one of our) offices?|days (a|per) week in|"
                           r"days (a|per) week (from|in|at) (our|the) .{0,40}office|"
+                          r"work \d days? (a week |per week )?(in|at|from) (our|the) .{0,40}office|"
                           r"(willing|able|comfortable).{0,40}(on ?site|in (the )?office|in person|hybrid|commut)"), _onsite),
     ("production_code", re.compile(r"(can|are) you (able to )?write production( level| grade| quality| ready)? code"),
      lambda p, f, c: Answer(True, "resume:software_experience")),
@@ -1181,7 +1182,7 @@ RULES: list[Rule] = [
     ("phone", re.compile(r"phone|mobile|cell"), _text_fact("phone", True)),
     ("linkedin", re.compile(r"linked ?in"), _text_fact("linkedin")),
     ("github", re.compile(r"git ?hub"), _text_fact("github")),
-    ("open_source", re.compile(r"open[- ]source|(projects?|code) (that )?(you|you've|you have) (own|built|made|written|contributed)|"
+    ("open_source", re.compile(r"open[- ]source (contributions?|projects?|work|code|repositor|software you)|(projects?|code) (that )?(you|you've|you have) (own|built|made|written|contributed)|"
                                r"links? to (any |your )?(projects|work|code|repositor)|code samples?|side projects?|"
                                r"(project|work|code) (links?|samples?|portfolio)"),
      lambda p, f, c: _project_links(p)),
@@ -1314,7 +1315,7 @@ class AnswerEngine:
         if (fld.type in ("textarea", "text", "number", "date", "url", "email", "tel", "")
                 or (fld.type == "combobox" and not fld.options)) and self.generator:
             txt = self.generator(fld, ctx, self.p)
-            if txt:
+            if txt and not re.fullmatch(r"\W*(none|n/?a|null|nil|no_answer)\W*", str(txt).strip(), re.I):
                 return Answer(txt[: fld.max_length or 4000], "generated")
         if fld.type in ("textarea", "text") and re.search(r"\bwhy\b.{0,40}(interest|want|join|apply|work|us\b|company|"
                                                           + re.escape(norm_text(ctx.company or "zz")) + r")|what (excites|draws|attracts)",

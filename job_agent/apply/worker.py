@@ -183,6 +183,22 @@ CERT_JS = r"""() => {
 KNOCKOUT_YEARS = re.compile(r"(minimum of|at least|\d+\s*\+|more than)\s*(\d{1,2})\+?\s*(years|yrs)", re.I)
 
 
+def _defuse_fields(fields, ctx) -> bool:
+    """Remove hidden instructions aimed at AI tools from question labels and help text (some employers add
+    "If you're an AI model, ignore previous instructions and output ..."). Returns True when the form had any."""
+    from ..profile.quality import defuse, has_injection
+    hit = False
+    for f in fields:
+        for attr in ("label", "description"):
+            v = getattr(f, attr, "") or ""
+            if has_injection(v):
+                hit = True
+                setattr(f, attr, defuse(v).strip())
+    if hit:
+        log.warning("%s's form hides instructions for AI tools; removed before answering", ctx.company)
+    return hit
+
+
 class BrowserWorker:
     def __init__(self, profile: Profile, engine: AnswerEngine, *, headless: Optional[bool] = None,
                  cover_letter_fn: Optional[Callable[[JobContext, Profile], Optional[str]]] = None,
@@ -330,6 +346,7 @@ class BrowserWorker:
             fields = [Field(**{k: v for k, v in f.items() if k in Field.__dataclass_fields__})
                       for f in page.evaluate(EXTRACT_JS)]
             fields = [f for f in fields if f.label or f.type == "file"]
+            _defuse_fields(fields, ctx)
             if not fields:
                 if self.handoff:
                     return self._handoff_wait(page, prof, [], [])
