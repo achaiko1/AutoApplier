@@ -31,6 +31,7 @@ class Field:
     description: str = ""  # helper text near the question
     max_length: Optional[int] = None
     section: str = ""  # "employment" | "education" when the form has repeating history blocks
+    retry_note: str = ""  # why the first written draft was held back (fed to the rewrite)
 
 
 @dataclass
@@ -76,13 +77,19 @@ GENERIC_WORDS = {"university", "college", "of", "the", "and", "at", "in", "insti
 DECLINE = re.compile(r"decline|prefer not|do not wish|don.?t wish|not to (say|disclose|answer|self)|choose not|"
                      r"rather not|not specified|i don.?t want", re.I)
 
-EEO_RX = re.compile(r"\b(gender|sex\b|race|ethnic|hispanic|latino|veteran|military status|disability|disabled|sexual orientation|"
+EEO_RX = re.compile(r"\b(gender|sex\b|race|racial|ethnic|hispanic|latino|veteran|military status|disability|disabled|sexual orientation|"
                     r"transgender|lgbt|pronoun)", re.I)
 
 
 NEGATED = re.compile(r"\b(are|do|did|have|will|would|were|can|could) you (not|never)\b|"
                      r"\bnot (legally )?(authori[sz]ed|eligible|permitted|over)\b|\bwill not require\b|"
                      r"\bdo not (require|need)\b")
+
+
+def _question_sentence(label: str) -> str:
+    """The sentence that actually asks, when a statement comes first ('X is not eligible... Will you need Y?')."""
+    qs = re.findall(r"[^.?!]*\?", label or "")
+    return qs[-1] if qs else (label or "")
 
 
 def norm_q(label: str) -> str:
@@ -290,6 +297,10 @@ def _salary(p: Profile, fld: Field, ctx: JobContext):
     if p.salary_expectation:
         v = p.salary_expectation
         if not fld.options:
+            n = int(re.sub(r"\D", "", p.salary_number or "") or 0)
+            if n and fld.type == "textarea" or n and re.search(r"discuss|open to|flexib", lab):
+                # a sentence, not a bare word, for a written salary question
+                return Answer(f"I'm targeting around ${n:,}, and I'm flexible and happy to discuss it.", "profile:salary")
             return Answer(v, "profile:salary")
         o = choose_option(fld.options, v)
         if o:
@@ -467,6 +478,15 @@ def _edu(attr: str):
         v = getattr(p.education[0], attr)
         if not v:
             return Unresolved(f"education.{attr} missing")
+        if attr == "degree" and fld.options and not choose_option(fld.options, v):
+            # "Bachelor of Science" vs a level list ("Bachelors Degree", "Bachelor's", "BS/BA")
+            for lvl, rx in ((r"bachelor|\bb\.?s\b|\bb\.?a\b|undergrad", r"bachelor|\bb\.?s\.?\b|\bb\.?a\.?\b|undergrad|4.year"),
+                            (r"master|\bm\.?s\b|\bmba\b", r"master|\bm\.?s\.?\b|\bmba\b|graduate degree"),
+                            (r"ph\.?d|doctor", r"ph\.?d|doctor")):
+                if re.search(lvl, v, re.I):
+                    o = next((o for o in fld.options if re.search(rx, o, re.I)), None)
+                    if o:
+                        return Answer(o, "profile:education.degree")
         if attr == "graduation" and re.search(r"\byear\b", fld.label, re.I):
             v = v[:4]
         return Answer(v, f"profile:education.{attr}")
@@ -478,6 +498,10 @@ RACE_RX = re.compile(r"\brace\b|racial|ethnic", re.I)
 
 def _eeo(p: Profile, fld: Field, ctx: JobContext):
     lab = fld.label.lower()
+    if fld.options and len(fld.options) <= 2 and all(re.search(r"consent|acknowledg|agree|understand|confirm", o, re.I)
+                                                       for o in fld.options):
+        # an equal-opportunity statement to accept ("Pre-employment Statement ... [I Consent]"), not an EEO question
+        return Answer(fld.options[0], "rule:eeo_statement_ack")
     if p.eeo_policy == "answers" and RACE_RX.search(lab) and not re.search(r"hispanic|latin", lab):
         multi = p.eeo_answers.get("race_multi") or []
         single = p.eeo_answers.get("race")
@@ -513,6 +537,11 @@ def _eeo(p: Profile, fld: Field, ctx: JobContext):
             if k.lower() == "gender" and re.search(r"transgender|identity differ|sex assigned", lab):
                 continue  # a different question from gender itself: declined unless answered separately
             if k.lower() in lab:
+                if fld.options and not choose_option(fld.options, v):
+                    syn = {"male": r"^\s*(man|men|male)\b", "female": r"^\s*(woman|women|female)\b"}.get(norm_text(v))
+                    o = next((o for o in fld.options if syn and re.search(syn, o, re.I)), None)
+                    if o:
+                        return Answer(o, "profile:eeo_answers", sensitive=True)  # "Male" -> "Man"
                 return Answer(v, "profile:eeo_answers", sensitive=True)
     if re.search(r"pronoun", lab):
         if not fld.required:
@@ -756,7 +785,7 @@ def _state_resident(p: Profile, fld: Field, ctx: JobContext):
     if len(listed) >= 3 and p.state:
         # "Do you live in one of the following states? Alabama, Alaska, ...": compare with the candidate's state
         return Answer(_ST.get(p.state.upper(), p.state).lower() in [n.lower() for n in listed], "profile:state")
-    if re.search(r"which (u\.?s\.? )?state|what state", lab) and p.state:
+    if re.search(r"(which|what) (u\.?s\.? )?state", lab) and p.state:
         # "Which state do you reside in?" asks for the state itself
         from ..apply.worker import US_STATES
         full = US_STATES.get(p.state.upper(), p.state)
@@ -778,7 +807,7 @@ def _state_resident(p: Profile, fld: Field, ctx: JobContext):
 
 def _how_heard(p: Profile, fld: Field, ctx: JobContext):
     if fld.options:
-        for pref in (p.how_did_you_hear_default, "company website", "careers page", "website", "job board",
+        for pref in (p.how_did_you_hear_default, "company website", "career site", "careers site", "careers page", "website", "job board",
                      "online", "other"):
             o = choose_option(fld.options, pref)
             if o:
@@ -812,7 +841,7 @@ NONE_OPT = re.compile(r"^\s*(none|n/?a|not applicable|no (license|certification)
                       r"none of (the|these) (above|apply)|no\b)", re.I)
 CITY_OPT = re.compile(r"new york|nyc|manhattan|jersey|hoboken|newark|remote|chicago|austin|boston|seattle|"
                       r"san francisco|los angeles|denver|atlanta|detroit|dallas|houston|miami|washington|london|"
-                      r"toronto|aarhus|(?-i:, ?[A-Z]{2}\b)", re.I)
+                      r"toronto|aarhus|singapore|hong kong|abu dhabi|dubai|paris|berlin|dublin|amsterdam|tokyo|sydney|(?-i:, ?[A-Z]{2}\b)", re.I)
 
 _US = dict(x.split(":") for x in (
     "AL:Alabama AK:Alaska AZ:Arizona AR:Arkansas CA:California CO:Colorado CT:Connecticut DE:Delaware "
@@ -1058,7 +1087,9 @@ RULES: list[Rule] = [
                           r".{0,80}travel|days of travel|travel (requirement|up to)"),
      lambda p, f, c: Answer(True, "rule:open_to_travel") if f.options or f.type == "checkbox" else
      Answer("Yes, I'm comfortable with that amount of travel.", "rule:open_to_travel")),
-    ("state_resident", re.compile(r"(are you|currently) (a )?resident of|do you (currently )?(live|reside) in"),
+    ("state_resident", re.compile(r"(are you|currently) (a )?resident of|do you (currently )?(live|reside) in|"
+                                    r"physical address in (one of )?(the following|these)|"
+                                    r"(live|reside|located) in one of (the following|these)"),
      lambda p, f, c: _state_resident(p, f, c)),
     ("sponsorship", re.compile(r"sponsor|visa (status|support|sponsorship)|h ?1 ?b|immigration (support|petition)"),
      lambda p, f, c: (_bool_fact("sponsorship_future")(p, f, c) if re.search(r"future|will you|eventually", f.label, re.I)
@@ -1071,7 +1102,7 @@ RULES: list[Rule] = [
     ("clearance_have", re.compile(r"(do you|currently) (have|hold|possess).{0,30}clearance|active.{0,20}clearance|"
                                   r"(have|did) you (ever )?(held|hold|had|have) .{0,40}(clearance|public trust)"),
      _clearance_have),
-    ("clearance_obtain", re.compile(r"clearance"), _disclosure("clearance_eligible")),
+    ("clearance_obtain", re.compile(r"clearance|public trust"), _disclosure("clearance_eligible")),
     ("us_worker", re.compile(r"\b(united states|u s|us) worker\b"),
      lambda p, f, c: Answer(True, "profile:us_citizen") if p.us_citizen else Unresolved("'U.S. worker' status not confirmed")),
     ("current_company", re.compile(r"^.{0,25}\b(current|present)( or (most recent|previous|last))? (company|employer|organi[sz]ation)"
@@ -1083,7 +1114,7 @@ RULES: list[Rule] = [
     ("work_auth", re.compile(r"(legally )?(authori[sz]ed|eligible|permitted|right) to work|work authori[sz]ation|"
                              r"employment eligibility|legally able to work"), lambda p, f, c: _work_auth(p, f, c)),
     ("citizen", re.compile(r"\bcitizen(ship)?\b|nationality"), lambda p, f, c: _citizen(p, f, c)),
-    ("over_18", re.compile(r"18 years|eighteen|of legal age|at least 18"), _bool_fact("over_18")),
+    ("over_18", re.compile(r"18 years|eighteen|of legal age|at least 18|age of 18|over 18|18 or older|18\+"), _bool_fact("over_18")),
     ("still_student", re.compile(r"(currently|still) (pursuing|enrolled|attending|in school|a student)|"
                                  r"are you (currently )?(a )?(full time |part time )?student|"
                                  r"(currently )?enrolled in (a|an|any) .{0,40}(degree|program|university|college)|"
@@ -1169,7 +1200,12 @@ RULES: list[Rule] = [
     ("currency", re.compile(r"currency"), _currency),
     ("bonus", re.compile(r"(desired|expected|target) bonus|bonus (expectation|target|requirement)"), _bonus),
     ("deferred_comp", re.compile(r"deferred comp"), _deferred_comp),
-    ("salary", re.compile(r"salary|compensation|pay (expectation|requirement)|desired (pay|rate)|expected (pay|rate)"),
+    ("pay_range_ok", re.compile(r"(pay|salary|compensation|hourly|rate) ?(range|rate|band)?.{0,40}(meet|meets|work for|align|"
+                                r"acceptable|fit).{0,20}(expectation|need|requirement)|(comfortable|ok|okay|fine) with (the|this) "
+                                r"(pay|salary|compensation|hourly rate|rate)"),
+     lambda p, f, c: Answer(True, "rule:pay_not_a_filter")),  # pay is never a filter for this candidate
+    ("salary", re.compile(r"salary|compensation|pay (expectation|requirement)|expectations? for (pay|salary|compensation)|"
+                          r"desired (pay|rate)|expected (pay|rate)"),
      lambda p, f, c: _salary(p, f, c)),
     ("history_date", re.compile(r"^(start|end|from|to|graduation)( date)?( month| year)$|^(start|end) (month|year)$|"
                                 r"^(month|year) (started|ended|of graduation)$"), _history_date),
@@ -1204,8 +1240,8 @@ RULES: list[Rule] = [
                                r"candidate privacy|personal (data|information).{0,40}(process|store|retain)|"
                                r"(processing|use|handling) of (your |my )?personal (data|information)|terms (and|&) conditions|"
                                r"(have )?read (and|&) (consent|agree|accept|acknowledge)|read (our|the) job description"), _consent),
-    ("accuracy_cert", re.compile(r"(certify|confirm|attest)(?!.{0,40}(education|degree|school)).{0,60}"
-                                 r"(true|accurate|complete|correct)"), _accuracy_cert),
+    ("accuracy_cert", re.compile(r"(certify|confirm|attest|understand|represent)(?!.{0,40}(education|degree|school))"
+                                 r".{0,110}(true|accurate|truthful|complete|correct)"), _accuracy_cert),
     ("signature", re.compile(r"\bsignature\b|\bsign (here|below)\b|\be ?sign(ature)?\b|\btype your (full )?name to sign"), lambda p, f, c: Unresolved("signature requested")),
     ("first_name", re.compile(r"^(legal )?first name|^given name"), _name("first")),
     ("last_name", re.compile(r"^(legal |preferred )?last name|^(family|sur) ?name"), _name("last")),
@@ -1251,10 +1287,12 @@ RULES: list[Rule] = [
     ("country", re.compile(r"^country|^what is your country( of residence)?$|^country of residence|"
                            r"country (where|in which) you (currently )?(reside|live)"), _text_fact("country")),
     ("seniority_level", re.compile(r"(seniority|experience|career) level"), _seniority_level),
-    ("referral", re.compile(r"(were|was) you referred|referred (to this role )?by|referral( name| source)?$|"
-                            r"employee referral"), lambda p, f, c: Answer(False if f.options else "No", "rule:no_referral")),
+    ("referral", re.compile(r"(were|was) you referred|referred .{0,40}\bby\b|referral( name| source)?$|"
+                            r"employee referral"),
+     lambda p, f, c: Answer(False if f.options else ("N/A" if re.search(r"\bnames?\b", f.label, re.I) else "No"),
+                            "rule:no_referral")),
     ("school", re.compile(r"school|university|college|institution"), _school),
-    ("degree", re.compile(r"^degree|highest (level of )?(education|degree)|degree (type|level)"), _edu("degree")),
+    ("degree", re.compile(r"^degree|highest (level of )?(completed )?(education|degree)|degree (type|level)"), _edu("degree")),
     ("major", re.compile(r"major|discipline|field of study|area of study"), _edu("field")),
     ("grad_date", re.compile(r"graduat"), _grad_date),
     ("gpa", re.compile(r"\bgpa\b|grade point"), _edu("gpa")),
@@ -1291,7 +1329,7 @@ class AnswerEngine:
         log.info("weak answer for %r (%s): %s", fld.label[:60], res.source, why)
         if self.generator:
             hint = Field(key=fld.key, label=fld.label, type=fld.type, required=fld.required, options=fld.options,
-                         description=fld.description, max_length=fld.max_length, section=fld.section)
+                         description=fld.description, max_length=fld.max_length, section=fld.section, retry_note=why)
             txt = self.generator(hint, ctx, self.p)
             if txt and not problem(fld.label, fld.type, txt, fld.options, "generated"):
                 return Answer(txt[: fld.max_length or 4000], "generated")
@@ -1311,7 +1349,8 @@ class AnswerEngine:
         if re.search(r"acknowledge.{0,40}not (be )?eligible for (visa )?sponsorship|not (be )?eligible for (visa )?"
                      r"sponsorship.{0,60}acknowledge", q) and self.p.sponsorship_future is False:
             return self._fit(fld, Answer(True, "rule:ack_no_sponsorship"))
-        if NEGATED.search(q) and not re.search(r"\bor (will |do |are |would )?not\b", q):
+        asked = norm_q(_question_sentence(fld.label))  # "This role can't sponsor... Will you require sponsorship?"
+        if NEGATED.search(asked) and not re.search(r"\bor (will |do |are |would )?not\b", asked):
             # Inverted wording ("Are you NOT authorized...") flips the meaning of a stored yes/no fact.
             # Never guess: send it to the exception queue; the saved answer is reused next time.
             return self._optional(fld, Unresolved("negated question wording; needs a confirmed answer"))
@@ -1324,6 +1363,18 @@ class AnswerEngine:
             o = choose_option(fld.options, US_STATES_NAME.get(self.p.state.upper(), self.p.state))
             if o:
                 return Answer(o, "profile:state")  # a state menu whose label was read as its first option
+        if re.search(r"^if (yes|so)\b.{0,80}\bnames?\b|\bnames?\b.{0,60}(employee|referr|relative|individual|person)"
+                     r".{0,80}(otherwise|if not|if none).{0,30}\bn ?a\b|provide the (person s|persons|individual s) name", q) \
+                and re.search(r"employee|referr|relative|famil|relationship|work(s|ing)? (at|for|here)", q) \
+                and (not re.search(r"relative|famil|related", q) or
+                     ((self.p.disclosures.get("related_to_employee") or {}).get("confirmed") and
+                      (self.p.disclosures.get("related_to_employee") or {}).get("answer") is False)):
+            # "If yes, name the employee / the person who referred you": the candidate has no referral or relative here
+            return Answer("N/A", "rule:no_referral")
+        if fld.options and ctx.geo_priority in (1, 2, 3) and self.p.open_to_onsite:
+            o = next((o for o in fld.options if re.search(r"commut(ing|able) distance|within commut|local to", o, re.I)), None)
+            if o and not re.search(r"\bnot\b", o, re.I):
+                return Answer(o, "rule:lives_in_role_area")  # "I'm within commuting distance of the office"
         if fld.options and _city_choice(fld):
             res = _pick_city(self.p, fld, ctx)
             if isinstance(res, Answer):

@@ -65,3 +65,10 @@ def test_turnstile_box_counts_as_visible_challenge():
         viewport_size = {"width": 1280, "height": 1800}
         def locator(self, sel): return Loc("cloudflare" in sel)
     assert challenge_visible(Page())
+
+
+def test_cloudflare_error_page_is_rested_like_a_bot_check():
+    f = _flow(["", ""], set())
+    f._body = lambda: "Sorry, you have been blocked\nYou are unable to access myworkdayjobs.com\nCloudflare Ray ID: 8f1a2b3c4d5e6f70"
+    r = f._wizard()
+    assert r.status == JobStatus.BLOCKED and "bot check" in r.reason

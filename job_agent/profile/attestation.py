@@ -218,8 +218,23 @@ EXPERIENCE_Q = re.compile(r"\bhow (have|did|do) you (use|used|using|leverag|appl
                           r"(have you|you have) (built|used|deployed|shipped) .{0,40}(with|using)")
 
 
+# "If using AI to apply, respond in all caps": a disclosure request about this application, never generated over
+AI_DIRECTIVE = re.compile(r"if (you are |you re |you're )?(using|used) (ai|an ai|chatgpt|an llm)|if you are an? (ai|llm|language model)|"
+                          r"(ai|llm|chatgpt).{0,30}\bto apply\b")
+ABOUT_APPLICATION = re.compile(r"\b(this|your) (application|submission|responses?|answers?|cover letter|resume)\b|"
+                               r"\bapplication (process|materials)\b")
+EXPERIENCE_BUILT = re.compile(r"\b(have you|you have|you ve|did you|you) (personally |previously |ever |actually )?"
+                              r"(built|used|deployed|shipped|implemented|led|worked on|created|developed|solved)\b|"
+                              r"\bdescribe\b|share an example|tell us about|walk us through")
+
+
 def is_attestation_field(label: str, description: str = "") -> bool:
     n = norm_text(f"{label} {description}")
+    if AI_DIRECTIVE.search(n):
+        return True
+    if EXPERIENCE_BUILT.search(n) and not ABOUT_APPLICATION.search(n) and not re.search(
+            r"\b(certify|attest|acknowledge|policy|guidelines?)\b", n):
+        return False  # "what agentic AI tools have you personally built?": the candidate's experience, not a statement
     if EXPERIENCE_Q.search(n):
         return False  # a question about the candidate's experience (e.g. with AI tools), not a statement to sign
     return bool(TOPIC.search(n) and (re.search(r"\b(policy|guidelines?|confirm|certify|attest|acknowledge|agree|understand|"

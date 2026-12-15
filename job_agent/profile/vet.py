@@ -36,7 +36,16 @@ def parts(question: str) -> list[str]:
     """The separate asks inside one question ('Which X ...? -> then describe Y and Z')."""
     q = re.sub(r"\s+", " ", question or "")
     bits = re.split(r"\s*(?:→|->|\?\s+|;\s+|\.\s+(?=[A-Z])|,? then |,? and then |\balso\b)\s*", q)
-    return [b for b in bits if len(_words(b)) >= 2]
+    return [b for b in bits if len(_words(b)) >= 2 and not INSTRUCTION.search(b)]
+
+
+# Form instructions inside a question, not things to answer ("3-5 sentences is plenty", "If you answered No, enter
+# N/A", "If yes, please describe": only applies to a Yes)
+INSTRUCTION = re.compile(r"^\W*(\d+\s*(?:[-–—]|to)\s*\d+\s+sentences|(in )?(one|two|three|\d+) (or \w+ )?sentences|"
+                         r"please (answer|keep|respond|limit|be brief)|keep it (short|brief)|answer briefly|"
+                         r"if (yes|so|no|not|applicable|you answered|you selected|none)\b|otherwise\b|select all|"
+                         r"we (love|value|appreciate)|ai[- ]assisted|no more than|max(imum)? (of )?\d+|"
+                         r"(\d+ )?(words|characters) (max|or less|or fewer)|optional\b)", re.I)
 
 
 FACT_Q = re.compile(r"\b(salary|compensation|pay|expectations?|how many|years|date|when|start|notice|gpa|"
@@ -77,7 +86,8 @@ def problem(label: str, ftype: str, value, options: Optional[list] = None, sourc
     if not is_open(label, ftype, strict=source not in ("generated", "ai_choice")):
         return None
     from .quality import disclaimers
-    if source in ("generated", "ai_choice") and disclaimers(v):
+    honest_no = bool(YESNO_Q.search(label or "") and re.match(r"\W*no\b", v, re.I))  # "Have you used Shopify?" "No, ..."
+    if source in ("generated", "ai_choice") and disclaimers(v) and not honest_no:
         return "the answer undercuts the candidate with a disclaimer: " + ", ".join(disclaimers(v)[:3])
     if URL.sub("", v).strip(" ,;\n") == "":
         return "an open question got only links"
@@ -87,7 +97,8 @@ def problem(label: str, ftype: str, value, options: Optional[list] = None, sourc
     a = _words(v)
     ps = parts(label)
     missed = [p for p in ps if not (_words(p) & a)]
-    # AI-written answers must cover every part; a rule's fixed answer must at least speak to the question
+    # AI-written answers must cover every part; a rule's fixed answer must at least speak to the question.
+    # Form instructions ("3-5 sentences", "if yes, describe") are not parts (2026-12-15).
     if len(ps) >= 2 and missed and (source == "generated" or len(missed) == len(ps)):
         return "does not answer every part of the question: " + " / ".join(m[:60] for m in missed)
     return None

@@ -20,10 +20,27 @@ function Say($m) { $line = "{0} {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
 # keep the log small
 if ((Test-Path $Log) -and (Get-Item $Log).Length -gt 1MB) { Get-Content $Log -Tail 500 | Set-Content $Log -Encoding UTF8 }
 
+# heartbeat + task states, so diagnose (and remote checks) can see the scheduled tasks are alive
+try {
+  $states = @{ at = (Get-Date).ToUniversalTime().ToString("o") }
+  foreach ($n in @("JobAgent", "JobAgentUpdate", "JobAgentKeepAlive")) {
+    $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
+    $states[$n] = if ($t) { "$($t.State)" } else { "missing" }
+  }
+  $states | ConvertTo-Json -Compress | Set-Content -Path (Join-Path $LogDir "tasks.json") -Encoding UTF8
+} catch { }
+
 # you turned the agent off (KILL file, or the JobAgent task disabled): leave it off
 if (Test-Path (Join-Path $Root "data\KILL")) { exit 0 }
 $task = Get-ScheduledTask -TaskName "JobAgent" -ErrorAction SilentlyContinue
 if (-not $task -or $task.State -eq "Disabled") { exit 0 }
+
+# the agent is meant to run: the hourly updater must be on too (a pause can leave it disabled)
+$upd = Get-ScheduledTask -TaskName "JobAgentUpdate" -ErrorAction SilentlyContinue
+if ($upd -and $upd.State -eq "Disabled") {
+  try { Enable-ScheduledTask -TaskName "JobAgentUpdate" -ErrorAction Stop | Out-Null; Say "turned the hourly updater back on" }
+  catch { Say "could not turn the hourly updater back on: $($_.Exception.Message)" }
+}
 
 # an update is running right now: it restarts the agent itself
 $Lock = Join-Path $LogDir "update.lock"

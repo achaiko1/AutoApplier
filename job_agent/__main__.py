@@ -252,6 +252,11 @@ def cmd_diagnose() -> None:
             print("  update.drain present: the updater asked to pause new applications")
     except Exception:
         pass
+    try:  # written every 5 minutes by the keep-alive task (Windows)
+        tj = _j.loads((data_dir() / "logs" / "tasks.json").read_text(encoding="utf-8-sig"))
+        print("  scheduled tasks (" + ago(tj.pop("at", "")) + "): " + ", ".join(f"{k} {v}" for k, v in tj.items()))
+    except Exception:
+        pass
     for name, f in (("Claude", "llm_limit.json"), ("ChatGPT/Codex", "llm_limit_codex.json")):
         try:
             lim = _j.loads((data_dir() / f).read_text(encoding="utf-8"))

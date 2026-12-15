@@ -610,7 +610,10 @@ class LLM:
                   "matters most rather than a list. Answer the exact question first, then back it with one specific "
                   "project, role or result from the facts that fits what this posting asks for. No stock framings ('The "
                   "closest example is', 'This experience demonstrates', 'aligns with', 'I'm confident'), no labels with "
-                  "colons, no lists of three, no summary sentence at the end: stop when the point is made.")
+                  "colons, no lists of three, no summary sentence at the end: stop when the point is made." +
+                  (f" A first draft was held back because {fld.retry_note}. Fix exactly that: answer every part "
+                   "of the question directly and lead with the strongest real example, without saying what the "
+                   "candidate hasn't done." if getattr(fld, "retry_note", "") else ""))
         out = polish(self.call(prompt, task="generate"))
         long_form = fld.type == "textarea" or re.search(r"why|describe|tell us|explain|share", fld.label, re.I)
         if out and long_form:

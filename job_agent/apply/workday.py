@@ -167,7 +167,18 @@ class WorkdayFlow:
         """Cloudflare's full-page 'Security Check / Verify you are human' that some Workday sites show, or any
         visible challenge. Never solved or clicked: the job is recorded as stopped by a bot check."""
         from .verification import SECURITY_CHECK
-        return bool(SECURITY_CHECK.search(self._body()[:3000])) or self.w._captcha_visible(self.page)
+        return bool(SECURITY_CHECK.search(self._body()[:3000])) or self.w._captcha_visible(self.page) or self._cf_error()
+
+    def _cf_error(self) -> bool:
+        """Cloudflare's own error page ('Sorry, you have been blocked', 'Error 1015 rate limited') in place of the
+        site: the site refused this browser. Rested like a bot check, never worked around (2026-12-15)."""
+        try:
+            if self.page.locator("#cloudflare_error, #cf-error-details, #cf-wrapper").count():
+                return True
+        except Exception:
+            pass
+        return bool(re.search(r"you have been blocked|you are being rate limited|error (1015|1020|1010|1006)|"
+                              r"ray id: ?[0-9a-f]{8,}", self._body()[:3000], re.I))
 
     def _result(self, status: JobStatus, reason: str, **kw) -> "ApplyResult":
         from .worker import ApplyResult
@@ -192,7 +203,8 @@ class WorkdayFlow:
             self._click(self._aid("legalNoticeAcceptButton"))
         body = self._body()
         if self._bot_check():
-            return self._result(JobStatus.BLOCKED, "CAPTCHA: Workday security check (bot check, not bypassed)")
+            return self._result(JobStatus.BLOCKED, "Workday site refused the browser (Cloudflare block page, bot check, "
+                                    "not bypassed)" if self._cf_error() else "CAPTCHA: Workday security check (bot check, not bypassed)")
         if "maintenance" in p.url or MAINT_TEXT.search(body[:3000]):
             return self._result(JobStatus.FAILED_RETRYABLE, "Workday site under maintenance; tried again in 3 hours")
         if re.search(r"(job|posting) (is )?(no longer|not) (available|open)|page (you.re looking for )?(doesn.t|does not) exist", body, re.I):
@@ -374,7 +386,8 @@ class WorkdayFlow:
                 return self._result(JobStatus.SUBMITTED_CONFIRMED, "Workday confirmation shown",
                                     confirmation=f"Workday: {DONE_TEXT.search(body).group(0)}")
             if self._bot_check():
-                return self._result(JobStatus.BLOCKED, "CAPTCHA: Workday security check (bot check, not bypassed)")
+                return self._result(JobStatus.BLOCKED, "Workday site refused the browser (Cloudflare block page, bot check, "
+                                    "not bypassed)" if self._cf_error() else "CAPTCHA: Workday security check (bot check, not bypassed)")
             same = same + 1 if step == last else 0
             if same >= 2:
                 errs = self._errors()
