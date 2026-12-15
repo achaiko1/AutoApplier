@@ -151,6 +151,24 @@ def test_dual_citizen_salary_relatives_clearance_race():
     assert r("Please identify your race", "combobox") == "White"
 
 
+def test_relatives_question_asking_individuals_name_is_answered_no():
+    """'Do you have any relatives at X? (If so, please provide the individual's name)' was held as an empty
+    answer: the name rule typed 'N/A' into a yes/no question (2026-12-15)."""
+    from job_agent.config import Profile
+    from job_agent.profile.answers import Answer, AnswerEngine, Field
+    p = Profile(disclosures={"related_to_employee": {"confirmed": True, "answer": False}})
+    e = AnswerEngine(p)
+    ctx = JobContext(company="DemoCorp", title="Engineer", location="New York, NY")
+    for t in ("text", "textarea"):
+        a = e.resolve(Field(key="k", label="Do you have any relatives at DemoCorp? (If so, please provide the "
+                                            "individual’s name)", type=t, required=True), ctx)
+        assert isinstance(a, Answer) and a.value == "No", (t, a)
+    # a bare name ask still gets N/A
+    a = e.resolve(Field(key="k", label="If yes, please provide the name of the employee who referred you",
+                        type="text", required=True), ctx)
+    assert isinstance(a, Answer) and a.value == "N/A"
+
+
 def test_rule_answers_to_factual_textareas_not_held():
     for lab, v, src in [("Do your salary expectations align with our outlined range? If not, please explain.", "Yes", "profile:salary"),
                         ("What are your salary expectations? (in $)", "100000", "profile:salary"),

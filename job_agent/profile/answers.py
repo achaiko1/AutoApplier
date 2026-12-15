@@ -1371,8 +1371,11 @@ class AnswerEngine:
                 and (not re.search(r"relative|famil|related", q) or
                      ((self.p.disclosures.get("related_to_employee") or {}).get("confirmed") and
                       (self.p.disclosures.get("related_to_employee") or {}).get("answer") is False)):
-            # "If yes, name the employee / the person who referred you": the candidate has no referral or relative here
-            return Answer("N/A", "rule:no_referral")
+            # "If yes, name the employee / the person who referred you": the candidate has no referral or relative here.
+            # A yes/no question with the name ask as its tail ("Do you have any relatives at X? (If so, provide the
+            # individual's name)") gets "No": "N/A" there reads as an empty answer and is held back (2026-12-15).
+            from .vet import YESNO_Q
+            return Answer("No" if YESNO_Q.search(fld.label) else "N/A", "rule:no_referral")
         if fld.options and ctx.geo_priority in (1, 2, 3) and self.p.open_to_onsite:
             o = next((o for o in fld.options if re.search(r"commut(ing|able) distance|within commut|local to", o, re.I)), None)
             if o and not re.search(r"\bnot\b", o, re.I):
