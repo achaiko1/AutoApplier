@@ -39,11 +39,20 @@ def parts(question: str) -> list[str]:
     return [b for b in bits if len(_words(b)) >= 2]
 
 
-def is_open(label: str, ftype: str) -> bool:
-    if LINK_Q.search(label or "") and not re.search(r"describe|explain|tell us|why|walk (us|me)", label or "", re.I):
+FACT_Q = re.compile(r"\b(salary|compensation|pay|expectations?|how many|years|date|when|start|notice|gpa|"
+                    r"phone|email|address|zip|postal|name|title|employer|school|degree|major|graduat)\b", re.I)
+
+
+def is_open(label: str, ftype: str, strict: bool = False) -> bool:
+    """An open question that needs a written answer. ``strict`` (rule and profile answers): only clear wording
+    ('describe', 'why', 'tell us') counts, never a yes/no question with an 'if so, explain' tail."""
+    lab = label or ""
+    if LINK_Q.search(lab) and not re.search(r"describe|explain|tell us|why|walk (us|me)", lab, re.I):
         return False  # "share links to your projects": links are the answer
-    return bool(OPEN.search(label or "")) or (ftype == "textarea" and len((label or "").split()) >= 6
-                                              and not YESNO_Q.search(label or ""))
+    yesno = YESNO_Q.search(lab) or re.match(r"(?i)\s*(do|does|is|are) your\b", lab)
+    if OPEN.search(lab):
+        return not (strict and yesno)
+    return (not strict and ftype == "textarea" and len(lab.split()) >= 6 and not yesno and not FACT_Q.search(lab))
 
 
 PLACE_SRC = re.compile(r"city|location|address|state|postal|country", re.I)
@@ -65,7 +74,7 @@ def problem(label: str, ftype: str, value, options: Optional[list] = None, sourc
                 r"\b(where|which|what) (city|location|state|country|office)", label or "", re.I):
             return "a yes/no question got a place as its answer"
         return None
-    if not is_open(label, ftype):
+    if not is_open(label, ftype, strict=source not in ("generated", "ai_choice")):
         return None
     from .quality import disclaimers
     if source in ("generated", "ai_choice") and disclaimers(v):

@@ -149,3 +149,12 @@ def test_dual_citizen_salary_relatives_clearance_race():
     assert r("Have you held a U.S. government clearance or Public Trust in the past 5 years?", "select",
              ["Yes - Secret", "No"]) == "No"
     assert r("Please identify your race", "combobox") == "White"
+
+
+def test_rule_answers_to_factual_textareas_not_held():
+    for lab, v, src in [("Do your salary expectations align with our outlined range? If not, please explain.", "Yes", "profile:salary"),
+                        ("What are your salary expectations? (in $)", "100000", "profile:salary"),
+                        ("Do you have a family relationship or a close personal relationship with any employee? If yes, please describe.",
+                         "No", "profile:previous_employers")]:
+        assert problem(lab, "textarea", v, source=src) is None, lab
+    assert "short" in problem("Describe a project you're proud of.", "textarea", "My parser.", source="generated")
