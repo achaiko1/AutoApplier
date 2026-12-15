@@ -370,6 +370,7 @@ class Profile(BaseModel):
     phone: str = ""
     city: str = ""
     state: str = ""
+    county: str = ""  # some Workday sites require it
     country: str = "United States"
     postal_code: str = ""
     street_address: str = ""  # only used when a form requires a street address

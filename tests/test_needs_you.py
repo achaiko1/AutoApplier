@@ -507,3 +507,10 @@ def test_form_instructions_are_not_parts():
     assert problem("Have you worked with Shopify in any capacity? If yes, briefly describe what you built.", "textarea",
                    "No, I haven't used Shopify, but I've built Python tooling that generated 50 client sites.",
                    source="generated") is None
+
+
+def test_county(profile):
+    p = profile.model_copy(deep=True)
+    assert isinstance(res(p, "County"), Unresolved)
+    p.county = "Hudson"
+    assert res(p, "County").value == "Hudson"

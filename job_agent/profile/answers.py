@@ -1282,6 +1282,8 @@ RULES: list[Rule] = [
     ("location", re.compile(r"^(current )?(location|city)|^what is your (current )?(location|city)\b|where (are you|do you) (currently )?(located|live|based)|"
                             r"(your|current) city( of residence)?$|city of residence|"
                             r"city.{0,10}state|current address city"), _location),
+    ("county", re.compile(r"^(county|county of residence|what county do you live in)$"),
+     lambda p, f, c: Answer(p.county, "profile:county") if p.county else Unresolved("county not in profile")),
     ("state", re.compile(r"^(state|province|state province|state or province|state province region|state region)$|"
                          r"^what is your (state|state province|state or province)( of residence)?$"), _text_fact("state")),
     ("country", re.compile(r"^country|^what is your country( of residence)?$|^country of residence|"
