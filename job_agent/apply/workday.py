@@ -173,7 +173,8 @@ class WorkdayFlow:
         """Cloudflare's own error page ('Sorry, you have been blocked', 'Error 1015 rate limited') in place of the
         site: the site refused this browser. Rested like a bot check, never worked around (2026-12-15)."""
         try:
-            if self.page.locator("#cloudflare_error, #cf-error-details, #cf-wrapper").count():
+            if self.page.locator("#cloudflare_error, #cf-error-details, #cf-wrapper, "
+                                 "[data-automation-id=cloudflare_error]").count():
                 return True
         except Exception:
             pass
@@ -784,8 +785,14 @@ class WorkdayFlow:
         return None
 
     def _fill_date(self, i: int, d: date) -> None:
+        """Workday covers the date inputs with a display overlay, so a plain click can wait out Playwright's 30s
+        timeout and end the whole application (2026-12-15). Click through _click's fallbacks and keep one
+        stubborn date field from stopping the page; Workday reports it if it stays empty."""
         for part, val in (("M", f"{d.month:02d}"), ("D", f"{d.day:02d}"), ("Y", str(d.year))):
-            loc = self.page.locator(f"[data-ja-wd='{i}:{part}']").first
-            if loc.count():
-                loc.click()
-                loc.type(val)
+            try:
+                loc = self.page.locator(f"[data-ja-wd='{i}:{part}']").first
+                if loc.count():
+                    self._click(loc)
+                    loc.type(val, timeout=6000)
+            except Exception as e:
+                log.info("workday date part %s: %s", part, e)

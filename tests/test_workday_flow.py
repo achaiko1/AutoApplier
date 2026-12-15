@@ -72,3 +72,46 @@ def test_cloudflare_error_page_is_rested_like_a_bot_check():
     f._body = lambda: "Sorry, you have been blocked\nYou are unable to access myworkdayjobs.com\nCloudflare Ray ID: 8f1a2b3c4d5e6f70"
     r = f._wizard()
     assert r.status == JobStatus.BLOCKED and "bot check" in r.reason
+
+
+class _DateLoc:
+    """A Workday date input behind its display overlay: a normal click times out, a forced one works."""
+    def __init__(self, log): self.log = log
+    @property
+    def first(self): return self
+    def count(self): return 1
+    def click(self, timeout=None, force=False):
+        if not force:
+            raise TimeoutError("Locator.click: Timeout 30000ms exceeded.")
+        self.log.append("click")
+    def type(self, val, timeout=None): self.log.append(val)
+
+
+def test_date_behind_overlay_does_not_end_the_application():
+    from datetime import date
+    typed = []
+    f = WorkdayFlow.__new__(WorkdayFlow)
+    f.page = SimpleNamespace(locator=lambda sel: _DateLoc(typed))
+    f._fill_date(3, date(2026, 1, 2))
+    assert [t for t in typed if t != "click"] == ["01", "02", "2026"]
+
+
+def test_date_field_that_never_takes_a_click_is_skipped_not_fatal():
+    from datetime import date
+
+    class Stuck(_DateLoc):
+        def click(self, timeout=None, force=False): raise TimeoutError("Locator.click: Timeout 30000ms exceeded.")
+        def evaluate(self, js): raise TimeoutError("detached")
+        def type(self, val, timeout=None): raise TimeoutError("Locator.type: Timeout")
+    f = WorkdayFlow.__new__(WorkdayFlow)
+    f.page = SimpleNamespace(locator=lambda sel: Stuck([]))
+    f._fill_date(0, date(2026, 1, 2))  # must not raise
+
+
+def test_workday_cloudflare_error_automation_id_is_a_block_page():
+    f = WorkdayFlow.__new__(WorkdayFlow)
+    hits = SimpleNamespace(count=lambda: 1)
+    none = SimpleNamespace(count=lambda: 0)
+    f.page = SimpleNamespace(locator=lambda sel: hits if "data-automation-id=cloudflare_error" in sel else none)
+    f._body = lambda: ""
+    assert f._cf_error()
