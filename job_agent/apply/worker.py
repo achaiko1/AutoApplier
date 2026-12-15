@@ -117,6 +117,9 @@ READ_VALUES_JS = r"""(keys) => {
 }"""
 INVALID_TEXT = re.compile(r"(this field is required|please (complete|fill out) (this|all required)|"
                           r"is required|can.t be blank|invalid (email|phone))", re.I)
+# Ashby lists rejected fields in a banner above the form and does not mark them aria-invalid
+FORM_ERROR_BANNER = re.compile(r"your form needs corrections|missing entry for required field", re.I)
+MISSING_FIELD = re.compile(r"missing entry for required field:?[ \t]*([^\n]{1,160})", re.I)
 
 
 US_STATES = dict(x.split(":") for x in (
@@ -823,8 +826,28 @@ class BrowserWorker:
         boxes = page.locator("[data-ja-code]")
         n = boxes.count()
         if n > 1:  # one box per character
-            for i, ch in enumerate(code[:n]):
+            if len(code) != n:
+                # the portal would keep its submit button disabled: nothing is sent, so say so plainly
+                return ApplyResult(JobStatus.FAILED_RETRYABLE, f"the emailed verification code has {len(code)} "
+                                   f"characters but the page has {n} code boxes; not submitted")
+            for i, ch in enumerate(code):
                 boxes.nth(i).fill(ch)
+
+            def typed() -> str:
+                try:
+                    return "".join((boxes.nth(i).input_value() or "")[:1] for i in range(n))
+                except Exception:
+                    return ""
+            if typed() != code:
+                # auto-advancing code boxes can drop a character set with fill(): type it like a person
+                for i in range(n):
+                    boxes.nth(i).fill("")
+                boxes.first.click()
+                page.keyboard.type(code, delay=80)
+                page.wait_for_timeout(300)
+            if typed() != code:
+                return ApplyResult(JobStatus.FAILED_RETRYABLE, "the emailed verification code did not take in the "
+                                   "page's code boxes; not submitted")
         else:
             boxes.first.fill(code)
         log.info("typed the verification code emailed by %s", hit["from"])
@@ -961,13 +984,17 @@ class BrowserWorker:
                 page.screenshot(path=shot, full_page=True)
                 return ApplyResult(JobStatus.BLOCKED, "CAPTCHA challenge after submit (not bypassed)",
                                    fields=filled, screenshot=shot, resume_version=resume_id)
-            if url == before_url and INVALID_TEXT.search(body) and page.locator("[aria-invalid=true]").count():
+            banner = url == before_url and FORM_ERROR_BANNER.search(body)
+            if url == before_url and (banner or (INVALID_TEXT.search(body) and page.locator("[aria-invalid=true]").count())):
                 page.screenshot(path=shot, full_page=True)
+                missing = [m.strip()[:160] for m in MISSING_FIELD.findall(body)]
                 bad = page.evaluate("""() => Array.from(document.querySelectorAll('[aria-invalid=true]')).slice(0, 8).map(e => {
                     const id = e.id; const lab = id && document.querySelector(`label[for="${id}"]`);
                     const err = e.getAttribute('aria-describedby') && document.getElementById(e.getAttribute('aria-describedby').split(' ')[0]);
                     return [(lab && lab.innerText) || e.getAttribute('aria-label') || e.name || id || 'field',
                             (err && err.innerText) || ''].map(s => (s || '').trim().slice(0, 160)); })""")
+                bad = list(bad or []) + [[lab, "missing entry for required field"] for lab in missing
+                                         if lab and not any(lab == b[0] for b in (bad or []))]
                 if not repaired and bad:
                     repaired = True  # one repair pass: answer the rejected fields again, then submit once more
                     if self._repair_rejected(page, [lab for lab, _ in bad]):
