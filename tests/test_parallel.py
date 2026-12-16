@@ -1,3 +1,4 @@
+import pytest
 """Parallel application workers: several companies at once, never two applications to one company at once."""
 import threading
 import time
@@ -583,3 +584,35 @@ def test_greenhouse_board_probe_finds_unknown_employers(profile, monkeypatch):
     assert p.probe_greenhouse_boards() == [("greenhouse", "examplelearning", "Example Learning")]
     assert p.probe_greenhouse_boards() == []  # each employer is checked once a month
     assert len(asked) == 2
+
+
+ASHBY_FORM = """<form id=application-form>
+<div data-field-path="a"><fieldset class="ashby-application-form-input-checkbox-group">
+<label class="_heading _required_x ashby-application-form-question-title" for="a">Do you require US visa sponsorship?</label>
+<div><span class="ashby-application-form-input-checkbox-group-option-checkbox"><input type=checkbox id=a0 name="No"></span><label for=a0>No</label></div>
+<div><span class="ashby-application-form-input-checkbox-group-option-checkbox"><input type=checkbox id=a1 name="Yes"></span><label for=a1>Yes</label></div>
+</fieldset></div>
+<div data-field-path="b"><fieldset><label class="_heading _required_x ashby-application-form-question-title" for="b">How did you hear about this opportunity?</label>
+<div><input type=radio id=b0 name=b value="LinkedIn"><label for=b0>LinkedIn</label></div>
+<div><input type=radio id=b1 name=b value="Company website"><label for=b1>Company website</label></div>
+</fieldset></div>
+</form>"""
+
+
+def test_ashby_option_lists_read_as_one_required_question():
+    from playwright.sync_api import sync_playwright
+    from job_agent.apply.worker import EXTRACT_JS
+    with sync_playwright() as pw:
+        try:
+            b = pw.chromium.launch()
+        except Exception:
+            try:
+                b = pw.chromium.launch(executable_path="/opt/pw-browsers/chromium")
+            except Exception:
+                pytest.skip("no browser")
+        page = b.new_page()
+        page.set_content(ASHBY_FORM)
+        got = [(f["type"], f["label"], f["required"], f["options"]) for f in page.evaluate(EXTRACT_JS)]
+        b.close()
+    assert got == [("checkbox_group", "Do you require US visa sponsorship?", True, ["No", "Yes"]),
+                   ("radio", "How did you hear about this opportunity?", True, ["LinkedIn", "Company website"])]

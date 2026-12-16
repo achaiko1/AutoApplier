@@ -38,8 +38,11 @@
     if (!t) t = el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.name || "";
     return clean(t).slice(0, 500);
   };
+  const titleOf = (cont) => cont && cont.querySelector(":scope > legend, :scope > label, .ashby-application-form-question-title, :scope > fieldset > legend, :scope > fieldset > label");
+  // Ashby marks a required question only with a class on its title (no asterisk in the text, 2026-12-16)
+  const titleRequired = (cont) => { const t = titleOf(cont) || (cont && cont.querySelector("label,legend")); return !!(t && /(^|[\s_-])required/i.test(t.className || "")); };
   const isRequired = (el, label, cont) =>
-    !!(el.required || el.getAttribute("aria-required") === "true" || /\*\s*$/.test((cont && cont.querySelector("label,legend") ? (cont.querySelector("label,legend").innerText || "") : "").trim()) ||
+    !!(el.required || el.getAttribute("aria-required") === "true" || titleRequired(cont) || /\*\s*$/.test((cont && cont.querySelector("label,legend") ? (cont.querySelector("label,legend").innerText || "") : "").trim()) ||
        /\*$/.test(label) || (cont && /\(required\)|✱/i.test(cont.innerText || "")));
 
   const add = (f) => { out.push(f); };
@@ -69,20 +72,27 @@
     if (el.tabIndex === -1 && type === "text" && !el.getAttribute("role")) continue; // react-select shadow inputs
     if (type !== "file" && !visible(el)) continue;
     const cont = containerOf(el);
-    if (type === "radio" || (type === "checkbox" && el.name && root.querySelectorAll(`input[type=checkbox][name="${CSS.escape(el.name)}"]`).length > 1)) {
+    // a checkbox list whose boxes each carry their own name (Ashby multi-select: name="No", name="Yes"...)
+    const boxSet = type === "checkbox" ? (el.closest("fieldset") || el.closest(".ashby-application-form-input-checkbox-group")) : null;
+    const boxes = boxSet ? Array.from(boxSet.querySelectorAll("input[type=checkbox]")) : [];
+    if (type === "radio" || boxes.length > 1 || (type === "checkbox" && el.name && root.querySelectorAll(`input[type=checkbox][name="${CSS.escape(el.name)}"]`).length > 1)) {
+      if (boxes.length > 1 && seenGroups.has(boxSet)) continue;
       const gname = el.name || ("anon" + n);
-      if (seenGroups.has("g:" + gname)) continue;
-      seenGroups.add("g:" + gname);
-      const members = el.name ? Array.from(root.querySelectorAll(`input[name="${CSS.escape(el.name)}"]`)) : [el];
+      if (boxes.length <= 1 && seenGroups.has("g:" + gname)) continue;
+      if (boxes.length > 1) seenGroups.add(boxSet); else seenGroups.add("g:" + gname);
+      const members = boxes.length > 1 ? boxes : el.name ? Array.from(root.querySelectorAll(`input[name="${CSS.escape(el.name)}"]`)) : [el];
       const key = "ja" + n++;
-      const gcont = members.length > 1 ? (members[0].closest("fieldset") || containerOf(members[0].parentElement)) : cont;
+      const gcont = boxes.length > 1 ? (boxSet.closest("[data-field-path]") || boxSet) :
+        members.length > 1 ? (members[0].closest("fieldset") || containerOf(members[0].parentElement)) : cont;
       if (gcont) gcont.setAttribute("data-ja", key);
       const opts = members.map((m, i) => {
         m.setAttribute("data-ja-opt", key + ":" + i);
         const l = (m.id && root.querySelector(`label[for="${CSS.escape(m.id)}"]`)) || m.closest("label");
         return clean(l ? textOf(l) : m.value);
       });
-      const lab = labelFor(members[0], gcont);
+      // the question is the group's title, never the first option's own label
+      const gt = members.length > 1 ? titleOf(gcont) || titleOf(members[0].closest("fieldset")) : null;
+      const lab = gt && !gt.contains(members[0]) ? clean(textOf(gt)).slice(0, 500) : labelFor(members[0], gcont);
       add({ key, label: lab, type: type === "radio" ? "radio" : "checkbox_group",
             required: members.some((m) => m.required) || isRequired(members[0], lab, gcont), options: opts, description: "" });
       continue;

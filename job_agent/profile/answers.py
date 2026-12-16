@@ -1343,7 +1343,16 @@ class AnswerEngine:
             return Answer(None, "file")  # handled by the form filler (resume / cover letter)
         saved = self._saved(q, fld)
         if saved is not None:
-            return self._fit(fld, Answer(saved, "saved"))
+            fit = self._fit(fld, Answer(saved, "saved"))
+            if isinstance(fit, Answer) or not fld.options:
+                return fit
+            # a prose answer saved from a text box, now asked as a menu ("NYC / SF / Either works"): the rules and
+            # the chooser below pick the option, with the saved prose as one of the facts
+        if re.search(r"^(i )?(understand|acknowledge|confirm|am aware)\b.{0,160}\b(travel|on ?site|in (the )?office|"
+                     r"relocat|commut|weekends?|on ?call|in person|offsites?|hours)\b", q) and \
+                not LEGALISH.search(q) and (not fld.options or any(YES.search(o) for o in fld.options)):
+            # "I understand this role requires twice-yearly travel": the candidate is flexible on how they work
+            return self._fit(fld, Answer(True, "rule:work_conditions_ack"))
         if re.search(r"authori[sz](ed|ation) to work in the (united states|us|u s)\b.{0,40}\b(will not|won t|do not|does not)"
                      r" (now or in the future )?(require|need)", q) and self.p.authorized_us and \
                 self.p.sponsorship_now is False and self.p.sponsorship_future is False:
