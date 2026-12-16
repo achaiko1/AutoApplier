@@ -524,3 +524,29 @@ def test_number_salary_box_gets_a_figure(profile):
     p = profile.model_copy(deep=True)
     p.salary_expectation, p.salary_number = "Negotiable", "90000"
     assert res(p, "What are your base salary expectations?", type="number").value == "90000"
+
+
+def test_ai_use_questions_stay_in_needs_you(profile, monkeypatch):
+    import json
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB, iso
+    from job_agent.models import utcnow
+    from job_agent.pipeline import Pipeline
+    store = ConfigStore()
+    store.save_profile(profile)
+    db = DB()
+    p = Pipeline(store=store, db=db)
+    now = iso(utcnow())
+    ids = []
+    for label in ("I confirm that my application materials were not generated, edited, or supplemented by AI tools.",
+                  "Have you built and shipped an AI/LLM-powered or agentic system into production?"):
+        db.x("INSERT INTO jobs(company, title, status, first_seen_at, updated_at, last_seen_at, url, source, source_job_id, ats) "
+             "VALUES('Co','SWE','NEEDS_REVIEW',?,?,?,'https://x','t',?,'greenhouse')", (now, now, now, label[:10]))
+        j = db.one("SELECT max(id) FROM jobs")[0]
+        ids.append(j)
+        db.x("INSERT INTO attempts(job_id, mode, started_at, finished_at, status, reason, questions) VALUES(?,?,?,?,?,?,?)",
+             (j, "live", now, now, "NEEDS_REVIEW", "x", json.dumps([{"label": label, "type": "select", "options": ["Yes", "No"],
+                                                                     "reason": "attestation: unrecognized attestation"}])))
+    p.requeue_answerable()
+    assert db.job(ids[0])["status"] == "NEEDS_REVIEW"  # an AI-use statement stays in Needs you
+    assert db.job(ids[1])["status"] == "QUALIFIED" or db.job(ids[1])["status"] == "NEEDS_REVIEW"

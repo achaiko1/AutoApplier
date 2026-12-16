@@ -203,6 +203,10 @@ def _defuse_fields(fields, ctx) -> bool:
 
 
 class BrowserWorker:
+    # True: skip jobs whose form asks about AI use. The candidate chose Needs you instead (2026-12-16): the job
+    # ends there at once and the browser moves on to the next one
+    skip_ai_attestations = False
+
     def __init__(self, profile: Profile, engine: AnswerEngine, *, headless: Optional[bool] = None,
                  cover_letter_fn: Optional[Callable[[JobContext, Profile], Optional[str]]] = None,
                  experience_years: Optional[float] = None, default_mode: str = "assisted",
@@ -407,6 +411,15 @@ class BrowserWorker:
                     fit = self.engine._fit(f, Answer(val, f"attestation:{why}"))
                     plan.append((f, fit if isinstance(fit, Answer) else Answer(val, f"attestation:{why}")))
             plan = [(f, Answer(None, "file")) for f in fields if f.type == "file"] + plan
+
+            ai_q = [u for u in unresolved if str(u.get("reason", "")).startswith("attestation:") and
+                    (u.get("required") or "automated" in str(u.get("reason")))]
+            if ai_q and self.skip_ai_attestations and not self.handoff:
+                # the candidate's choice (2026-12-16): a form that asks whether AI helped, or to certify that none
+                # did, is skipped. It is never answered falsely, and it does not wait in Needs you.
+                return ApplyResult(JobStatus.SKIPPED, "employer asks about AI use in the application: skipped "
+                                   f"(your setting): {ai_q[0]['label'][:120]}", questions=ai_q,
+                                   resume_version=resume.id)
 
             if unresolved and mode != "preserve" and not self.handoff:
                 page.screenshot(path=shot, full_page=True)
