@@ -201,6 +201,11 @@ class Geocoder:
         text = (location or "").strip()
         if not text:
             return places
+        if US_RX.fullmatch(re.sub(r"[()]", "", text).strip()):
+            # the whole location is the country ("United States", "US", "USA"): anywhere in the US, so it is
+            # read as remote within the US, never geocoded to the middle of Kansas (2026-12-16: 100+ such roles
+            # were rejected as 'outside target areas', several of them remote in the title)
+            return [Place(label=text, remote=True, remote_scope="us", country="US")]
         for part in SPLIT_RX.split(text):
             part = part.strip(" ,-")
             if not part:

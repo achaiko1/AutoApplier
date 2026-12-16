@@ -56,7 +56,7 @@ def submit_host(r) -> str:
 
 
 # bump when qualification logic changes, so queued jobs are re-checked after an update
-RULES_VERSION = 9
+RULES_VERSION = 10
 
 
 def _words(t: str) -> set[str]:
@@ -327,7 +327,7 @@ class Pipeline:
         for r in rows:
             res = q.qualify(title=r["title"], description=r["description"], location=r["location"],
                             workplace_type=r["workplace_type"], employment_type=r["employment_type"],
-                            posted_at=parse_iso(r["posted_at"]),
+                            posted_at=parse_iso(r["posted_at"]), salary=r["salary"],
                             live_on_employer_board=bool(REGISTRY.get(r["source"]) and REGISTRY[r["source"]].kind == "ats"
                                                         and r["last_seen_at"] and parse_iso(r["last_seen_at"]) and
                                                         (utcnow() - parse_iso(r["last_seen_at"])).days < 3))

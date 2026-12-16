@@ -167,3 +167,23 @@ def test_remote_posting_located_in_united_states(geo):
     from job_agent.qualify.geo import evaluate_location
     r = evaluate_location("United States", "remote", "", _loc(), geo)
     assert r.priority == 4 and not r.excluded
+
+
+@pytest.mark.parametrize("title,loc,desc,salary,ok", [
+    ("Software Engineer, New Grad", "United States", "Entry level. Python.", None, True),
+    ("Junior Backend Engineer", "USA", "Entry level. Python.", None, True),
+    ("Software Engineer I - Remote", "Creve Coeur, MO", "Entry level. Python.", None, True),
+    ("Software Engineer I | Germany | Remote", "Germany (Remote)", "Entry level. Python.", None, False),
+    ("Software Engineer I - Remote", "Berlin, Germany", "Entry level. Python.", None, False),
+    ("Junior Software Engineer", "Remote - Canada", "Entry level. Python. Work from anywhere.", "$90,000", False),
+    ("Junior Software Engineer", "Worldwide", "Entry level. Python. Work from anywhere.", "$60,000 - $80,000", True),
+    ("Junior Software Engineer", "Worldwide", "Entry level. Python. Work from anywhere.", "$30,000", False),
+    ("Junior Software Engineer", "Worldwide", "Entry level. Python. Work from anywhere.", "CA$90,000", False),
+])
+def test_remote_roles_stay_in_reach_of_the_us(geo, profile, title, loc, desc, salary, ok):
+    from job_agent.qualify.scoring import Qualifier
+    st = Settings()
+    q = Qualifier(st, profile, geo)
+    res = q.qualify(title=title, description=desc, location=loc, workplace_type=None, employment_type="Full-time",
+                    posted_at=None, live_on_employer_board=True, salary=salary)
+    assert (not any("outside target areas" in r for r in res.reasons)) == ok, (loc, res.reasons, res.geo_label)
