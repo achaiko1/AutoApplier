@@ -558,3 +558,28 @@ def test_site_that_lets_some_through_gets_a_try_every_30_minutes(profile, monkey
     db.x("INSERT INTO attempts(job_id, mode, started_at, finished_at, status, reason) VALUES(?,?,?,?,?,?)",
          (j, "live", now, now, "BLOCKED", "CAPTCHA challenge after submit"))
     assert "ashby" in p.walled_ats()  # but only one try per 30 minutes
+
+
+def test_greenhouse_board_probe_finds_unknown_employers(profile, monkeypatch):
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB
+    from job_agent.models import RawJob
+    from job_agent.pipeline import Pipeline
+    store = ConfigStore()
+    store.save_profile(profile)
+    db = DB()
+    for i, co in enumerate(["Example Learning", "Nowhere Corp", "Example Learning"]):
+        db.upsert_job(RawJob(source="jooble", source_job_id=str(i), company=co, title=f"Software Engineer {i}",
+                             location="New York, NY", description="", url=f"https://jooble.org/{i}"))
+    p = Pipeline(store=store, db=db)
+    asked = []
+
+    def fake(url, **k):
+        asked.append(url)
+        if url.endswith("/examplelearning"):
+            return {"name": "Example Learning"}
+        raise RuntimeError("404")
+    monkeypatch.setattr(p.http, "get_json", fake)
+    assert p.probe_greenhouse_boards() == [("greenhouse", "examplelearning", "Example Learning")]
+    assert p.probe_greenhouse_boards() == []  # each employer is checked once a month
+    assert len(asked) == 2

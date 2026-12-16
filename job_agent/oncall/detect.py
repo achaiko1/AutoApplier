@@ -167,8 +167,9 @@ def resting_pileup(p, now: datetime, resting: Optional[set] = None) -> Optional[
                    detail={"sites": sites, "ready": len(held), "behind_resting": behind, "free": len(free)})
 
 
-def send_gap(p, now: datetime, hours: float = 2) -> Optional[Finding]:
-    """Nothing sent for 2+ hours while the agent runs: say why (2026-12-16, D: 'no outgoing app in 2 hours')."""
+def send_gap(p, now: datetime, hours: float = 1) -> Optional[Finding]:
+    """Nothing sent for 1+ hour while the agent runs: say why and heal (2026-12-16, D: 'anytime there's over an hour
+    without a send should be a giant red flag'). Past 2 hours the on-call fixer is called in to find the cause."""
     if p.state() != "running" or p.killed() or not p.settings.live_mode:
         return None
     last = p.db.one("SELECT max(applied_at) FROM jobs WHERE status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN')")[0]
@@ -197,7 +198,7 @@ def send_gap(p, now: datetime, hours: float = 2) -> Optional[Finding]:
            f"({', '.join(sorted(resting)) or 'none'}), {len(walls)} companies always show a CAPTCHA; "
            f"last {int(hours)}h of tries: {', '.join(f'{k} {v}' for k, v in sorted(out.items(), key=lambda kv: -kv[1])) or 'none'}; "
            f"last full scan {_age_min(last_scan, now) and int(_age_min(last_scan, now))} min ago")
-    return Finding("send_gap", "send_gap", why, escalate=False, persist_checks=1,
+    return Finding("send_gap", "send_gap", why, escalate=age is not None and age >= 120, persist_checks=1,
                    detail={"ready_free": len(free), "ready_resting": len(ready) - len(free), "tries": out,
                            "resting": sorted(resting), "walled_companies": len(walls), "last_scan": last_scan})
 

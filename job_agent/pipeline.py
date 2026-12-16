@@ -283,11 +283,52 @@ class Pipeline:
                 msg += f"; qualified {q.get('qualified', 0)}"
             self.db.log("discover", msg)
         self.db.set_state("source_last_run", last_runs)
+        try:
+            found_boards += self.probe_greenhouse_boards()
+        except Exception as e:
+            log.warning("greenhouse board probe failed: %s", e)
         added = sum(self.store.add_company(a, slug, name, note="found on a job board or list") for a, slug, name in found_boards)
         if added:
             summary["registry"] = {"boards_added": added}
         self.db.log("discover", json.dumps(summary)[:1900])
         return summary
+
+    def probe_greenhouse_boards(self, limit: int = 60, days: int = 30) -> list[tuple[str, str, str]]:
+        """Greenhouse boards never show a CAPTCHA and carry most of the sends (2026-12-16), so every employer seen
+        on a job-search site without a known board is checked once a month for a public Greenhouse board under
+        its name (the public Job Board API, the same one the scan reads)."""
+        data = self.store.companies()
+        norm = lambda x: re.sub(r"[^a-z0-9]", "", str(x or "").lower())
+        known = {norm(c.get(k)) for a, lst in data.items() if isinstance(lst, list) and not a.startswith("_")
+                 for c in lst if isinstance(c, dict) for k in ("slug", "name")}
+        probed = self.db.get_state("gh_probed") or {}
+        cutoff = iso(utcnow() - timedelta(days=days))
+        rows = self.db.q("SELECT company, count(*) n FROM jobs WHERE first_seen_at>=? AND company IS NOT NULL AND "
+                         "(ats IS NULL OR ats NOT IN ('greenhouse')) GROUP BY company ORDER BY n DESC LIMIT 2000",
+                         (iso(utcnow() - timedelta(days=30)),))
+        found: list[tuple[str, str, str]] = []
+        tried = 0
+        for r in rows:
+            name = r["company"]
+            key = norm(re.sub(r",?\s+(inc|llc|ltd|corp|corporation|co|company|group|technologies|labs)\.?$", "", name,
+                              flags=re.I))
+            if not key or len(key) < 3 or key in known or norm(name) in known or probed.get(key, "") >= cutoff:
+                continue
+            if tried >= limit:
+                break
+            tried += 1
+            probed[key] = iso(utcnow())
+            try:
+                board = self.http.get_json(f"https://boards-api.greenhouse.io/v1/boards/{key}")
+            except Exception:
+                continue
+            bname = norm((board or {}).get("name"))
+            if bname and (bname == key or bname.startswith(key) or key.startswith(bname)):
+                found.append(("greenhouse", key, name))
+        self.db.set_state("gh_probed", probed)
+        if found:
+            self.db.log("discover", f"found {len(found)} new Greenhouse board(s): {', '.join(n for _, _, n in found)[:300]}")
+        return found
 
     # ------------------------------------------------------------------ qualification
     def qualify(self, limit: int = 5000) -> dict:
