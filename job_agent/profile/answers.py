@@ -991,6 +991,20 @@ def _start_date(p: Profile, fld: Field, ctx: JobContext):
     return _text_fact("earliest_start_date")(p, fld, ctx)
 
 
+def _notice_period(p: Profile, fld: Field, ctx: JobContext):
+    """The candidate's notice period; a 'none / immediately' answer picks the option that says so."""
+    out = _text_fact("notice_period")(p, fld, ctx)
+    if not isinstance(out, Answer) or not fld.options or choose_option(fld.options, out.value):
+        return out
+    if re.search(r"\b(none|immediate(ly)?|asap|no notice|n/?a|not applicable|0 (days?|weeks?))\b", str(out.value), re.I):
+        rx = (r"immediate|\bnone\b|no notice|\bn/?a\b|not applicable|available now|right away|asap|"
+              r"^\s*0\s*(days?|weeks?)?\b|less than (1|one|2|two) weeks?|not currently employed")
+        opt = next((o for o in fld.options if re.search(rx, o, re.I)), None)
+        if opt:
+            return Answer(opt, out.source, out.sensitive)
+    return out
+
+
 _METRO = r"new york|nyc|manhattan|brooklyn|tri ?state|new jersey|\bnj\b|hoboken|jersey city|northern nj|north jersey|east coast|" \
          r"northeast|bergen"
 
@@ -1216,7 +1230,7 @@ RULES: list[Rule] = [
      lambda p, f, c: Answer(p.experience[0].title, "profile:experience") if f.section == "employment" and p.experience
      else Unresolved("title field outside an employment section")),
     ("start_date", re.compile(r"start date|when can you start|available to start|earliest.{0,20}start|notice period"),
-     lambda p, f, c: _text_fact("notice_period")(p, f, c) if "notice" in f.label.lower() else _start_date(p, f, c)),
+     lambda p, f, c: _notice_period(p, f, c) if "notice" in f.label.lower() else _start_date(p, f, c)),
     ("how_heard", re.compile(r"how (did )?you (initially |first |originally )?(hear|heard|find|found|learn|learned|come across)|where (did|have) you (hear|heard|find|found|see|learn|learned)|referral source"),
      _how_heard),
     ("language_level", re.compile(r"(proficien|fluen|level).{0,40}\b(english|spanish|russian|french|german|chinese|"

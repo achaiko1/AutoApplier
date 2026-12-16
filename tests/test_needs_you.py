@@ -393,6 +393,17 @@ def test_start_date_and_eeo_answers(profile):
     assert res(p, "Gender", "select", ["Male", "Female", "Decline to self-identify"]).value == "Decline to self-identify"
 
 
+def test_notice_period_none_picks_immediate_option(profile):
+    p = profile.model_copy(update={"notice_period": "None, available immediately"})
+    q = "What is your current notice period (if applicable)?"
+    assert res(p, q, "select", ["Immediately", "2 weeks", "1 month", "More than 1 month"]).value == "Immediately"
+    assert res(p, q, "radio", ["0 weeks", "2 weeks", "4+ weeks"]).value == "0 weeks"
+    assert res(p, q, "select", ["No notice period", "1 month"]).value == "No notice period"
+    assert res(p, q).value == "None, available immediately"
+    w = profile.model_copy(update={"notice_period": "2 weeks"})
+    assert res(w, q, "select", ["Immediately", "2 weeks", "1 month"]).value == "2 weeks"
+
+
 def test_gender_answer_not_used_for_transgender_question(profile):
     p = profile.model_copy(update={"eeo_policy": "answers", "eeo_answers": {"gender": "Male"}})
     assert res(p, "Gender", "select", ["Male", "Female", "Decline"]).value == "Male"
