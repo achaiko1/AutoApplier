@@ -56,7 +56,7 @@ def submit_host(r) -> str:
 
 
 # bump when qualification logic changes, so queued jobs are re-checked after an update
-RULES_VERSION = 10
+RULES_VERSION = 11
 
 
 def _words(t: str) -> set[str]:
