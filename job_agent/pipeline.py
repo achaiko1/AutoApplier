@@ -1164,7 +1164,9 @@ class Pipeline:
                         # the user's pace: each browser spends at least this long per application
                         if stop.is_set() or not keep_going() or stop_check() or update_pending():
                             return True
-                        time.sleep(min(5.0, pace - (time.time() - last_start)))
+                        # the checks above can take a while (database, files): the pace may have passed since,
+                        # so never ask for a negative sleep (ValueError would crash this browser)
+                        time.sleep(max(0.0, min(5.0, pace - (time.time() - last_start))))
                         continue
                     r = take()
                     if r is None:

@@ -616,3 +616,43 @@ def test_ashby_option_lists_read_as_one_required_question():
         b.close()
     assert got == [("checkbox_group", "Do you require US visa sponsorship?", True, ["No", "Yes"]),
                    ("radio", "How did you hear about this opportunity?", True, ["LinkedIn", "Company website"])]
+
+
+def test_pace_wait_never_sleeps_a_negative_time(profile, monkeypatch):
+    """The pace between a browser's applications is checked, then the stop/pause checks run (database,
+    files) before the remaining wait is worked out. When those checks outlast the pace, the remaining wait
+    is negative: the browser must carry on, not crash with 'sleep length must be non-negative'."""
+    import job_agent.pipeline as pmod
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.models import JobStatus
+
+    p, db = _setup(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.DRY_RUN_OK, "ok"), workers=1)
+    s = p.store.settings()
+    s.rate_limits.min_minutes_per_application = 2
+    s.rate_limits.per_host_min_seconds = 0
+    p.store.save_settings(s)
+    for co in ("Fictional Alpha", "Fictional Beta"):
+        _job(db, co, ats=None)
+
+    real_time = time.time
+    skew = {"s": 0.0}
+    monkeypatch.setattr(pmod.time, "time", lambda: real_time() + skew["s"])
+
+    def sleep(sec):
+        if sec < 0:
+            raise ValueError("sleep length must be non-negative")
+    monkeypatch.setattr(pmod.time, "sleep", sleep)
+
+    def slow_stop_check():
+        skew["s"] += 200  # a slow check: longer than the whole 2-minute pace
+        return False
+
+    left = {"n": 40}
+
+    def keep():  # a continuous run (as the agent runs it) while jobs are queued
+        left["n"] -= 1
+        return left["n"] > 0 and db.one("SELECT count(*) FROM jobs WHERE status='QUALIFIED'")[0] > 0
+
+    out = p.run_applications(20, live=True, stop_check=slow_stop_check, keep_going=keep)
+    assert not out.get("errors"), out.get("errors")
+    assert out["attempted"] == 2
