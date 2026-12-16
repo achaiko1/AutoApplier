@@ -293,6 +293,9 @@ def workday_parts(slug: str) -> tuple[str, str, str]:
 @register
 class Workday(_BoardSource):
     id = "workday"
+    # a full Workday pass takes about 30 minutes (one host per board, many rate-limit) and no Workday application
+    # has got through Cloudflare yet: scan it every 3 hours, after the fast boards (2026-12-16)
+    min_interval_minutes = 180
     name = "Workday career sites"
     ats_name = "workday"
     own_host = True

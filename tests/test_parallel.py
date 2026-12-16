@@ -544,6 +544,7 @@ def test_site_that_lets_some_through_gets_a_try_every_30_minutes(profile, monkey
     from job_agent.db import iso, utcnow
     from job_agent.models import JobStatus
     p, db = _setup(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.DRY_RUN_OK, "ok"))
+    monkeypatch.setattr(type(p), "PER_COMPANY_CAPTCHA", ())  # site-wide behaviour
     old = iso(utcnow() - timedelta(days=1))
     for i in range(10):
         j = _job(db, f"AshHist{i}", ats="ashby")

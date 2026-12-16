@@ -514,3 +514,7 @@ def test_county(profile):
     assert isinstance(res(p, "County"), Unresolved)
     p.county = "Hudson"
     assert res(p, "County").value == "Hudson"
+
+
+def test_who_referred_you(profile):
+    assert res(profile, "If you were referred by a current employee, who referred you?").value == "N/A"

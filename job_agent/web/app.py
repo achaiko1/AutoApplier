@@ -283,6 +283,13 @@ def create_app(p: Pipeline, sched: Scheduler | None = None) -> FastAPI:
         from ..apply import handoff
         ids = [r["id"] for r in p.db.q("SELECT id FROM jobs WHERE status IN ('BLOCKED','CANDIDATE_ACTION') "
                                         "ORDER BY updated_at DESC LIMIT 200")]
+        # plus queued jobs at companies whose form always shows a CAPTCHA (the agent no longer tries those itself)
+        walls = {f"{a}|{c}" for a, c in p.walled_companies(probe=False)}
+        if walls:
+            ids += [r["id"] for r in p.db.q(
+                "SELECT id, COALESCE(ats,'') || '|' || lower(trim(COALESCE(NULLIF(ats_company,''), company))) w FROM jobs "
+                "WHERE status='QUALIFIED' AND duplicate_of IS NULL ORDER BY COALESCE(match_score, 0) DESC") if r["w"] in walls
+                    and r["id"] not in ids][: max(0, 300 - len(ids))]
         return {"started": handoff.start_batch(p, ids), "total": len(ids), **handoff.batch_status()}
 
     @app.get("/api/attention/finish_all", dependencies=[Depends(auth)])

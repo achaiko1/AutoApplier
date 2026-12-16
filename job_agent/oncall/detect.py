@@ -83,7 +83,7 @@ def _resting(p) -> set[str]:
     if not p.settings.live_mode:
         return set()  # dry runs never rest a site
     try:
-        return set(p.walled_ats()) | set(p.bot_check_burst_ats())
+        return set(p.resting_ats())
     except Exception:
         return set()
 

@@ -1149,7 +1149,7 @@ RULES: list[Rule] = [
     ("previous_employee", re.compile(r"(previously|ever|currently|formerly) (been )?(employed|worked) (by|for|at)|"
                                      r"previous employee|"
                                      r"(have|had) you (ever )?been employed (by|at|with)|"
-                                     r"(former|current) employee|worked (here|for us) before"), _previous_employee),
+                                     r"(?<!by a )(?<!by an )(former|current) employee|worked (here|for us) before"), _previous_employee),
     ("applied_before", re.compile(r"(applied|interviewed).{0,30}before|previously applied|"
                                   r"applied (for|to) (another|a|any|other|an) (other )?(role|position|job|opening)"), _applied_before),
     ("relative", re.compile(r"relat(ed|ive|ionship).{0,40}(employ|work|staff|board)|family member|"
@@ -1291,7 +1291,7 @@ RULES: list[Rule] = [
     ("seniority_level", re.compile(r"(seniority|experience|career) level"), _seniority_level),
     ("referral", re.compile(r"(were|was) you referred|referred .{0,40}\bby\b|referral( name| source)?$|"
                             r"employee referral"),
-     lambda p, f, c: Answer(False if f.options else ("N/A" if re.search(r"\bnames?\b", f.label, re.I) else "No"),
+     lambda p, f, c: Answer(False if f.options else ("N/A" if re.search(r"\bnames?\b|\bwho\b", f.label, re.I) else "No"),
                             "rule:no_referral")),
     ("school", re.compile(r"school|university|college|institution"), _school),
     ("degree", re.compile(r"^degree|highest (level of )?(completed )?(education|degree)|degree (type|level)"), _edu("degree")),

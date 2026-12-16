@@ -446,6 +446,14 @@ class BrowserWorker:
                 if ans.value is None:
                     continue
                 ok = self._fill(page, f, ans.value)
+                if not ok and f.type in ("text", "textarea") and self._numeric_input(page, f):
+                    # a number-only box read as text ("salary expectations" -> "Negotiable" is refused): the
+                    # numeric answer for the same question (the posting's range, else the candidate's figure)
+                    nf = Field(key=f.key, label=f.label, type="number", required=f.required, description=f.description)
+                    alt = self.engine.resolve(nf, ctx)
+                    if isinstance(alt, Answer) and alt.value not in (None, "") and re.sub(r"[^\d.]", "", str(alt.value)):
+                        ans = Answer(re.sub(r"[^\d.]", "", str(alt.value)), alt.source, alt.sensitive)
+                        ok = self._fill(page, f, ans.value)
                 if not ok and f.required and self.handoff:
                     unresolved.append({"label": f.label, "key": f.key, "type": f.type, "reason": "could not fill"})
                     continue
@@ -697,6 +705,15 @@ class BrowserWorker:
             return None
         path = data_dir() / "exports" / f"cover_letter_{name}.pdf"
         return text_to_pdf(text, path)
+
+    @staticmethod
+    def _numeric_input(page, f: Field) -> bool:
+        try:
+            loc = page.locator(f'[data-ja="{f.key}"]').first
+            return (loc.get_attribute("type", timeout=2000) or "").lower() == "number" or \
+                (loc.get_attribute("inputmode", timeout=2000) or "").lower() in ("numeric", "decimal")
+        except Exception:
+            return False
 
     def _fill(self, page, f: Field, value: Any) -> bool:
         sel = f'[data-ja="{f.key}"]'

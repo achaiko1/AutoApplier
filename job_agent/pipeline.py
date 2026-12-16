@@ -233,7 +233,8 @@ class Pipeline:
                             max_age_days=s.freshness.max_age_days)
         summary = {}
         last_runs = self.db.get_state("source_last_run", {})
-        for sid, cls in REGISTRY.items():
+        # slow sources last, so new postings on the fast boards reach the queue first (Workday took 30 minutes)
+        for sid, cls in sorted(REGISTRY.items(), key=lambda kv: kv[0] in ("workday",)):
             toggle = s.sources.get(sid)
             if only and sid not in only:
                 continue
@@ -395,6 +396,7 @@ class Pipeline:
             gargs = (m.min_apply,)
         else:
             gate, gargs = " AND (match_score IS NULL OR match_score >= ?)", (m.fallback_quick_min,)
+        walls = sorted(f"{a}|{c}" for a, c in self.walled_companies())
         return self.db.q(
             """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL AND COALESCE(attempts, 0) < 5
                AND (not_before IS NULL OR not_before <= ?)
@@ -406,7 +408,9 @@ class Pipeline:
                AND lower(trim(company)) NOT IN (SELECT lower(trim(company)) FROM jobs WHERE status IN
                    ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at >= ?
                    GROUP BY lower(trim(company)) HAVING count(*) >= ?)""" + gate + (
-                " AND COALESCE(ats,'') NOT IN (" + ",".join("?" * len(skip_ats)) + ")" if skip_ats else "") + """ ORDER BY
+                " AND COALESCE(ats,'') NOT IN (" + ",".join("?" * len(skip_ats)) + ")" if skip_ats else "") + (
+                " AND (COALESCE(ats,'') || '|' || lower(trim(COALESCE(NULLIF(ats_company,''), company)))) NOT IN (" +
+                ",".join("?" * len(walls)) + ")" if walls else "") + """ ORDER BY
                CASE WHEN COALESCE(attempts, 0) > 0 THEN 1 ELSE 0 END,""" + tier_case(m.tiers) + """,
                """ + self._clean_send_case() + """,
                CASE WHEN posted_at IS NULL THEN 2
@@ -417,7 +421,7 @@ class Pipeline:
                COALESCE(match_score, 0) DESC, score DESC LIMIT ?""",
             (iso(utcnow()), iso(utcnow() - timedelta(hours=24)), int(s.rate_limits.per_company_daily or 10 ** 6), int(s.rate_limits.per_company_total or 10 ** 6),
              iso(utcnow() - timedelta(days=self._cooldown()[1])), self._cooldown()[0],
-             *gargs, *skip_ats, iso(utcnow() - timedelta(hours=tiers[0])),
+             *gargs, *skip_ats, *walls, iso(utcnow() - timedelta(hours=tiers[0])),
              iso(utcnow() - timedelta(hours=tiers[1])), iso(utcnow() - timedelta(hours=tiers[2])), limit))
 
     def _cooldown(self) -> tuple[int, int]:
@@ -504,18 +508,73 @@ class Pipeline:
             self.db.log("apply", f"{len(rows)} parked applications moved to your list for today")
         return len(rows)
 
+    # Ashby, Greenhouse and Lever turn spam protection on per employer: one company's form always shows a CAPTCHA
+    # while another's never does (Dec 2026: 14 Ashby companies sent every time, 82 showed a CAPTCHA every time, 1
+    # mixed). So a CAPTCHA is held against that company, not against the whole site (2026-12-16).
+    PER_COMPANY_CAPTCHA = ("ashby", "greenhouse", "lever")
+    WALL_PROBE_DAYS = 7  # a walled company gets one new try a week, to notice if it turned the check off
+
+    def _company_captcha_stats(self) -> dict:
+        """(ats, company) -> [live tries, CAPTCHA/bot-check stops, sends], all history (cached 5 minutes)."""
+        c = getattr(self, "_wall_cache", None)
+        if c and time.time() - c[0] < 300:
+            return c[1]
+        out: dict = {}
+        for r in self.db.q("SELECT COALESCE(a.ats,j.ats,'') ats, lower(trim(COALESCE(NULLIF(j.ats_company,''), j.company))) co, "
+                           "count(*) n, sum(a.status='BLOCKED' AND (a.reason LIKE '%CAPTCHA%' OR a.reason LIKE '%bot check%')) b, "
+                           "sum(a.status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN')) s, max(a.started_at) last "
+                           "FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' GROUP BY 1, 2"):
+            out[(r["ats"], r["co"])] = [r["n"], r["b"] or 0, r["s"] or 0, r["last"]]
+        self._wall_cache = (time.time(), out)
+        return out
+
+    def walled_companies(self, probe: bool = True) -> set[tuple[str, str]]:
+        """Companies whose form stopped at a CAPTCHA on 2+ tries and never let one through. Their jobs leave the
+        automatic queue (the candidate can finish them with Finish all); one try a week checks for a change."""
+        out = set()
+        cutoff = iso(utcnow() - timedelta(days=self.WALL_PROBE_DAYS))
+        for (ats, co), (n, b, sent, last) in self._company_captcha_stats().items():
+            if ats in self.PER_COMPANY_CAPTCHA and b >= 2 and not sent and b >= 0.8 * n and (not probe or (last or "") >= cutoff):
+                out.add((ats, co))
+        return out
+
+    def _counts_for_site(self, ats: str, co: str) -> bool:
+        """Whether a try says something about the whole site. At per-company sites only companies that have let an
+        application through before count: a CAPTCHA at an untried or walled company is about that company."""
+        if ats not in self.PER_COMPANY_CAPTCHA:
+            return True
+        st = self._company_captcha_stats().get((ats, co))
+        return bool(st and st[2])
+
+    def resting_ats(self) -> set[str]:
+        """The sites the apply run skips right now. The on-call agent and the watchdog use the same answer, so they
+        never 'restart the browsers' for jobs the run is skipping on purpose (2026-12-16)."""
+        if not self.settings.live_mode:
+            return set()
+        out = set(self.bot_check_burst_ats()) | set(self.walled_ats())
+        if self.attention_full():
+            out |= set(self.bot_check_heavy_ats())
+        return out
+
     def bot_check_heavy_ats(self) -> set[str]:
         """Platforms where at least half of the last 3 days' first tries ended at a bot check."""
         out = set()
         # each job's FIRST try only: re-tries of jobs that were already blocked once would make a site look
         # walled when fresh applications go through
-        for r in self.db.q("SELECT COALESCE(a.ats,j.ats,'') ats, count(*) n, sum(a.status='BLOCKED' AND "
-                           "(a.reason LIKE '%CAPTCHA%' OR a.reason LIKE '%bot check%')) b FROM attempts a "
-                           "JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' AND a.started_at>=? AND "
-                           "a.id=(SELECT min(id) FROM attempts WHERE job_id=a.job_id AND mode='live') GROUP BY 1",
+        tally: dict[str, list[int]] = {}
+        for r in self.db.q("SELECT COALESCE(a.ats,j.ats,'') ats, lower(trim(COALESCE(NULLIF(j.ats_company,''), j.company))) co, "
+                           "(a.status='BLOCKED' AND (a.reason LIKE '%CAPTCHA%' OR a.reason LIKE '%bot check%')) b "
+                           "FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' AND a.started_at>=? AND "
+                           "a.id=(SELECT min(id) FROM attempts WHERE job_id=a.job_id AND mode='live')",
                            (iso(utcnow() - timedelta(days=3)),)):
-            if r["n"] >= 5 and (r["b"] or 0) / r["n"] >= 0.5:
-                out.add(r["ats"])
+            if not self._counts_for_site(r["ats"], r["co"]):
+                continue
+            t = tally.setdefault(r["ats"], [0, 0])
+            t[0] += 1
+            t[1] += int(bool(r["b"]))
+        for ats, (n, b) in tally.items():
+            if n >= 5 and b / n >= 0.5:
+                out.add(ats)
         return out
 
     def skip_repeat_roles(self) -> int:
@@ -675,11 +734,14 @@ class Pipeline:
         What one browser ran into is shared with all of them: those sites rest, and every browser works on
         other sites meanwhile."""
         out = set()
-        rows = self.db.q("SELECT COALESCE(a.ats,j.ats,'') ats, a.status, a.reason FROM attempts a JOIN jobs j ON j.id=a.job_id "
+        rows = self.db.q("SELECT COALESCE(a.ats,j.ats,'') ats, lower(trim(COALESCE(NULLIF(j.ats_company,''), j.company))) co, "
+                         "a.status, a.reason FROM attempts a JOIN jobs j ON j.id=a.job_id "
                          "WHERE a.mode='live' AND a.finished_at IS NOT NULL AND a.started_at>=? ORDER BY a.id DESC",
                          (iso(utcnow() - timedelta(minutes=minutes)),))
         last: dict[str, list[bool]] = {}
         for r in rows:
+            if not self._counts_for_site(r["ats"], r["co"]):
+                continue
             seen = last.setdefault(r["ats"], [])
             if len(seen) < 6:
                 seen.append(r["status"] == "BLOCKED" and bool(re.search(r"captcha|bot check", r["reason"] or "", re.I)))

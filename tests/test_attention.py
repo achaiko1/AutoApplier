@@ -67,6 +67,7 @@ def test_paused_site_does_not_stall_others(profile, monkeypatch):
     from job_agent.db import iso
     from job_agent.models import JobStatus, utcnow
     p, db = _pipe(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.SUBMITTED_CONFIRMED, "ok"), mx=1)
+    monkeypatch.setattr(type(p), "PER_COMPANY_CAPTCHA", ())
     db.set_state("attention_day", {"day": p._day(), "n": 1})  # today's allowance used
     for k in range(6):  # six different jobs, each blocked on its first try
         old = _job(db, f"Old{k}", ats="ashby")
@@ -124,7 +125,7 @@ def test_capped_companies_leave_the_queue(profile, monkeypatch):
     assert [r["id"] for r in p.queue(10)] == [free]
 
 
-def test_bot_check_burst_rests_that_site(profile):
+def test_bot_check_burst_rests_that_site(profile, monkeypatch):
     from job_agent.config import ConfigStore
     from job_agent.db import DB, iso
     from job_agent.models import utcnow
@@ -134,6 +135,7 @@ def test_bot_check_burst_rests_that_site(profile):
     store.save_profile(profile)
     db = DB()
     p = Pipeline(store=store, db=db)
+    monkeypatch.setattr(Pipeline, "PER_COMPANY_CAPTCHA", ())  # site-wide behaviour (per-company walls: own test)
     now = iso(utcnow())
     for i, (ats, st, why) in enumerate([("ashby", "BLOCKED", "CAPTCHA challenge after submit")] * 5 +
                                        [("greenhouse", "SUBMITTED_CONFIRMED", "")] * 3 +
@@ -165,7 +167,7 @@ def test_finish_list_page(profile):
     assert "Acme" in page and "https://jobs.ashbyhq.com/acme/1" in page
 
 
-def test_walled_site_skipped_with_occasional_probe(profile):
+def test_walled_site_skipped_with_occasional_probe(profile, monkeypatch):
     from datetime import timedelta
     from job_agent.config import ConfigStore
     from job_agent.db import DB, iso
@@ -176,6 +178,7 @@ def test_walled_site_skipped_with_occasional_probe(profile):
     store.save_profile(profile)
     db = DB()
     p = Pipeline(store=store, db=db)
+    monkeypatch.setattr(Pipeline, "PER_COMPANY_CAPTCHA", ())  # site-wide behaviour (per-company walls: own test)
 
     def add(i, when):
         t = iso(when)
@@ -211,3 +214,37 @@ def test_site_erroring_for_everyone_rests(profile):
              (jid, "live", now, now, "FAILED_RETRYABLE", "TimeoutError: application took over 12 minutes"))
     assert "lever" in p.bot_check_burst_ats()
     assert p.worker_target() == p.settings.rate_limits.parallel_workers  # no browser-count test by default
+
+
+def test_captcha_walls_are_per_company(profile, monkeypatch):
+    """A company whose form always shows a CAPTCHA leaves the queue; the rest of the site keeps going."""
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB, iso
+    from job_agent.models import utcnow
+    from job_agent.pipeline import Pipeline
+
+    store = ConfigStore()
+    store.save_profile(profile)
+    db = DB()
+    p = Pipeline(store=store, db=db)
+    now = iso(utcnow())
+
+    def job(co, status="QUALIFIED"):
+        db.x("INSERT INTO jobs(company, ats_company, title, status, first_seen_at, updated_at, last_seen_at, url, source, "
+             "source_job_id, ats, score) VALUES(?,?,?,?,?,?,?,'https://x','t',?,'ashby',80)",
+             (co, co.lower(), "SWE", status, now, now, now, f"{co}{db.one('SELECT count(*) FROM jobs')[0]}"))
+        return db.one("SELECT max(id) FROM jobs")[0]
+
+    def tried(jid, st, why=""):
+        db.x("INSERT INTO attempts(job_id, mode, started_at, finished_at, status, reason) VALUES(?,?,?,?,?,?)",
+             (jid, "live", now, now, st, why))
+
+    for k in range(3):
+        tried(job("Walled", "BLOCKED"), "BLOCKED", "CAPTCHA challenge after submit (not bypassed)")
+    for k in range(3):
+        tried(job(f"New{k}", "BLOCKED"), "BLOCKED", "CAPTCHA challenge after submit (not bypassed)")
+    tried(job("Open", "SUBMITTED_CONFIRMED"), "SUBMITTED_CONFIRMED", "confirmation shown")
+    ready = [job("Walled"), job("Open"), job("New0"), job("Fresh")]
+    assert ("ashby", "walled") in p.walled_companies()
+    assert p.bot_check_burst_ats() == set() and p.bot_check_heavy_ats() == set()
+    assert {r["id"] for r in p.queue(limit=50)} == set(ready[1:])
