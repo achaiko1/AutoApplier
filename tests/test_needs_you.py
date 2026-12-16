@@ -518,3 +518,9 @@ def test_county(profile):
 
 def test_who_referred_you(profile):
     assert res(profile, "If you were referred by a current employee, who referred you?").value == "N/A"
+
+
+def test_number_salary_box_gets_a_figure(profile):
+    p = profile.model_copy(deep=True)
+    p.salary_expectation, p.salary_number = "Negotiable", "90000"
+    assert res(p, "What are your base salary expectations?", type="number").value == "90000"

@@ -446,7 +446,7 @@ class BrowserWorker:
                 if ans.value is None:
                     continue
                 ok = self._fill(page, f, ans.value)
-                if not ok and f.type in ("text", "textarea") and self._numeric_input(page, f):
+                if not ok and f.type in ("text", "textarea", "number") and self._numeric_input(page, f):
                     # a number-only box read as text ("salary expectations" -> "Negotiable" is refused): the
                     # numeric answer for the same question (the posting's range, else the candidate's figure)
                     nf = Field(key=f.key, label=f.label, type="number", required=f.required, description=f.description)
@@ -834,14 +834,24 @@ class BrowserWorker:
         if not self.mailbox or not getattr(self.mailbox, "ok", False):
             return ApplyResult(JobStatus.BLOCKED, "the employer emailed a verification code; Gmail is not connected "
                                "(run: python -m job_agent google-login)")
+        boxes = page.locator("[data-ja-code]")
+        n = boxes.count()
+        if n > 1:
+            # one box per character: count only the one-character boxes (a stray matching input made 9 of 8)
+            try:
+                singles = [i for i in range(n) if (boxes.nth(i).get_attribute("maxlength") or "") == "1"]
+            except Exception:
+                singles = []
+            if len(singles) > 1 and len(singles) != n:
+                boxes = page.locator(",".join(f'[data-ja-code="{i}"]' for i in singles))
+                n = len(singles)
         hit = self.mailbox.wait_for_verification(site=self._job["url"], company=self._job.get("company", ""),
-                                                 since=self._job["started"], want="code")
+                                                 since=self._job["started"], want="code",
+                                                 **({"want_len": n} if n > 1 else {}))
         if not hit:
             return ApplyResult(JobStatus.BLOCKED, "the employer emailed a verification code but it did not arrive "
                                "in Gmail within 2.5 minutes")
         code = hit["code"]
-        boxes = page.locator("[data-ja-code]")
-        n = boxes.count()
         if n > 1:  # one box per character
             if len(code) != n:
                 # the portal would keep its submit button disabled: nothing is sent, so say so plainly

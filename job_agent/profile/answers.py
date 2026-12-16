@@ -294,7 +294,7 @@ def _salary(p: Profile, fld: Field, ctx: JobContext):
                 return Answer(o, "profile:current_salary") if o else Unresolved("salary option not found")
             return Answer(v, "profile:current_salary")
         return Unresolved("salary history question")  # legally restricted in NY/NJ; never invented
-    if p.salary_expectation:
+    if p.salary_expectation and fld.type != "number":  # a number box takes the figure (below), never "Negotiable"
         v = p.salary_expectation
         if not fld.options:
             n = int(re.sub(r"\D", "", p.salary_number or "") or 0)

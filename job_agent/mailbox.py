@@ -126,9 +126,18 @@ def message_text(msg: email.message.Message) -> tuple[str, list[str]]:
     return text, out
 
 
-def extract_code(text: str, subject: str = "") -> Optional[str]:
-    """The verification code in an email, or None. Looks only near the word "code"."""
-    blob = f"{subject}\n{text}"
+def extract_code(text: str, subject: str = "", want_len: Optional[int] = None) -> Optional[str]:
+    """The verification code in an email, or None. Looks only near the word "code". With ``want_len`` (the page
+    has that many one-character boxes) a token of exactly that length wins over an earlier one."""
+    found = list(_code_tokens(f"{subject}\n{text}"))
+    if want_len:
+        exact = [t for t in found if len(t) == want_len]
+        if exact:
+            return exact[0]
+    return found[0] if found else None
+
+
+def _code_tokens(blob: str):
     for m in CODE_WORDS.finditer(blob):
         window = blob[m.end(): m.end() + 260]
         # a code on its own, after "code", "code:", "code is", "into the ... field on your application:"
@@ -140,8 +149,7 @@ def extract_code(text: str, subject: str = "") -> Optional[str]:
                 continue  # a year
             if any(c.isdigit() for c in tok) or (any(c.isupper() for c in tok[1:]) and any(c.islower() for c in tok)) \
                     or (tok.isupper() and len(tok) >= 6):
-                return tok
-    return None
+                yield tok
 
 
 def extract_link(links: Iterable[str], domains: list[str]) -> Optional[str]:
@@ -223,7 +231,8 @@ class Mailbox:
         received = datetime.fromtimestamp(int(j.get("internalDate", "0")) / 1000, tz=timezone.utc)
         return email.message_from_bytes(_b64(j["raw"])), received
 
-    def find_verification(self, *, site: str, company: str, since: datetime, want: str = "code") -> Optional[dict]:
+    def find_verification(self, *, site: str, company: str, since: datetime, want: str = "code",
+                          want_len: Optional[int] = None) -> Optional[dict]:
         """Newest code (or link) for this site sent after `since`."""
         domains = sender_domains(site)
         terms = [f"from:{d}" for d in domains]
@@ -241,20 +250,21 @@ class Mailbox:
             if want == "receipt":
                 value = subject if RECEIPT.search(f"{subject}\n{text[:3000]}") else None
             else:
-                value = extract_code(text, subject) if want == "code" else extract_link(links, domains)
+                value = extract_code(text, subject, want_len) if want == "code" else extract_link(links, domains)
             if value:
                 m = re.search(r"@([\w.-]+)", sender)
                 return {want: value, "from": m.group(1) if m else "", "received": received.isoformat()}
         return None
 
     def wait_for_verification(self, *, site: str, company: str, since: datetime, want: str = "code",
-                              timeout: float = 150, poll: float = 8) -> Optional[dict]:
+                              timeout: float = 150, poll: float = 8, want_len: Optional[int] = None) -> Optional[dict]:
         deadline = time.time() + timeout
         _waiting(company, tuple(sender_domains(site)))
         try:
             while True:
                 try:
-                    hit = self.find_verification(site=site, company=company, since=since, want=want)
+                    hit = self.find_verification(site=site, company=company, since=since, want=want,
+                                                 **({"want_len": want_len} if want_len else {}))
                 except Exception as e:
                     log.warning("gmail lookup failed: %s", type(e).__name__)
                     hit = None

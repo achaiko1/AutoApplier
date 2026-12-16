@@ -179,3 +179,9 @@ def test_portal_mail_ambiguous_only_when_two_workers_wait_on_same_portal():
         assert mb.relevant("no-reply@greenhouse-mail.io", "Security code for Acme", "code 123456", doms, "Acme")
     finally:
         done.set(); t.join()
+
+
+def test_code_of_the_page_length_wins():
+    from job_agent.mailbox import extract_code
+    body = "Your request REF12 was received. Copy and paste this code into the security code field: Ab3dE7gH"
+    assert extract_code(body, "Security code for your application", want_len=8) == "Ab3dE7gH"
