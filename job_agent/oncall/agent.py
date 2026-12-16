@@ -154,6 +154,18 @@ class OnCall:
         elif f.kind == "resting_pileup":
             sched.poke()
             did.append("started a scan to find jobs on sites that are not resting")
+        elif f.kind == "send_gap":
+            try:
+                n = p.requeue_answerable()
+                if n:
+                    did.append(f"{n} Needs-you job(s) now answerable: back in the queue")
+            except Exception:
+                pass
+            if not sched.loop_alive():
+                sched.restart_loop()
+                did.append("the scan loop had stopped: restarted it")
+            sched.poke()
+            did.append("started a scan now")
         return did
 
     # ------------------------------------------------------------ escalation

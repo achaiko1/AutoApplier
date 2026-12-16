@@ -167,6 +167,41 @@ def resting_pileup(p, now: datetime, resting: Optional[set] = None) -> Optional[
                    detail={"sites": sites, "ready": len(held), "behind_resting": behind, "free": len(free)})
 
 
+def send_gap(p, now: datetime, hours: float = 2) -> Optional[Finding]:
+    """Nothing sent for 2+ hours while the agent runs: say why (2026-12-16, D: 'no outgoing app in 2 hours')."""
+    if p.state() != "running" or p.killed() or not p.settings.live_mode:
+        return None
+    last = p.db.one("SELECT max(applied_at) FROM jobs WHERE status IN ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN')")[0]
+    age = _age_min(last, now)
+    if age is not None and age < hours * 60:
+        return None
+    up = p.db.one("SELECT max(ts) FROM events WHERE kind='control' AND message LIKE '%-> running%'")[0]
+    if up and (_age_min(up, now) or 0) < hours * 60:
+        return None  # the agent was started or resumed recently
+    resting = _resting(p)
+    try:
+        walls = p.walled_companies()
+    except Exception:
+        walls = set()
+    ready = p.queue(limit=2000)
+    free = [r for r in ready if (r["ats"] or "") not in resting]
+    tries = p.db.q("SELECT a.status, a.reason FROM attempts a WHERE a.mode='live' AND a.started_at>=?",
+                   (iso(now - timedelta(hours=hours)),))
+    out: dict[str, int] = {}
+    for r in tries:
+        k = "CAPTCHA" if re.search(r"captcha|bot check", r["reason"] or "", re.I) else r["status"]
+        out[k] = out.get(k, 0) + 1
+    last_scan = (p.db.get_state("last_cycle") or {}).get("at")
+    why = (f"nothing sent for {'ever' if age is None else str(int(age // 60)) + 'h' + str(int(age % 60)).zfill(2)}: "
+           f"{len(free)} ready jobs the browsers can start, {len(ready) - len(free)} on resting sites "
+           f"({', '.join(sorted(resting)) or 'none'}), {len(walls)} companies always show a CAPTCHA; "
+           f"last {int(hours)}h of tries: {', '.join(f'{k} {v}' for k, v in sorted(out.items(), key=lambda kv: -kv[1])) or 'none'}; "
+           f"last full scan {_age_min(last_scan, now) and int(_age_min(last_scan, now))} min ago")
+    return Finding("send_gap", "send_gap", why, escalate=False, persist_checks=1,
+                   detail={"ready_free": len(free), "ready_resting": len(ready) - len(free), "tries": out,
+                           "resting": sorted(resting), "walled_companies": len(walls), "last_scan": last_scan})
+
+
 SKIP_BURST = re.compile(r"^(cycle failed|apply loop failed|watchdog|on-call)", re.I)
 
 
@@ -194,7 +229,8 @@ def run(p, idle_minutes: int = 15, up_since: Optional[datetime] = None, now: Opt
     out: list[Finding] = []
     resting = _resting(p)
     for fn in (lambda: cycle_failures(p, now), lambda: apply_loop_failures(p, now), lambda: scan_stale(p, now),
-               lambda: idle_browsers(p, now, idle_minutes, up_since, resting), lambda: resting_pileup(p, now, resting)):
+               lambda: idle_browsers(p, now, idle_minutes, up_since, resting), lambda: resting_pileup(p, now, resting),
+               lambda: send_gap(p, now)):
         try:
             f = fn()
         except Exception as e:  # a detector must never stop the others

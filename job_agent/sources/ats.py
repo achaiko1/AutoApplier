@@ -48,10 +48,27 @@ class _BoardSource(Source):
         except Exception:
             pass
 
+    max_minutes: float = 0  # time budget for one run (0 = none); the next run resumes where this one stopped
+
     def fetch(self) -> Iterator[RawJob]:
+        import time as _t
         ok = bad = limited = cooled = 0
         cd, now = self._cooldowns(), datetime.now(timezone.utc)
-        for b in self.boards():
+        boards = list(self.boards())
+        budget = float(self.options.get("max_minutes", self.max_minutes) or 0)
+        start_at = 0
+        if budget and boards:
+            try:
+                start_at = int((usage.get_value("board_offset", {}) or {}).get(self.ats_name, 0)) % len(boards)
+            except Exception:
+                start_at = 0
+            boards = boards[start_at:] + boards[:start_at]
+        t0 = _t.monotonic()
+        done = 0
+        for b in boards:
+            if budget and _t.monotonic() - t0 > budget * 60:
+                break  # out of time: the next run starts at the first board not reached
+            done += 1
             until = parse_iso(cd.get(f"{self.ats_name}:{b['slug']}"))
             if until and until > now:
                 cooled += 1  # it rate limited us recently: give it a rest, check the others
@@ -72,8 +89,15 @@ class _BoardSource(Source):
                 code = getattr(getattr(e, "response", None), "status_code", None)
                 if code in (400, 404, 410, 422):  # the board no longer exists / wrong name: stop polling it
                     self._disable(b["slug"], f"disabled automatically: HTTP {code}")
+        if budget and boards:
+            try:
+                off = dict(usage.get_value("board_offset", {}) or {})
+                off[self.ats_name] = (start_at + done) % len(boards)
+                usage.set_value("board_offset", off)
+            except Exception:
+                pass
         self.ctx.stats[self.id] = {"boards_ok": ok, "boards_failed": bad, "rate_limited": limited,
-                                   "cooling_down": cooled}
+                                   "cooling_down": cooled, **({"boards_reached": done} if budget else {})}
 
     def _disable(self, slug: str, note: str) -> None:
         try:
@@ -296,6 +320,7 @@ class Workday(_BoardSource):
     # a full Workday pass takes about 30 minutes (one host per board, many rate-limit) and no Workday application
     # has got through Cloudflare yet: scan it every 3 hours, after the fast boards (2026-12-16)
     min_interval_minutes = 180
+    max_minutes = 12  # then stop; the next run picks up from the next board
     name = "Workday career sites"
     ats_name = "workday"
     own_host = True

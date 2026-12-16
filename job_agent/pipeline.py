@@ -251,6 +251,11 @@ class Pipeline:
                 summary[sid] = {"skipped": "rate interval"}
                 continue
             started = iso(utcnow())
+            if min_int:
+                # recorded up front: a slow source cut off by a restart must not run again every cycle and keep
+                # the whole scan from finishing (Workday, 2026-12-16: the scan never completed for 7 hours)
+                last_runs[sid] = started
+                self.db.set_state("source_last_run", last_runs)
             n = new = 0
             err = None
             try:

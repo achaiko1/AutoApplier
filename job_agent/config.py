@@ -280,7 +280,7 @@ class OncallSettings(BaseModel):
     auto_ship: bool = True  # push a fix that passed every check so CI merges it and the updater installs it
     model: str = "opus"  # `claude --model` for diagnosis and fixes
     fix_timeout_minutes: int = 40
-    max_fixes_per_day: int = 3
+    max_fixes_per_day: int = 8  # D: the on-call agent must keep things moving (2026-12-16)
     max_tries_per_problem: int = 2
     max_changed_lines: int = 300
     max_changed_files: int = 8

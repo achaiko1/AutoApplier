@@ -269,7 +269,7 @@ def test_escalation_respects_limits(profile):
     from job_agent.oncall.agent import OnCall
     p = _pipeline(profile)
     _fail_cycle(p, 3)
-    for i in range(3):
+    for i in range(8):  # the daily limit (oncall.max_fixes_per_day)
         fixer.record({"action": "fix", "key": f"other{i}", "outcome": "diagnosed_only"})
     spawned = []
     oc = OnCall(FakeSched(p), spawn=spawned.append)
@@ -697,3 +697,25 @@ def test_rollback_restores_the_better_version_with_a_write_up(scratch, data_dir)
     check = subprocess.run([sys.executable, guards, "--base", "HEAD~1"], cwd=local, capture_output=True, text=True)
     assert check.returncode == 0, check.stdout
     assert "rolled back" in __import__("job_agent.db", fromlist=["DB"]).DB().get_state("oncall_notice")["message"]
+
+
+def test_send_gap_reports_why(profile, tmp_path, monkeypatch):
+    from datetime import timedelta
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB, iso
+    from job_agent.models import utcnow
+    from job_agent.oncall import detect
+    from job_agent.pipeline import Pipeline
+    store = ConfigStore()
+    store.save_profile(profile)
+    s = store.settings()
+    s.live_mode = True
+    store.save_settings(s)
+    db = DB()
+    p = Pipeline(store=store, db=db)
+    monkeypatch.setattr(p, "state", lambda: "running")
+    monkeypatch.setattr(p, "killed", lambda: False)
+    old = iso(utcnow() - timedelta(hours=3))
+    db.x("INSERT INTO events(ts, level, kind, message) VALUES(?,?,?,?)", (old, "info", "control", "state -> running"))
+    f = detect.send_gap(p, utcnow())
+    assert f and f.kind == "send_gap" and "nothing sent" in f.summary
