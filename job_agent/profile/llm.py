@@ -45,6 +45,11 @@ SYSTEM = (
 
 LIMIT_RE = re.compile(r"usage limit|rate limit|limit reached|hit your .*limit|out of (?:extra )?usage|"
                       r"session limit|weekly limit|5-hour limit|overloaded", re.I)
+# a successful reply is only a limit notice when it reads like one from its first words: an answer that mentions
+# "rate limiting" (2026-12-16, Baseten) paused Claude for an hour
+LIMIT_NOTICE_RE = re.compile(r"^\W*(claude (ai )?usage limit|you'?ve (hit|reached) your|you have (hit|reached) your|"
+                             r"(5-hour|session|weekly|usage) limit|rate limit(ed)?\b.{0,40}(reached|exceeded|try again)|"
+                             r"api error|overloaded)", re.I)
 AUTH_RE = re.compile(r"invalid api key|not logged in|please run /login|authentication|unauthori[sz]ed|"
                      r"oauth token|credit balance", re.I)
 
@@ -285,7 +290,7 @@ class _CliBackend:
         text = data.get("result") if isinstance(data, dict) else None
         blob = " ".join(str(x) for x in (text, cp.stderr, out if not data else "") if x)
         is_error = bool(data.get("is_error")) or cp.returncode != 0
-        if is_error or (text and LIMIT_RE.search(text) and len(text) < 400):
+        if is_error or (text and LIMIT_NOTICE_RE.search(text) and len(text) < 400):
             if LIMIT_RE.search(blob):
                 raise _Limited(blob, _reset_for(blob, self.cfg.default_wait_minutes))
             if AUTH_RE.search(blob):

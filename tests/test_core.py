@@ -131,6 +131,7 @@ cat > /dev/null
 case "$FAKE_MODE" in
   ok) echo '{"type":"result","is_error":false,"result":"OK"}';;
   schema) echo '{"type":"result","is_error":false,"result":"","structured_output":{"rule":"email"}}';;
+  answer) echo '{"type":"result","is_error":false,"result":"I built an API layer where rate limiting and latency mattered."}';;
   limit) echo '{"type":"result","is_error":true,"result":"Claude usage limit reached. Your limit resets 3pm (America/New_York)"}'; exit 1;;
 esac
 """
@@ -174,6 +175,16 @@ def test_cli_limit_makes_agent_wait(fake_claude, monkeypatch):
     assert w and datetime.fromisoformat(w["until"]) > datetime.now(timezone.utc)
     assert LLM(LlmSettings(backend="claude_code", cli_path=fake_claude, on_limit="fallback"), 6).waiting() is None
     clear_limit()
+    assert llm.waiting() is None
+
+
+def test_answer_that_mentions_rate_limiting_is_not_a_limit(fake_claude, monkeypatch):
+    from job_agent.config import LlmSettings
+    from job_agent.profile.llm import LLM, clear_limit
+    clear_limit()
+    monkeypatch.setenv("FAKE_MODE", "answer")
+    llm = LLM(LlmSettings(backend="claude_code", cli_path=fake_claude, on_limit="wait"), 6)
+    assert "rate limiting" in llm.call("hi")
     assert llm.waiting() is None
 
 

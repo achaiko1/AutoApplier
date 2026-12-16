@@ -94,7 +94,7 @@ REFINEMENT_ALLOWED = re.compile(rf"(may|can|welcome to|encourage[ds]?|invite[ds]
                                 r"(refine|polish|improve|edit|proofread|review|strengthen)")
 ACK_ONLY = re.compile(r"(confirm|acknowledge) (your |my )?(understanding|receipt|that (i|you) (have )?(read|reviewed|understand))|"
                       r"(i|you) (have )?(read|reviewed|understand)|i understand|read (and|&) (agree|acknowledge|accept|understand)|"
-                      r"review our .{0,60}guidelines|"
+                      r"review our .{0,60}(guidelines|polic(y|ies))|"
                       rf"^{AI_WORDS} (use |usage )?(policy|guidelines|partnership guidelines)( for (the )?(application|applicants|candidates))?$")
 DISCLOSURE_Q = re.compile(rf"(did|have) you (use|used) {AI_WORDS}|were .{{0,40}}(written|prepared|generated|created) (with|using|by) {AI_WORDS}|"
                           rf"(how|which).{{0,40}}(you|your).{{0,20}}use(d)? {AI_WORDS}.{{0,40}}(application|answers|responses)")
