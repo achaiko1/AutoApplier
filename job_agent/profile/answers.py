@@ -999,7 +999,9 @@ def _notice_period(p: Profile, fld: Field, ctx: JobContext):
     if re.search(r"\b(none|immediate(ly)?|asap|no notice|n/?a|not applicable|0 (days?|weeks?))\b", str(out.value), re.I):
         rx = (r"immediate|\bnone\b|no notice|\bn/?a\b|not applicable|available now|right away|asap|"
               r"^\s*0\s*(days?|weeks?)?\b|less than (1|one|2|two) weeks?|not currently employed")
-        opt = next((o for o in fld.options if re.search(rx, o, re.I)), None)
+        opt = next((o for o in fld.options if re.search(rx, o, re.I)), None) or next(
+            (o for o in fld.options if re.search(r"^\W*(1|one)\s*(-|to|–)?\s*(2|two)?\s*weeks?\b|^\W*(1|one|2|two) weeks?\b",
+                                                 o, re.I)), None)  # no "none" option: the shortest one
         if opt:
             return Answer(opt, out.source, out.sensitive)
     return out
@@ -1362,6 +1364,24 @@ class AnswerEngine:
                 return fit
             # a prose answer saved from a text box, now asked as a menu ("NYC / SF / Either works"): the rules and
             # the chooser below pick the option, with the saved prose as one of the facts
+        yn = bool(fld.options) and len(fld.options) <= 3 and any(YES.search(o) for o in fld.options) and \
+            any(NO.search(o) for o in fld.options)
+        if yn and not LEGALISH.search(q) and re.search(
+                r"\b(are you|would you be|you are) (willing|able|open|comfortable|happy)\b.{0,40}\b(to )?(work|participate|"
+                r"be on ?call|commute|travel|come|be in)|^do you want to work in a (100 )?(remote|hybrid|on ?site)", q) \
+                and not re.search(r"sponsor|authori[sz]|clearance|background|drug|relocat\w* (abroad|outside)", q):
+            # willingness to work the way the role does (on-call, NYC HQ 5 days, long-term remote): the candidate
+            # is flexible (D, 2026-12-16: 'I am okay with working 5 days onsite in NYC')
+            return self._fit(fld, Answer(True, "rule:willing"))
+        if yn and re.search(r"^have you (ever )?heard (of|about) .{1,60} before", q):
+            return self._fit(fld, Answer(True, "rule:heard_of_company"))
+        if yn and re.fullmatch(r"(outside|external) (work|employment|business)( (and|or) (advisory|board))?.{0,20}"
+                               r"(disclosure|activities)?", q):
+            # no outside employment, advisory or board roles: the candidate is between jobs
+            return self._fit(fld, Answer(False, "rule:no_outside_work"))
+        if fld.options and len(fld.options) == 1 and re.search(r"job (code|id|number|requisition)|requisition|req(uisition)? "
+                                                               r"(id|number)|posting (id|number)", q):
+            return Answer(fld.options[0], "rule:job_code")  # the form offers the posting's own code
         if re.search(r"^(i )?(understand|acknowledge|confirm|am aware)\b.{0,160}\b(travel|on ?site|in (the )?office|"
                      r"relocat|commut|weekends?|on ?call|in person|offsites?|hours)\b", q) and \
                 not LEGALISH.search(q) and (not fld.options or any(YES.search(o) for o in fld.options)):

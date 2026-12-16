@@ -561,3 +561,17 @@ def test_ai_use_questions_stay_in_needs_you(profile, monkeypatch):
     p.requeue_answerable()
     assert db.job(ids[0])["status"] == "NEEDS_REVIEW"  # an AI-use statement stays in Needs you
     assert db.job(ids[1])["status"] == "QUALIFIED" or db.job(ids[1])["status"] == "NEEDS_REVIEW"
+
+
+def test_willingness_heard_of_and_job_code_questions(profile):
+    from job_agent.profile.answers import AnswerEngine, Field, JobContext
+    e = AnswerEngine(profile)
+    ctx = JobContext(company="Acme", title="Software Engineer", location="New York, NY", description="")
+    yn = ["Yes", "No"]
+    r = lambda lab, o=yn, t="button_group": e.resolve(Field(key="k", label=lab, type=t, required=True, options=o), ctx)
+    assert r("On-Call Requirements: Are you willing and able to participate in this job's on-call requirements?").value == "Yes"
+    assert r("Are you willing to work from our NYC HQ 5 days/week?").value == "Yes"
+    assert r("Have you heard of Acme before applying?").value == "Yes"
+    assert r("Outside Work and Advisory Disclosure").value == "No"
+    assert r("Please indicate the job code number in the job posting here.", ["10035097"], "combobox").value == "10035097"
+    assert getattr(r("Are you willing to relocate to London?"), "value", None) != "Yes"
