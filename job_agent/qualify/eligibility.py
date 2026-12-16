@@ -147,9 +147,7 @@ def evaluate(title: str, tm: TitleMatch, description: str, employment_type: str 
     senior_hits = {m.group(0).lower() for m in SENIOR_SIGNALS.finditer(d)}
     if tm.level_hint != "entry" and not entry_txt and len(senior_hits) >= 2:
         reasons.append("posting reads mid/senior level (" + ", ".join(sorted(senior_hits)[:3]) + ")")
-    if tm.level_hint == "level2" and not entry_txt and req is not None and req > cfg.max_required_years:
-        # D's range is 0-3 years (2026-12-16): a Level II role asking for up to that, or naming no number, is in
-        # range; the AI fit score still has to clear the bar before anything is sent
+    if tm.level_hint == "level2" and not entry_txt and (req is None or req > 2):
         reasons.append("level II without an entry-level signal")
 
     # seniority score
