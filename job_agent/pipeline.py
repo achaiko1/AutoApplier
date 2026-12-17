@@ -1341,7 +1341,7 @@ class Pipeline:
                 continue
             from .profile.attestation import is_attestation_field
             att = [q for q in qs if str(q.get("reason") or "").startswith("attestation:")]
-            if any(is_attestation_field(q.get("label") or "") for q in att):
+            if any(is_attestation_field(q.get("label") or "", q.get("description") or "") for q in att):
                 continue  # the form asks about AI use: it stays in Needs you (never answered falsely, 2026-12-16)
             for q in att:  # read as an attestation by an older version; now an ordinary question
                 q["reason"] = "unrecognized question"

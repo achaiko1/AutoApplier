@@ -405,8 +405,11 @@ class BrowserWorker:
                         mode = "preserve"
                         self._job.update(mode=mode, clause=self._job["clause"] or f'form question "{f.label[:80]}"')
                     if f.required or "automated" in why:
+                        # the help text is kept: it can be what makes this an AI attestation, and the
+                        # Needs-you requeue check reads it to reach the same verdict
                         unresolved.append({"label": f.label, "type": f.type, "options": f.options[:20],
-                                           "reason": f"attestation: {why}", "required": f.required})
+                                           "reason": f"attestation: {why}", "required": f.required,
+                                           "description": (f.description or "")[:1000]})
                 else:
                     fit = self.engine._fit(f, Answer(val, f"attestation:{why}"))
                     plan.append((f, fit if isinstance(fit, Answer) else Answer(val, f"attestation:{why}")))

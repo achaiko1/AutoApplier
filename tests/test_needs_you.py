@@ -563,6 +563,33 @@ def test_ai_use_questions_stay_in_needs_you(profile, monkeypatch):
     assert db.job(ids[1])["status"] == "QUALIFIED" or db.job(ids[1])["status"] == "NEEDS_REVIEW"
 
 
+def test_ai_attestation_named_only_in_help_text_stays_in_needs_you(profile):
+    # the apply step read the label + help text as an AI attestation; the requeue check must read the same text,
+    # or the job loops: requeued as "now answerable", held again on the next try
+    import json
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB, iso
+    from job_agent.models import utcnow
+    from job_agent.pipeline import Pipeline
+    store = ConfigStore()
+    store.save_profile(profile)
+    db = DB()
+    p = Pipeline(store=store, db=db)
+    now = iso(utcnow())
+    db.x("INSERT INTO jobs(company, title, status, first_seen_at, updated_at, last_seen_at, url, source, source_job_id, ats) "
+         "VALUES('Example Orbital','SWE','NEEDS_REVIEW',?,?,?,'https://x','t','att-desc','lever')", (now, now, now))
+    j = db.one("SELECT max(id) FROM jobs")[0]
+    db.x("INSERT INTO attempts(job_id, mode, started_at, finished_at, status, reason, questions) VALUES(?,?,?,?,?,?,?)",
+         (j, "live", now, now, "NEEDS_REVIEW", "x", json.dumps([{
+             "label": "I confirm that my application materials and interview responses reflect my own work and are "
+                      "true and accurate.",
+             "description": "Please confirm that you did not use AI tools to write your responses.",
+             "type": "select", "options": ["Yes", "No"], "required": True,
+             "reason": "attestation: unrecognized attestation"}])))
+    assert p.requeue_answerable() == 0
+    assert db.job(j)["status"] == "NEEDS_REVIEW"
+
+
 def test_willingness_heard_of_and_job_code_questions(profile):
     from job_agent.profile.answers import AnswerEngine, Field, JobContext
     e = AnswerEngine(profile)
