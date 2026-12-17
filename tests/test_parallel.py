@@ -616,3 +616,25 @@ def test_ashby_option_lists_read_as_one_required_question():
         b.close()
     assert got == [("checkbox_group", "Do you require US visa sponsorship?", True, ["No", "Yes"]),
                    ("radio", "How did you hear about this opportunity?", True, ["LinkedIn", "Company website"])]
+
+
+def test_workday_rests_a_day_after_its_security_check(profile):
+    from job_agent.config import ConfigStore
+    from job_agent.db import DB
+    from job_agent.models import RawJob
+    from job_agent.pipeline import Pipeline
+    store = ConfigStore()
+    store.save_profile(profile)
+    s = store.settings()
+    s.live_mode = True
+    store.save_settings(s)
+    db = DB()
+    p = Pipeline(store=store, db=db)
+    assert "workday" not in p.walled_ats()
+    jid, _ = db.upsert_job(RawJob(source="workday", source_job_id="w1", company="Acme", title="Software Engineer",
+                                  location="New York, NY", description="", url="https://acme.wd5.myworkdayjobs.com/x",
+                                  ats="workday", ats_company="acme/wd5/x", ats_job_id="1"))
+    a = db.start_attempt(jid, "live")
+    db.x("UPDATE attempts SET reason='Workday site refused the browser (Cloudflare block page, bot check, not bypassed)', "
+         "status='BLOCKED', ats='workday' WHERE id=?", (a,))
+    assert "workday" in p.walled_ats() and p.workday_resting()

@@ -308,6 +308,15 @@ def _workday_posted(text: str) -> Optional[datetime]:
     return now - timedelta(days=int(m.group(2)))
 
 
+def _workday_challenged(ctx) -> bool:
+    """True while Workday is resting after its Security Check showed to the browsers (see Pipeline)."""
+    try:
+        until = usage.get_value("workday_rest_until", "") or ""
+        return bool(until) and until > datetime.now(timezone.utc).isoformat()
+    except Exception:
+        return False
+
+
 def workday_parts(slug: str) -> tuple[str, str, str]:
     """Registry slug 'tenant/wd5/Site' -> (tenant, 'wd5', 'Site')."""
     tenant, wd, site = slug.split("/", 2)
@@ -319,7 +328,9 @@ class Workday(_BoardSource):
     id = "workday"
     # a full Workday pass takes about 30 minutes (one host per board, many rate-limit) and no Workday application
     # has got through Cloudflare yet: scan it every 3 hours, after the fast boards (2026-12-16)
-    min_interval_minutes = 180
+    # Workday's Cloudflare started showing its Security Check to the candidate's connection after heavy scans
+    # (2026-12-14 onward): scan every 6 hours, fewer searches and pages, all Workday hosts in one slow lane
+    min_interval_minutes = 360
     max_minutes = 12  # then stop; the next run picks up from the next board
     name = "Workday career sites"
     ats_name = "workday"
@@ -339,8 +350,10 @@ class Workday(_BoardSource):
         # every posting each scan would make one scan take longer than the time between scans
         fresh = self._detail_seen()
         now_ts = datetime.now(timezone.utc).timestamp()
-        for q in self.options.get("queries", ["software engineer", "software developer", "engineer"]):
-            for page in range(int(self.options.get("max_pages", 5))):
+        if self.ctx.store is not None and _workday_challenged(self.ctx):
+            return  # the site is showing its Security Check to this connection: leave it alone for a day
+        for q in self.options.get("queries", ["software", "engineer"]):
+            for page in range(int(self.options.get("max_pages", 3))):
                 data = self.ctx.http.post_json(f"{api}/jobs", {"appliedFacets": {}, "limit": 20, "offset": page * 20,
                                                                 "searchText": q})
                 posts = data.get("jobPostings", []) or []

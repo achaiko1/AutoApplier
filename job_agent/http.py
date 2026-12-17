@@ -33,9 +33,20 @@ class Http:
         self.client = httpx.Client(timeout=timeout, follow_redirects=True,
                                    headers={"User-Agent": USER_AGENT, "Accept": "application/json, */*"})
 
+    # every employer's Workday site sits behind one Cloudflare zone: requests to all of them count together,
+    # so they share one slow lane (2026-12-17: a day of reading ~4,000 Workday postings from the candidate's
+    # own connection was followed by Workday's Security Check on every Workday career site)
+    SHARED = ((re.compile(r"(^|\.)myworkday(jobs|site)\.com$"), "*.myworkdayjobs.com", 2.5),)
+
+    def _lane(self, host: str) -> tuple[str, float]:
+        for rx, key, gap in self.SHARED:
+            if rx.search(host):
+                return key, gap
+        return host, 0.0
+
     def _wait(self, url: str, min_gap: float | None = None) -> None:
-        host = urlparse(url).netloc
-        gap = (self.min_gap if min_gap is None else min_gap) * self._slow.get(host, 1.0)
+        host, floor = self._lane(urlparse(url).netloc)
+        gap = max((self.min_gap if min_gap is None else min_gap), floor) * self._slow.get(host, 1.0)
         with self._lock:
             now = time.monotonic()
             wait = self._last.get(host, 0) + gap - now

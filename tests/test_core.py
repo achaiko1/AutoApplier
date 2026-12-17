@@ -328,3 +328,11 @@ def test_polish_removes_generated_phrasing():
                  "In today's fast-paced world, speed matters.")
     assert out == "I want to join ExampleCo, I use Python. I'm interested in the team. Speed matters."
     assert polish(None) is None and polish("Built a 3x faster parser.") == "Built a 3x faster parser."
+
+
+def test_all_workday_hosts_share_one_slow_lane():
+    from job_agent.http import Http
+    h = Http(rps_per_host=50)
+    assert h._lane("acme.wd5.myworkdayjobs.com") == h._lane("other.wd1.myworkdayjobs.com")
+    assert h._lane("acme.wd5.myworkdayjobs.com")[1] >= 2
+    assert h._lane("boards-api.greenhouse.io") == ("boards-api.greenhouse.io", 0.0)

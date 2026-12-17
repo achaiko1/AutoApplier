@@ -711,13 +711,30 @@ class Pipeline:
             self.db.set_state("worker_bench", b)
         return min(int(b["current"]), mx)
 
+    def workday_resting(self, hours: int = 24) -> bool:
+        """Workday's Cloudflare Security Check showed in the last day: rest every Workday site (applying and
+        scanning) for 24 hours, so the connection's standing can recover instead of being challenged again and
+        again (2026-12-17: the same blocked jobs were retried every 20 minutes)."""
+        from . import usage as _usage
+        last = self.db.one("SELECT max(a.started_at) FROM attempts a JOIN jobs j ON j.id=a.job_id WHERE a.mode='live' "
+                           "AND COALESCE(a.ats,j.ats,'')='workday' AND a.reason LIKE '%Cloudflare%'")[0]
+        if not last or last < iso(utcnow() - timedelta(hours=hours)):
+            return False
+        until = iso(parse_iso(last) + timedelta(hours=hours))
+        try:
+            if (_usage.get_value("workday_rest_until", "") or "") < until:
+                _usage.set_value("workday_rest_until", until)
+        except Exception:
+            pass
+        return True
+
     def walled_ats(self, probe_hours: float = 3) -> set[str]:
         """Sites where most tries in the last 14 days hit a bot check: skipped, except for one test try
         every few hours to notice when they let applications through again."""
         heavy = self.bot_check_heavy_ats()
+        out = {"workday"} if self.workday_resting() else set()
         if not heavy:
-            return set()
-        out = set()
+            return out
         for ats in heavy:
             # a site that still lets a fair share through (25%+ sent over 3 days) gets one try every 30 minutes,
             # a site that almost never does gets one every few hours. Bot checks are never solved: those jobs skip.
