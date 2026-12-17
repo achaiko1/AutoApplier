@@ -1,3 +1,4 @@
+from datetime import timedelta
 """At most N items a day are handed to the candidate; the rest wait, best first (2026-12-11)."""
 from tests.test_parallel import _job, _setup
 
@@ -38,6 +39,8 @@ def test_bot_check_retried_later_not_shown(profile, monkeypatch):
     assert r["status"] == "QUALIFIED" and r["not_before"] and p.attention_used() == 0
     assert all(x["id"] != j for x in p.queue(50))  # waits until its retry time
     db.x("UPDATE jobs SET not_before='2000-01-01' WHERE id=?", (j,))
+    db.x("UPDATE attempts SET started_at='2000-01-01T00:00:00+00:00'")  # the company's day of rest is over
+    p._wall_cache = None
     p.run_applications(5, live=True)
     r = db.job(j)  # second check: not sent, kept off the candidate's list, retried when the site opens up
     assert r["status"] == "SKIPPED" and "CAPTCHA" in r["blocker"] and p.attention_used() == 0
@@ -247,4 +250,8 @@ def test_captcha_walls_are_per_company(profile, monkeypatch):
     ready = [job("Walled"), job("Open"), job("New0"), job("Fresh")]
     assert ("ashby", "walled") in p.walled_companies()
     assert p.bot_check_burst_ats() == set() and p.bot_check_heavy_ats() == set()
+    # one CAPTCHA rests that company for a day (its other jobs are not tried minutes later), then it is back
+    assert {r["id"] for r in p.queue(limit=50)} == {ready[1], ready[3]}
+    db.x("UPDATE attempts SET started_at=? WHERE reason LIKE '%CAPTCHA%'", (iso(utcnow() - timedelta(hours=25)),))
+    p._wall_cache = None
     assert {r["id"] for r in p.queue(limit=50)} == set(ready[1:])

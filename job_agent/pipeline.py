@@ -506,6 +506,8 @@ class Pipeline:
         tries = int(job["attempts"] or 0) + 1
         v = self.settings.verification
         why = reason or ""
+        if status == JobStatus.BLOCKED and re.search(r"captcha|bot check", why, re.I):
+            self._wall_cache = None  # the company's other jobs leave this run at once (see walled_companies)
         if (status == JobStatus.BLOCKED and re.search(r"captcha|bot check", why, re.I)
                 and getattr(v, "reroute", True)):
             # the employer may take the same application on another of its forms: send it there next
@@ -579,8 +581,14 @@ class Pipeline:
         automatic queue (the candidate can finish them with Finish all); one try a week checks for a change."""
         out = set()
         cutoff = iso(utcnow() - timedelta(days=self.WALL_PROBE_DAYS))
+        day = iso(utcnow() - timedelta(hours=24))
         for (ats, co), (n, b, sent, last) in self._company_captcha_stats().items():
-            if ats in self.PER_COMPANY_CAPTCHA and b >= 2 and not sent and b >= 0.8 * n and (not probe or (last or "") >= cutoff):
+            if ats not in self.PER_COMPANY_CAPTCHA or sent or not b:
+                continue
+            # 2+ CAPTCHAs and never a send: walled (one probe a week). Tries that stopped at a question say nothing
+            # about the CAPTCHA, so they no longer dilute the count (Baseten: 15 CAPTCHAs, never walled, 2026-12-17).
+            # One CAPTCHA: the company's other jobs rest a day instead of being tried minutes later.
+            if (b >= 2 and (not probe or (last or "") >= cutoff)) or (b == 1 and (last or "") >= day):
                 out.add((ats, co))
         return out
 
@@ -1117,11 +1125,14 @@ class Pipeline:
                         if not pending and keep_going():
                             last_refill[0] = 0
                             refill()
+                walls = self.walled_companies() if live else set()
                 for i, r in enumerate(pending):
                     co = (r["company"] or "").lower()
                     ats = r["ats"] or ""
                     if ats and ats in gated:
                         continue
+                    if (ats, (r["ats_company"] or r["company"] or "").lower().strip()) in walls:
+                        continue  # a CAPTCHA at this company during the run: its other jobs wait
                     ats_cap = int((s.verification.per_ats_overrides or {}).get(ats, per_ats))
                     if co not in busy_companies and (not ats or busy_ats.get(ats, 0) < ats_cap):
                         busy_companies.add(co)
