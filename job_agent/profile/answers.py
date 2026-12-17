@@ -1257,7 +1257,7 @@ RULES: list[Rule] = [
                                r"(processing|use|handling) of (your |my )?personal (data|information)|terms (and|&) conditions|"
                                r"(have )?read (and|&) (consent|agree|accept|acknowledge)|read (our|the) job description"), _consent),
     ("accuracy_cert", re.compile(r"(certify|confirm|attest|understand|represent)(?!.{0,40}(education|degree|school))"
-                                 r".{0,110}(true|accurate|truthful|complete|correct)"), _accuracy_cert),
+                                 r".{0,160}(true|accurate|truthful|complete|correct)"), _accuracy_cert),
     ("signature", re.compile(r"\bsignature\b|\bsign (here|below)\b|\be ?sign(ature)?\b|\btype your (full )?name to sign"), lambda p, f, c: Unresolved("signature requested")),
     ("first_name", re.compile(r"^(legal )?first name|^given name"), _name("first")),
     ("last_name", re.compile(r"^(legal |preferred )?last name|^(family|sur) ?name"), _name("last")),

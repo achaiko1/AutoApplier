@@ -559,7 +559,8 @@ def test_report_notifies_only_on_change():
     assert pushed and pushed[0][3] == "high"
 
 
-def test_claude_reading_a_code_bug_twice_starts_a_fix(profile, monkeypatch):
+def test_every_issue_in_a_report_starts_a_fix(profile, monkeypatch):
+    # D, 2026-12-17: every issue the on-call report names is acted on at once, not after a second report
     from job_agent.oncall.agent import OnCall
     p = _report_pipeline(profile, monkeypatch, live=False)
     issue = {"key": "workday-upload-crash", "issue": "every Workday application fails at the resume upload",
@@ -571,11 +572,7 @@ def test_claude_reading_a_code_bug_twice_starts_a_fix(profile, monkeypatch):
     oc.sync_reports = True
     oc.report_hooks = {"triage": triage, "text_fn": lambda: "diag", "deliver_fn": lambda *a: []}
     oc.check()
-    assert p.db.get_state("oncall_report")["status"] == "slowed" and not spawned  # once could be noise
-    from job_agent.db import iso
-    from job_agent.models import utcnow
-    r = p.db.get_state("oncall_report"); r["at"] = iso(utcnow() - timedelta(hours=3)); p.db.set_state("oncall_report", r)
-    oc.check()
+    assert p.db.get_state("oncall_report")["status"] == "slowed"
     assert spawned and spawned[0][0] == "fix"
     inc = json.loads(Path(spawned[0][1]).read_text(encoding="utf-8"))
     assert inc["kind"] == "report_issue" and inc["diagnose"].startswith("SLOWED")

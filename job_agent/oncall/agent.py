@@ -102,7 +102,10 @@ class OnCall:
         """The periodic report (it can take a minute when Claude reads it, so it runs on its own thread)."""
         try:
             rep = report.make_report(self.p, findings, self.p.settings.oncall, **self.report_hooks)
-            for issue in rep.get("recurring_bugs", []):  # named as a likely code bug in two reports in a row
+            # every issue the report names is acted on, not just noted (D, 2026-12-17: 'implement fixes whenever
+            # the on-call agent reports back... permanently'): Claude Code investigates each one and ships a fix
+            # when the cause is in the code, inside the same daily budget, probation and safety rails as any fix
+            for issue in rep.get("issues", []):
                 f = detect.Finding("report_issue", "report:" + issue["key"][:80], issue["issue"][:300],
                                    escalate=True, persist_checks=1,
                                    detail={"evidence": issue.get("evidence", ""), "report_file": rep.get("file"),
