@@ -498,6 +498,20 @@ def test_needs_you_jobs_requeue_when_now_answerable(profile, monkeypatch):
     assert a in [r["id"] for r in p.queue(limit=10)]
 
 
+def test_unknown_required_upload_stays_in_needs_you(profile, monkeypatch):
+    import json
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.models import JobStatus
+    p, db = _setup(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.DRY_RUN_OK, "ok"))
+    j = _job(db, "Fictional Policy Lab")
+    db.x("UPDATE jobs SET status='NEEDS_REVIEW', attempts=8 WHERE id=?", (j,))
+    db.x("INSERT INTO attempts(job_id, mode, started_at, status, questions) VALUES(?,?,?,?,?)",
+         (j, "live", "2026-12-18", "NEEDS_REVIEW",
+          json.dumps([{"label": "Proposal: Please upload a file of no more than 1-2 pages", "reason": "upload"}])))
+    assert p.requeue_answerable() == 0
+    assert db.one("SELECT status FROM jobs WHERE id=?", (j,))[0] == "NEEDS_REVIEW"
+
+
 def test_site_maintenance_is_not_a_try(profile, monkeypatch):
     from job_agent.apply.worker import ApplyResult
     from job_agent.models import JobStatus

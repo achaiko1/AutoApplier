@@ -1383,6 +1383,9 @@ class Pipeline:
             ctx = _C(company=r["company"] or "", title=r["title"] or "", location=r["location"] or "", description="")
             ok, ai_pending = True, False
             for q in qs:
+                if str(q.get("reason") or "").strip().lower() == "upload":
+                    ok = False  # a document only the candidate can supply (a proposal, a work sample): no update
+                    break       # or saved answer makes it, so retrying just ends in Needs you again
                 if re.search(r"widget|rejected on submit|upload|cover letter|transcript|signature", q.get("reason") or "", re.I):
                     continue  # a form problem, not a missing answer: the fixes for those ship in updates
                 f = _F(key=str(q.get("key") or "q"), label=q.get("label") or "", type=q.get("type") or "text",
