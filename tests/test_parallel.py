@@ -495,6 +495,7 @@ def test_needs_you_jobs_requeue_when_now_answerable(profile, monkeypatch):
     assert p.requeue_answerable() == 1
     p.skip_capped_companies()
     assert db.one("SELECT status FROM jobs WHERE id=?", (a,))[0] == "QUALIFIED"
+    assert a in [r["id"] for r in p.queue(limit=10)]
 
 
 def test_site_maintenance_is_not_a_try(profile, monkeypatch):

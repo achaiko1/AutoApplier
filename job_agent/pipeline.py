@@ -444,7 +444,9 @@ class Pipeline:
             gate, gargs = " AND (match_score IS NULL OR match_score >= ?)", (m.fallback_quick_min,)
         walls = sorted(f"{a}|{c}" for a, c in self.walled_companies())
         return self.db.q(
-            """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL AND COALESCE(attempts, 0) < 5
+            """SELECT * FROM jobs WHERE status='QUALIFIED' AND duplicate_of IS NULL AND (COALESCE(attempts, 0) < 5 OR
+                   (COALESCE(attempts, 0) < 12 AND (SELECT a.status FROM attempts a WHERE a.job_id=jobs.id
+                    ORDER BY a.id DESC LIMIT 1) = 'NEEDS_REVIEW'))
                AND (not_before IS NULL OR not_before <= ?)
                AND lower(trim(company)) NOT IN (SELECT lower(trim(company)) FROM jobs WHERE status IN
                    ('SUBMITTED_CONFIRMED','SUBMISSION_UNCERTAIN') AND applied_at >= ?
