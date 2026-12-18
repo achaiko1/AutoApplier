@@ -575,3 +575,13 @@ def test_willingness_heard_of_and_job_code_questions(profile):
     assert r("Outside Work and Advisory Disclosure").value == "No"
     assert r("Please indicate the job code number in the job posting here.", ["10035097"], "combobox").value == "10035097"
     assert getattr(r("Are you willing to relocate to London?"), "value", None) != "Yes"
+
+
+def test_ai_interview_notetaker_consent_follows_recording_ok(profile):
+    from job_agent.profile.answers import AnswerEngine, Field, JobContext
+    p = profile.model_copy(update={"interview_recording_ok": True})
+    f = Field(key="k", label="Do you consent to the use of an AI interview assistant to help with note-taking during "
+              "your conversation?", type="checkbox_group", required=True,
+              options=["Yes, I consent.", "No, I've updated my preference in the link below."])
+    assert AnswerEngine(p).resolve(f, JobContext(company="A", title="SWE", location="", description="")).value == \
+        ["Yes, I consent."]

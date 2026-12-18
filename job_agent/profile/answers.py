@@ -1364,6 +1364,14 @@ class AnswerEngine:
                 return fit
             # a prose answer saved from a text box, now asked as a menu ("NYC / SF / Either works"): the rules and
             # the chooser below pick the option, with the saved prose as one of the facts
+        if fld.options and self.p.interview_recording_ok and re.search(
+                r"consent.{0,80}\b(ai|automated)\b.{0,60}(note ?taking|notes|record|transcri)|"
+                r"\b(ai|automated)\b.{0,40}(note ?tak|notetak|recording|transcri).{0,80}consent", q):
+            # 'Do you consent to an AI interview assistant taking notes?': the candidate is fine with interviews
+            # being recorded (confirmed 2026-12-12)
+            o = next((o for o in fld.options if re.search(r"^\W*yes|i consent|i agree", o, re.I)), None)
+            if o:
+                return Answer([o] if fld.type == "checkbox_group" else o, "profile:interview_recording_ok")
         yn = bool(fld.options) and len(fld.options) <= 3 and any(YES.search(o) for o in fld.options) and \
             any(NO.search(o) for o in fld.options)
         if yn and not LEGALISH.search(q) and re.search(
