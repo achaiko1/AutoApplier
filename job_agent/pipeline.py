@@ -56,7 +56,7 @@ def submit_host(r) -> str:
 
 
 # bump when qualification logic changes, so queued jobs are re-checked after an update
-RULES_VERSION = 12
+RULES_VERSION = 13
 
 
 def _words(t: str) -> set[str]:
@@ -1360,7 +1360,7 @@ class Pipeline:
         today = utcnow().date().isoformat()
         tried = {k: v for k, v in (self.db.get_state("requeue_ai_tried", {}) or {}).items() if v == today}
         HARD = re.compile(r"legal|eligib|negated|eeo|salary history|clearance|disclosure|not confirmed|upload|"
-                          r"transcript|signature|attestation|login|password", re.I)
+                          r"transcript|signature|attestation|login|password|authori[sz]ation|non-us", re.I)
         for r in self.db.q("SELECT j.id, j.company, j.title, j.location, a.questions FROM jobs j JOIN attempts a ON "
                            "a.id=(SELECT max(id) FROM attempts WHERE job_id=j.id) WHERE COALESCE(j.attempts,0) < 12 AND "
                            "(j.status='NEEDS_REVIEW' OR (j.status='PARKED' AND j.parked_status='NEEDS_REVIEW') OR "

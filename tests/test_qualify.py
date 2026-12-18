@@ -179,6 +179,9 @@ def test_remote_posting_located_in_united_states(geo):
     ("Junior Software Engineer", "Worldwide", "Entry level. Python. Work from anywhere.", "$60,000 - $80,000", True),
     ("Junior Software Engineer", "Worldwide", "Entry level. Python. Work from anywhere.", "$30,000", False),
     ("Junior Software Engineer", "Worldwide", "Entry level. Python. Work from anywhere.", "CA$90,000", False),
+    ("(Junior) Embedded Software Engineer (m/w/d)", "Karlsruhe, Baden-Württemberg, München, Bavaria",
+     "Entry level. Python.", None, False),
+    ("Junior Software Engineer", "München, Karlsruhe", "Entry level. Python.", None, False),
 ])
 def test_remote_roles_stay_in_reach_of_the_us(geo, profile, title, loc, desc, salary, ok):
     from job_agent.qualify.scoring import Qualifier

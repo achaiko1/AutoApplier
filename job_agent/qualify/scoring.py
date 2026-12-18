@@ -25,6 +25,21 @@ _FOREIGN_TITLE = re.compile(
     r"buenos aires|santiago|manila|tokyo)\b", re.I)
 
 
+# a location the geocoder could not place, but plainly abroad: German-market gender tags in the title, foreign
+# regions and cities in the location (Alpine Eagle, "Karlsruhe, Baden-Württemberg, München, Bavaria", 2026-12-18)
+_ABROAD_TAG = re.compile(r"\((m|w|f|d|x)\s*/\s*(m|w|f|d|x)(\s*/\s*(m|w|f|d|x|i))?\)", re.I)
+_ABROAD_PLACE = re.compile(
+    r"\b(germany|deutschland|bavaria|bayern|baden|w(ü|ue|u)rttemberg|hessen|sachsen|nordrhein|m(ü|ue|u)nchen|munich|"
+    r"karlsruhe|hamburg|frankfurt|stuttgart|k(ö|oe|o)ln|cologne|d(ü|ue|u)sseldorf|leipzig|dresden|nuremberg|"
+    r"n(ü|ue|u)rnberg|austria|(ö|oe)sterreich|wien|vienna|switzerland|schweiz|z(ü|ue|u)rich|geneva|gen(è|e)ve|basel|"
+    r"berlin|uk|united kingdom|england|scotland|london|manchester|edinburgh|ireland|dublin|france|paris|lyon|"
+    r"netherlands|amsterdam|rotterdam|belgium|brussels|spain|madrid|barcelona|portugal|lisbon|italy|milan|rome|"
+    r"poland|warsaw|krakow|krak(ó|o)w|czech|prague|sweden|stockholm|denmark|copenhagen|norway|oslo|finland|helsinki|"
+    r"canada|toronto|vancouver|montreal|india|bangalore|bengaluru|hyderabad|pune|singapore|australia|sydney|"
+    r"melbourne|israel|tel aviv|brazil|s(ã|a)o paulo|mexico|argentina|colombia|philippines|japan|tokyo|china)\b",
+    re.I)
+
+
 @dataclass
 class Qualification:
     qualified: bool
@@ -155,6 +170,10 @@ class Qualifier:
             # "Junior Software Engineer (Chile)": the title names another country although the location says remote
             geo = geo.__class__(None, "outside target areas", 0.0, geo.places, geo.workplace, True,
                                 f"outside target areas: {foreign.group(0)} in the title")
+        if not geo.excluded and geo.priority is None and not US_RX.search(location or "") and \
+                (_ABROAD_TAG.search(title or "") or _ABROAD_PLACE.search(location or "")):
+            geo = geo.__class__(None, "outside target areas", 0.0, geo.places, geo.workplace, True,
+                                "outside target areas: " + (location or title or "")[:80])
         rec, tier, age_h = recency(posted_at, self.s)
         if live_on_employer_board and age_h is not None and age_h > self.s.freshness.max_age_days * 24:
             rec = max(rec, 0.5)  # evergreen but open: neither rejected nor ranked as stale
