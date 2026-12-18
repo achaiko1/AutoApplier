@@ -585,3 +585,23 @@ def test_ai_interview_notetaker_consent_follows_recording_ok(profile):
               options=["Yes, I consent.", "No, I've updated my preference in the link below."])
     assert AnswerEngine(p).resolve(f, JobContext(company="A", title="SWE", location="", description="")).value == \
         ["Yes, I consent."]
+
+
+def test_ai_evaluation_consent_sms_radio_and_office_days(profile):
+    from job_agent.profile.answers import AnswerEngine, Field, JobContext
+    disc = dict(profile.disclosures or {})
+    disc["sms_consent"] = {"answer": True, "confirmed": True}
+    p = profile.model_copy(update={"interview_recording_ok": True, "disclosures": disc})
+    eng, ctx = AnswerEngine(p), JobContext(company="A", title="SWE", location="New York, NY", description="")
+
+    def ask(label, options, type_="button_group"):
+        return eng.resolve(Field(key="k", label=label, type=type_, required=True, options=options), ctx).value
+    assert ask("By selecting Yes, I am consenting to the use of AI for evaluating my candidacy.", ["Yes", "No"]) == "Yes"
+    assert ask("Phone Number", ["Yes - I consent to receiving text messages",
+                                "No - I do not consent to receiving text messages"], "radio") == \
+        "Yes - I consent to receiving text messages"
+    assert ask("Working from the office at least 3 days per week is a requirement for this role. Will you be able to "
+               "work from the office associated with this role at least 3 days per week, with or without a "
+               "reasonable accommodation?", ["Yes", "No"]) == "Yes"
+    assert ask("This role requires a front-end technical interview. Are you comfortable being evaluated on front-end "
+               "engineering skills as part of the interview process?", ["Yes", "No"]) == "Yes"

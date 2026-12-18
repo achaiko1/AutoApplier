@@ -647,8 +647,11 @@ class Pipeline:
     def skip_capped_companies(self) -> int:
         """Queued jobs at companies that already have the lifetime number of applications leave the queue."""
         n = self.skip_repeat_roles()
+        # a job put back because its open questions are now answered gets up to 12 tries (requeue_answerable)
         n += self.db.xn("UPDATE jobs SET status='FAILED', blocker='tried 5 times without getting through' "
-                        "WHERE status='QUALIFIED' AND COALESCE(attempts, 0) >= 5") or 0
+                        "WHERE status='QUALIFIED' AND COALESCE(attempts, 0) >= 5 AND (COALESCE(attempts, 0) >= 12 OR "
+                        "COALESCE((SELECT a.status FROM attempts a WHERE a.job_id=jobs.id ORDER BY a.id DESC LIMIT 1), '')"
+                        " != 'NEEDS_REVIEW')") or 0
         cap = int(self.settings.rate_limits.per_company_total or 0)
         if not cap:
             return n
@@ -1360,7 +1363,9 @@ class Pipeline:
                           r"transcript|signature|attestation|login|password", re.I)
         for r in self.db.q("SELECT j.id, j.company, j.title, j.location, a.questions FROM jobs j JOIN attempts a ON "
                            "a.id=(SELECT max(id) FROM attempts WHERE job_id=j.id) WHERE COALESCE(j.attempts,0) < 12 AND "
-                           "(j.status='NEEDS_REVIEW' OR (j.status='PARKED' AND j.parked_status='NEEDS_REVIEW'))"):
+                           "(j.status='NEEDS_REVIEW' OR (j.status='PARKED' AND j.parked_status='NEEDS_REVIEW') OR "
+                           "(j.status='FAILED' AND j.blocker='tried 5 times without getting through' AND "
+                           "a.status='NEEDS_REVIEW'))"):
             try:
                 qs = json.loads(r["questions"] or "[]")
             except Exception:

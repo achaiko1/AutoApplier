@@ -490,6 +490,11 @@ def test_needs_you_jobs_requeue_when_now_answerable(profile, monkeypatch):
     assert p.requeue_answerable() == 1
     assert db.one("SELECT status FROM jobs WHERE id=?", (a,))[0] == "QUALIFIED"
     assert db.one("SELECT status FROM jobs WHERE id=?", (b,))[0] == "NEEDS_REVIEW"
+    # a job that hit 5 tries on a question that is now answered comes back and is not failed again
+    db.x("UPDATE jobs SET status='FAILED', blocker='tried 5 times without getting through', attempts=5 WHERE id=?", (a,))
+    assert p.requeue_answerable() == 1
+    p.skip_capped_companies()
+    assert db.one("SELECT status FROM jobs WHERE id=?", (a,))[0] == "QUALIFIED"
 
 
 def test_site_maintenance_is_not_a_try(profile, monkeypatch):

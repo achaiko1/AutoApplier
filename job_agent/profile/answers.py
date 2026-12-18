@@ -1372,11 +1372,27 @@ class AnswerEngine:
             o = next((o for o in fld.options if re.search(r"^\W*yes|i consent|i agree", o, re.I)), None)
             if o:
                 return Answer([o] if fld.type == "checkbox_group" else o, "profile:interview_recording_ok")
+        if fld.options and self.p.interview_recording_ok and re.search(
+                r"consent.{0,60}\b(use of )?(ai|artificial intelligence|automated tools?)\b.{0,60}(evaluat|assess|review|screen)", q):
+            # 'By selecting Yes, I am consenting to the use of AI for evaluating my candidacy': the candidate is fine
+            # with AI in the hiring process (recording/AI note-taker consent confirmed 2026-12-12)
+            o = next((o for o in fld.options if re.search(r"^\W*yes|i consent|i agree", o, re.I)), None)
+            if o:
+                return Answer([o] if fld.type == "checkbox_group" else o, "profile:interview_recording_ok")
+        opts = [o for o in fld.options if o and not re.match(r"(?i)select|choose|--", o)]
+        if len(opts) >= 2 and all(re.search(r"(?i)\b(text messages?|sms|texts)\b", o) for o in opts):
+            # a 'Phone Number' radio whose options are 'Yes/No - I consent to receiving text messages'
+            d = self.p.disclosures.get("sms_consent") or {}
+            if d.get("confirmed") and isinstance(d.get("answer"), bool):
+                pick = [o for o in opts if bool(re.search(r"(?i)\b(no|not|don.t|decline)\b", o)) != d["answer"]]
+                if len(pick) == 1:
+                    return Answer(pick[0], "disclosure:sms_consent", sensitive=True)
         yn = bool(fld.options) and len(fld.options) <= 3 and any(YES.search(o) for o in fld.options) and \
             any(NO.search(o) for o in fld.options)
         if yn and not LEGALISH.search(q) and re.search(
-                r"\b(are you|would you be|you are) (willing|able|open|comfortable|happy)\b.{0,40}\b(to )?(work|participate|"
-                r"be on ?call|commute|travel|come|be in)|^do you want to work in a (100 )?(remote|hybrid|on ?site)", q) \
+                r"\b(are you|would you be|you are|will you be) (willing|able|open|comfortable|happy)\b.{0,40}\b(to )?(work|participate|"
+                r"be on ?call|commute|travel|come|be in|being (evaluated|assessed|interviewed|tested)|complete (a |an )?"
+                r"(technical|coding|take ?home))|^do you want to work in a (100 )?(remote|hybrid|on ?site)", q) \
                 and not re.search(r"sponsor|authori[sz]|clearance|background|drug|relocat\w* (abroad|outside)", q):
             # willingness to work the way the role does (on-call, NYC HQ 5 days, long-term remote): the candidate
             # is flexible (D, 2026-12-16: 'I am okay with working 5 days onsite in NYC')
