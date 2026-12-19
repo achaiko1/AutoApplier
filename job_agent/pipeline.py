@@ -1376,8 +1376,13 @@ class Pipeline:
                 continue
             from .profile.attestation import is_attestation_field
             att = [q for q in qs if str(q.get("reason") or "").startswith("attestation:")]
-            if any(is_attestation_field(q.get("label") or "") for q in att):
-                continue  # the form asks about AI use: it stays in Needs you (never answered falsely, 2026-12-16)
+            from .profile.attestation import asks_for_no_ai
+            if any(is_attestation_field(q.get("label") or "") for q in att) or \
+                    any(asks_for_no_ai(q.get("label") or "") for q in qs):
+                # the form asks about AI use: never answered falsely; the candidate skips these (2026-12-19)
+                self.db.update_job(r["id"], status=JobStatus.SKIPPED.value, parked_status=None,
+                                   blocker="employer asks about AI use in the application: skipped")
+                continue
             for q in att:  # read as an attestation by an older version; now an ordinary question
                 q["reason"] = "unrecognized question"
             ctx = _C(company=r["company"] or "", title=r["title"] or "", location=r["location"] or "", description="")

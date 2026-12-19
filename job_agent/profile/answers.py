@@ -324,6 +324,19 @@ def _salary(p: Profile, fld: Field, ctx: JobContext):
                 nums = [x for x in nums if x >= 1000]
                 if len(nums) >= 2 and min(nums) <= n <= max(nums):
                     return Answer(o, "profile:salary_number")
+        # no band fits (another currency, a different scale): the candidate has no pay floor (D, 2026-12-19:
+        # 'it doesnt matter i have no floor'), so the lowest band
+        def _low(o):
+            nums = [int(x.replace(",", "")) * (1000 if k else 1) for x, k in re.findall(r"(\d[\d,]*)\s*([kK])?", o)
+                    if x.replace(",", "")]
+            nums = [x for x in nums if x >= 1000]
+            return min(nums) if nums else None
+        bands = [(_low(o), i, o) for i, o in enumerate(fld.options) if _low(o) is not None]
+        if bands:
+            lo = min(bands)
+            # "Less than 40,000 GBP" is the lowest band even though its number equals the next band's floor
+            under = [o for o in fld.options if re.search(r"(?i)less than|under|below|up to|<", o)]
+            return Answer(under[0] if under else lo[2], "rule:salary_no_floor")
         return Unresolved("no open or matching salary option")
     if fld.type == "number":
         rng = re.findall(r"\$\s?(\d{2,3}(?:,\d{3})+|\d{2,3}\s?[kK])", ctx.description or "")

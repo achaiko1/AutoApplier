@@ -537,7 +537,7 @@ def test_number_salary_box_gets_a_figure(profile):
     assert res(p, "What are your base salary expectations?", type="number").value == "90000"
 
 
-def test_ai_use_questions_stay_in_needs_you(profile, monkeypatch):
+def test_ai_use_questions_are_skipped(profile, monkeypatch):
     import json
     from job_agent.config import ConfigStore
     from job_agent.db import DB, iso
@@ -559,7 +559,7 @@ def test_ai_use_questions_stay_in_needs_you(profile, monkeypatch):
              (j, "live", now, now, "NEEDS_REVIEW", "x", json.dumps([{"label": label, "type": "select", "options": ["Yes", "No"],
                                                                      "reason": "attestation: unrecognized attestation"}])))
     p.requeue_answerable()
-    assert db.job(ids[0])["status"] == "NEEDS_REVIEW"  # an AI-use statement stays in Needs you
+    assert db.job(ids[0])["status"] == "SKIPPED"  # an AI-use statement is never answered falsely: skipped (2026-12-19)
     assert db.job(ids[1])["status"] == "QUALIFIED" or db.job(ids[1])["status"] == "NEEDS_REVIEW"
 
 
@@ -605,3 +605,15 @@ def test_ai_evaluation_consent_sms_radio_and_office_days(profile):
                "reasonable accommodation?", ["Yes", "No"]) == "Yes"
     assert ask("This role requires a front-end technical interview. Are you comfortable being evaluated on front-end "
                "engineering skills as part of the interview process?", ["Yes", "No"]) == "Yes"
+
+
+def test_foreign_salary_bands_take_the_lowest_and_no_ai_requests_are_seen(profile):
+    from job_agent.profile.answers import AnswerEngine, Field, JobContext
+    from job_agent.profile.attestation import asks_for_no_ai
+    f = Field(key="k", label="What are your annual salary expectations?", type="select", required=True,
+              options=["Less than 40,000 GBP", "40,000 - 45,000 GBP", "45,000 - 50,000 GBP", "50,000 - 55,000 GBP"])
+    a = AnswerEngine(profile).resolve(f, JobContext(company="A", title="SWE", location="London", description=""))
+    assert a.value == "Less than 40,000 GBP"
+    assert asks_for_no_ai("Why this role? (While we love AI please do not use AI/ ChatGPT for any part of your "
+                          "application).")
+    assert not asks_for_no_ai("What AI tools do you use day to day?")

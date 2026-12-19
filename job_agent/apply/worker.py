@@ -205,7 +205,7 @@ def _defuse_fields(fields, ctx) -> bool:
 class BrowserWorker:
     # True: skip jobs whose form asks about AI use. The candidate chose Needs you instead (2026-12-16): the job
     # ends there at once and the browser moves on to the next one
-    skip_ai_attestations = False
+    skip_ai_attestations = True  # D, 2026-12-19: 'avoid obvious ai stuff'
 
     def __init__(self, profile: Profile, engine: AnswerEngine, *, headless: Optional[bool] = None,
                  cover_letter_fn: Optional[Callable[[JobContext, Profile], Optional[str]]] = None,
@@ -296,7 +296,7 @@ class BrowserWorker:
 
     def _apply(self, *, url: str, ctx: JobContext, live: bool, on_submit_click: Callable[[], None],
                shot_name: str, resume_override: Optional[tuple[Path, str]] = None) -> ApplyResult:
-        from ..profile.attestation import (analyze, answer_attestation, employer_policy, is_attestation_field,
+        from ..profile.attestation import (analyze, answer_attestation, asks_for_no_ai, employer_policy, is_attestation_field,
                                            provenance, summarize)
         ats = ats_for_url(url)
         if not ats and self.handoff:
@@ -364,6 +364,9 @@ class BrowserWorker:
             # ---- employer attestations: read their exact wording before producing any content
             cons = employer_policy(ctx.company)
             att_fields = [f for f in fields if f.type != "file" and is_attestation_field(f.label, f.description)]
+            if self.skip_ai_attestations and not self.handoff and any(
+                    asks_for_no_ai(f.label, f.description) for f in fields if f.type != "file"):
+                return ApplyResult(JobStatus.SKIPPED, "employer asks applicants not to use AI: skipped")
             for f in att_fields:
                 cons.merge(analyze(f"{f.label}. {f.description}", f"form question \"{f.label[:80]}\""))
             for t in self._certification_text(page):
