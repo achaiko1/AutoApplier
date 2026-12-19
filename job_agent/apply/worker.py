@@ -832,6 +832,18 @@ class BrowserWorker:
                         loc.type(str(value), delay=20)
                         page.keyboard.press("Tab")
                         return True
+                if target is None and re.search(r"how (did )?you .{0,20}(hear|heard|find|found|learn)|referral source",
+                                                f.label, re.I):
+                    # a fixed source list filters on typed text: an answer worded unlike every option ("Company
+                    # website" vs LinkedIn / Referral / Other) left it empty. Clear the filter, pick from the whole
+                    # list the way the answer engine does when it sees the options (Ideasoft, 2026-12-19)
+                    from ..profile.answers import _how_heard
+                    loc.fill("")
+                    page.wait_for_timeout(800)
+                    texts = [t.strip() for t in opts.all_inner_texts()]
+                    a = _how_heard(self.profile, Field(key=f.key, label=f.label, type="select", options=texts), None)
+                    if isinstance(a, Answer) and a.value in texts:
+                        target = texts.index(a.value)
                 if target is None:
                     page.keyboard.press("Escape")
                     return False
