@@ -1258,7 +1258,7 @@ RULES: list[Rule] = [
     ("date_only", re.compile(r"^(mm dd yyyy|mm dd yy|dd mm yyyy|yyyy mm dd|today s date|todays date|date signed|"
                              r"signature date|date of signature)$"), _today_date),
     ("arbitration", re.compile(r"arbitrat"), _disclosure("agree_to_arbitration")),
-    ("available_before", re.compile(r"available to (begin|start).{0,40}(before|by|prior to)"),
+    ("available_before", re.compile(r"available to (begin|start).{0,40}(before|by|prior to|immediately|right away|asap)"),
      lambda p, f, c: Answer(True, "profile:earliest_start_date") if (p.earliest_start_date or "").lower()
      in ("immediately", "asap", "now") else Unresolved("start date vs deadline")),
     ("located_in_us", re.compile(r"(are you|currently) (located|based|residing|living) in (the )?(us|u s|united states)\b|"

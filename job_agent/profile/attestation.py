@@ -228,7 +228,9 @@ NO_AI_REQUEST = re.compile(
     r"(ai|a i|chat ?gpt|llms?|generative ai|gen ai|ai tools?|ai assistants?)\b|"
     r"\bwithout (the )?(use of |using |help of )?(ai|chat ?gpt|llms?|generative ai|ai tools?)\b.{0,40}"
     r"\b(answer|respon|write|complete|application)|"
-    r"\b(no|zero) (ai|chat ?gpt|llm)(-| )(generated|written|assisted)\b", re.I)
+    r"\b(no|zero) (ai|chat ?gpt|llm)(-| )(generated|written|assisted)\b|"
+    r"\b(whether|if) (and how )?(or how )?you (used|use|have used) (ai|chat ?gpt|llms?|generative ai|ai tools?)\b.{0,40}"
+    r"\b(application|resume|cover letter|answers?|responses?)", re.I)
 
 
 def asks_for_no_ai(label: str, description: str = "") -> bool:

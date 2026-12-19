@@ -617,3 +617,13 @@ def test_foreign_salary_bands_take_the_lowest_and_no_ai_requests_are_seen(profil
     assert asks_for_no_ai("Why this role? (While we love AI please do not use AI/ ChatGPT for any part of your "
                           "application).")
     assert not asks_for_no_ai("What AI tools do you use day to day?")
+
+
+def test_start_immediately_and_ai_disclosure_notes(profile):
+    from job_agent.profile.answers import AnswerEngine, Field, JobContext
+    from job_agent.profile.attestation import asks_for_no_ai
+    p = profile.model_copy(update={"earliest_start_date": "immediately"})
+    f = Field(key="k", label="Are you available to begin full-time employment immediately?", type="button_group",
+              required=True, options=["Yes", "No"])
+    assert AnswerEngine(p).resolve(f, JobContext(company="A", title="SWE", location="", description="")).value == "Yes"
+    assert asks_for_no_ai("AI Use: Include a brief note on whether and how you used AI in your application.")

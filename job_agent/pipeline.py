@@ -1385,6 +1385,10 @@ class Pipeline:
                 continue
             for q in att:  # read as an attestation by an older version; now an ordinary question
                 q["reason"] = "unrecognized question"
+            if any(q.get("reason") for q in qs) and all(re.search(r"widget|rejected on submit|upload|cover letter|transcript|signature", q.get("reason") or "",
+                             re.I) for q in qs if q.get("reason")) and \
+                    (self.db.one("SELECT attempts FROM jobs WHERE id=?", (r["id"],))[0] or 0) >= 3:
+                continue  # a form the filler can't handle yet: retrying every cycle repeats it (Ideasoft, 2026-12-19)
             ctx = _C(company=r["company"] or "", title=r["title"] or "", location=r["location"] or "", description="")
             ok, ai_pending = True, False
             for q in qs:
