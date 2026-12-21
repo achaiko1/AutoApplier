@@ -658,3 +658,34 @@ def test_workday_rests_a_day_after_its_security_check(profile):
     db.x("UPDATE attempts SET reason='Workday site refused the browser (Cloudflare block page, bot check, not bypassed)', "
          "status='BLOCKED', ats='workday' WHERE id=?", (a,))
     assert "workday" in p.walled_ats() and p.workday_resting()
+
+
+def test_ai_retry_of_open_question_only_after_update_or_profile_change(profile, monkeypatch):
+    import json
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.models import JobStatus
+    p, db = _setup(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.DRY_RUN_OK, "ok"))
+    s = p.settings
+    s.llm.backend = "claude_code"
+    p.store.save_settings(s)
+    j = _job(db, "EssayCo")
+
+    def hold():
+        db.x("UPDATE jobs SET status='NEEDS_REVIEW', attempts=2 WHERE id=?", (j,))
+    hold()
+    db.x("INSERT INTO attempts(job_id, mode, started_at, status, questions) VALUES(?,?,?,?,?)",
+         (j, "live", "2026-12-20", "NEEDS_REVIEW",
+          json.dumps([{"label": "Tell us one fun fact about yourself.", "type": "textarea",
+                       "reason": "weak answer held back: does not answer every part"}])))
+    db.set_state("version_log", [{"sha": "aaa", "at": "2026-12-20", "subject": ""}])
+    assert p.requeue_answerable() == 1  # the AI gets one go
+    hold()
+    assert p.requeue_answerable() == 0  # nothing changed: the same answer would be held again
+    assert p.requeue_answerable() == 0
+    db.set_state("version_log", [{"sha": "aaa"}, {"sha": "bbb", "at": "2026-12-21", "subject": ""}])
+    assert p.requeue_answerable() == 1  # an update may answer it now
+    hold()
+    prof = p.store.profile()
+    prof.saved_answers["fun fact"] = "I restore vintage bikes."
+    p.store.save_profile(prof)
+    assert p.requeue_answerable() == 1  # so may a new saved answer

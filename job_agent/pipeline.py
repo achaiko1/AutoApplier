@@ -1359,8 +1359,12 @@ class Pipeline:
         # one fresh try a day for questions the AI answers during the application (open text, a choice whose
         # options are worded differently): the check here runs without AI, so these would otherwise wait forever
         ai_ok = bool(self.settings.llm.backend != "none")
-        today = utcnow().date().isoformat()
-        tried = {k: v for k, v in (self.db.get_state("requeue_ai_tried", {}) or {}).items() if v == today}
+        # The AI already had its go at these questions on the last try. Retrying is worth it only when something
+        # that could change its answer changed: the code (an update) or the profile / saved answers. Retrying
+        # once a day regardless sent 119 jobs through 333 held tries in a week (2026-12-21).
+        today = self._requeue_fingerprint(eng)
+        tried = {k: v for k, v in (self.db.get_state("requeue_ai_tried", {}) or {}).items()
+                 if isinstance(v, str) and len(v) > 10}  # older entries held a date: they no longer block a retry
         HARD = re.compile(r"legal|eligib|negated|eeo|salary history|clearance|disclosure|not confirmed|upload|"
                           r"transcript|signature|attestation|login|password|authori[sz]ation|non-us", re.I)
         for r in self.db.q("SELECT j.id, j.company, j.title, j.location, a.questions FROM jobs j JOIN attempts a ON "
@@ -1401,7 +1405,7 @@ class Pipeline:
                        required=True, options=[str(o) for o in (q.get("options") or [])])
                 a = eng.resolve(f, ctx)
                 if not isinstance(a, _A) or a.value in (None, "", []):
-                    if ai_ok and str(r["id"]) not in tried and not HARD.search(
+                    if ai_ok and tried.get(str(r["id"])) != today and not HARD.search(
                             f"{q.get('reason') or ''} {getattr(a, 'reason', '')}"):
                         ai_pending = True  # the AI gets a go at it during the application
                         continue
@@ -1412,10 +1416,21 @@ class Pipeline:
                 if ai_pending:
                     tried[str(r["id"])] = today
         if tried:
-            self.db.set_state("requeue_ai_tried", tried)
+            self.db.set_state("requeue_ai_tried", dict(list(tried.items())[-3000:]))
         for i in ids:
             self.db.update_job(i, status=JobStatus.QUALIFIED.value, parked_status=None)
         return len(ids)
+
+    def _requeue_fingerprint(self, eng) -> str:
+        """Code version + profile (with saved answers): what the AI's answers to open questions depend on."""
+        import hashlib
+        log_ = self.db.get_state("version_log") or []
+        sha = (log_[-1].get("sha") if log_ and isinstance(log_[-1], dict) else "") or ""
+        try:
+            prof = json.dumps(eng.p.model_dump(mode="json"), sort_keys=True, default=str)
+        except Exception:
+            prof = ""
+        return "v1:" + hashlib.sha1(f"{sha}|{prof}".encode("utf-8")).hexdigest()[:16]
 
     def park_over_allowance(self) -> dict:
         """Keep the best items on the candidate's list up to today's allowance and park the rest. Bot checks that
