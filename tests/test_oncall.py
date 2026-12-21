@@ -716,3 +716,35 @@ def test_send_gap_reports_why(profile, tmp_path, monkeypatch):
     db.x("INSERT INTO events(ts, level, kind, message) VALUES(?,?,?,?)", (old, "info", "control", "state -> running"))
     f = detect.send_gap(p, utcnow())
     assert f and f.kind == "send_gap" and "nothing sent" in f.summary
+
+
+def test_several_report_issues_start_one_fix_with_its_own_id(profile):
+    from job_agent.models import utcnow
+    from job_agent.oncall import detect
+    from job_agent.oncall.agent import OnCall
+    p = _pipeline(profile)
+    spawned = []
+    oc = OnCall(FakeSched(p), spawn=spawned.append)
+    now = utcnow()
+    outs = []
+    for k in ("workday-block", "needs-you-questions", "idle-browsers"):
+        f = detect.Finding("report_issue", f"report:{k}", f"issue {k}", escalate=True)
+        oc.seen[f.key] = {"first": now.isoformat(), "checks": 3}
+        outs.append(oc.escalate(f, now))
+    assert outs[0] == "investigating" and outs[1:] == ["another fix is running"] * 2
+    assert len(spawned) == 1 and "workday-block" in Path(spawned[0][1]).name
+    assert "escalated_at" not in oc.seen["report:needs-you-questions"]  # tried again on a later check
+
+
+def test_fix_that_cannot_get_the_lock_leaves_the_running_fix_alone(profile, tmp_path, monkeypatch):
+    from job_agent.oncall import fixer
+    _pipeline(profile)
+    inc = tmp_path / "inc.json"
+    inc.write_text(json.dumps({"id": "20261221-000000-x", "key": "k", "summary": "s"}), encoding="utf-8")
+    dropped = []
+    monkeypatch.setattr(fixer, "_drop_worktree", dropped.append)
+    with fixer.Lock():
+        res = fixer.run_fix(inc, ask=None, wait=None, update=None)
+    assert res["outcome"] == "skipped" and not dropped
+    assert fixer.tries_for("k") == 0  # a collision is not a try
+    assert not fixer.Lock().held()

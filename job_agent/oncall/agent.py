@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import os
 import subprocess
 import sys
@@ -48,6 +49,7 @@ class OnCall:
         self._healed: dict[str, float] = {}
         self._told: set[str] = set()
         self._reporting = False
+        self._spawned_at = -1e9  # monotonic time of the last fix started from here
         self.sync_reports = False  # tests: run the report inline
         self.report_hooks: dict = {}  # tests: fake triage / diagnose text / delivery
 
@@ -186,7 +188,9 @@ class OnCall:
         if not oc.auto_fix:
             return self._tell_once(f.key, f"{f.summary[:200]}. Automatic fixes are off (oncall.auto_fix), so this "
                                           "needs you.")
-        if fixer.Lock().held():
+        if fixer.Lock().held() or time.monotonic() - self._spawned_at < 300:
+            # the fix just started may not hold its lock yet: several report issues found in one pass used to
+            # start one fix each, in the same second, under one incident id (2026-12-21)
             return "another fix is running"
         act = fixer.active()
         if act.get("status") in ("shipped", "deployed", "reverting"):
@@ -206,6 +210,7 @@ class OnCall:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(inc, indent=1, default=str), encoding="utf-8")
         s["escalated_at"] = iso(now)
+        self._spawned_at = time.monotonic()
         self.spawn(["fix", str(path)])
         fixer.notify(f"{f.summary[:200]} -> survived the automatic recovery; Claude Code is investigating "
                      "and will fix it if the cause is in the code", "warning", self.p.db)
@@ -220,7 +225,9 @@ class OnCall:
                 tbs += [t for t in errors.matching(text) if t not in tbs]
         events = [dict(r) for r in db.q("SELECT ts, level, kind, message FROM events WHERE level IN "
                                         "('warning','error') ORDER BY id DESC LIMIT 60")]
-        return {"id": now.strftime("%Y%m%d-%H%M%S") + "-" + f.kind.replace("_", "-"), "key": f.key, "kind": f.kind,
+        slug = re.sub(r"[^a-z0-9]+", "-", f.key.split(":", 1)[-1].lower()).strip("-")[:40]
+        iid = now.strftime("%Y%m%d-%H%M%S") + "-" + f.kind.replace("_", "-") + (f"-{slug}" if slug else "")
+        return {"id": iid, "key": f.key, "kind": f.kind,
                 "summary": f.summary, "detail": f.detail, "first_seen": self.seen[f.key]["first"],
                 "checks": self.seen[f.key]["checks"], "tracebacks": tbs[:4],
                 "thread_stacks": errors.thread_stacks() if f.kind in ("scan_stale", "idle_browsers") else "",

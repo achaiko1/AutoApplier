@@ -118,9 +118,14 @@ class Lock:
         return time.time() - self.path.stat().st_mtime < self.stale * 60
 
     def __enter__(self):
-        if self.held():
-            raise RuntimeError("another on-call fix is running")
-        self.path.write_text(str(os.getpid()), encoding="utf-8")
+        if self.path.exists() and not self.held():
+            self.path.unlink(missing_ok=True)  # stale: left by a fix that died
+        try:  # atomic: two fixes starting in the same second cannot both get it
+            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            raise RuntimeError("another on-call fix is running") from None
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(str(os.getpid()))
         return self
 
     def __exit__(self, *a):
@@ -352,14 +357,21 @@ def run_fix(incident_path: str | Path, ask: Callable = ask_claude, wait: Callabl
     iid, key = inc["id"], inc["key"]
     res: dict = {"action": "fix", "id": iid, "key": key, "kind": inc.get("kind")}
     wt = oncall_dir() / "wt" / iid
+    lock = Lock()
     try:
-        with Lock():
-            res.update(_fix(inc, oc, wt, ask, wait, update))
+        lock.__enter__()
+    except RuntimeError as e:  # another fix is running: leave its working copy alone (removing it broke that fix)
+        res.update(outcome="skipped", note=str(e))  # not a try: kept out of history, so it doesn't use up retries
+        log.info("on-call fix %s not started: %s", iid, e)
+        return res
+    try:
+        res.update(_fix(inc, oc, wt, ask, wait, update))
     except Exception as e:
         log.exception("on-call fix failed")
         res.update(outcome="error", note=str(e)[:500])
     finally:
         _drop_worktree(wt)
+        lock.__exit__(None, None, None)
     record(res)
     msgs = {
         "shipped": "fixed and shipped: {fix_summary} (installing now; watched for {probation} minutes, reverted "
