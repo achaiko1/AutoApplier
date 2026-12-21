@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import os
+import shutil
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -12,6 +16,40 @@ from urllib.parse import urlparse
 import httpx
 
 log = logging.getLogger("job_agent.ollama")
+
+START_EVERY_SECONDS = 600  # a down local server is started again at most every 10 minutes
+
+
+def find_ollama() -> Optional[str]:
+    """ollama(.exe) on PATH or in its default Windows install folder."""
+    path = shutil.which("ollama")
+    if path:
+        return path
+    local = os.environ.get("LOCALAPPDATA")
+    cand = os.path.join(local, "Programs", "Ollama", "ollama.exe") if local else ""
+    return cand if cand and os.path.isfile(cand) else None
+
+
+def start_server() -> bool:
+    """Start ``ollama serve`` in the background, detached and without a window. True when it was launched."""
+    exe = find_ollama()
+    if not exe:
+        return False
+    kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+    try:
+        if sys.platform == "win32":
+            flags = (getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+                     | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+            try:
+                subprocess.Popen([exe, "serve"], creationflags=flags | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0), **kw)
+            except OSError:  # the job object does not allow breakaway
+                subprocess.Popen([exe, "serve"], creationflags=flags, **kw)
+        else:
+            subprocess.Popen([exe, "serve"], start_new_session=True, **kw)
+        return True
+    except Exception as e:
+        log.info("could not start the local model server: %s", e)
+        return False
 
 
 def is_loopback(endpoint: str) -> bool:
@@ -55,6 +93,9 @@ class Ollama:
         self.client = httpx.Client(timeout=httpx.Timeout(cfg.timeout_seconds, connect=3.0), transport=transport,
                                    trust_env=False)  # never send local traffic through a proxy
         self._health = (0.0, False, "")  # (checked_at, ok, detail)
+        self._autostart = transport is None and is_loopback(cfg.endpoint) and getattr(cfg, "autostart", True)
+        self._started_at = -1e9
+        self._logged = None  # last health state written to the log, so a down server logs once, not every minute
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ health / residency
@@ -73,9 +114,20 @@ class Ollama:
                 detail = "" if ok else f"model {self.cfg.model} not pulled (run: ollama pull {self.cfg.model})"
             except Exception as e:
                 detail = f"Ollama not reachable at {self.base}: {str(e)[:120]}"
+                if isinstance(e, httpx.ConnectError) and self._autostart and \
+                        time.monotonic() - self._started_at > START_EVERY_SECONDS:
+                    self._started_at = time.monotonic()
+                    if start_server():
+                        log.info("local model server was not running: started ollama serve")
             self._health = (time.monotonic(), ok, detail)
-            if not ok:
-                log.info("local model unavailable: %s", detail)
+            state = (ok, detail.split(":")[0])
+            if state != self._logged:
+                if ok:
+                    if self._logged is not None:
+                        log.info("local model available again: %s", self.cfg.model)
+                else:
+                    log.info("local model unavailable: %s", detail)
+                self._logged = state
             return ok
 
     def health_detail(self) -> str:

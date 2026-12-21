@@ -182,6 +182,7 @@ class LocalLlmSettings(BaseModel):
     enabled: bool = True
     endpoint: str = "http://127.0.0.1:11434"  # loopback only unless allow_remote_endpoint
     allow_remote_endpoint: bool = False
+    autostart: bool = True  # start `ollama serve` when the local server is down (loopback only)
     model: str = "gpt-oss:20b"
     num_ctx: int = 8192
     # 8192: llm-bench on the RTX 5080 (2026-12-13) showed +70 MB VRAM over 4096 (14.4 of 16 GB peak), and every

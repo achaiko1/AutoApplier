@@ -420,6 +420,7 @@ llm:
     num_ctx: 8192
     think: low
     keep_alive: 30m
+    autostart: true          # start `ollama serve` when the local server is down (loopback only)
     tasks: [classify, choose, legal, generate, cover_letter]   # fit_check / deep_match stay on Claude (llm-bench)
     when_cloud_limited: []   # e.g. [generate, choose]: keep applying on the local model while Claude resets
     fallback_to_cloud: true

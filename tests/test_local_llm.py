@@ -288,3 +288,26 @@ def test_inference_endpoint(monkeypatch):
     c = TestClient(app)
     d = c.get("/api/inference").json()
     assert d["local"] == {"enabled": False} and "cache_hit_rate" in d["usage"] and "system" in d
+
+
+def test_down_server_is_started_once_and_logged_once(monkeypatch, caplog):
+    from job_agent.inference import ollama as ol
+
+    def refuse(req):
+        raise httpx.ConnectError("refused", request=req)
+
+    started = []
+    monkeypatch.setattr(ol, "start_server", lambda: started.append(1) or True)
+    client = ol.Ollama(LocalLlmSettings(), httpx.MockTransport(refuse))
+    client._autostart = True  # a test transport normally disables autostart
+    caplog.set_level("INFO", logger="job_agent.ollama")
+    for _ in range(3):
+        assert client.healthy(max_age=0) is False
+    assert started == [1]  # at most once per START_EVERY_SECONDS
+    assert sum("unavailable" in r.message for r in caplog.records) == 1  # not every check
+
+
+def test_autostart_off_for_test_transport_and_remote(monkeypatch):
+    from job_agent.inference import ollama as ol
+    assert ol.Ollama(LocalLlmSettings(), httpx.MockTransport(lambda r: httpx.Response(200)))._autostart is False
+    assert ol.Ollama(LocalLlmSettings(endpoint="http://10.0.0.5:11434", allow_remote_endpoint=True))._autostart is False
