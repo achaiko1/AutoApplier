@@ -195,6 +195,14 @@ def test_citizenship_followups_for_us_citizen(profile):
     assert res(p, "Are you a U.S. citizen?", type="select", options=["Yes", "No"]).value == "Yes"
 
 
+def test_country_you_hold_citizenship_in_dropdown(profile):
+    # 'select the country you hold citizenship in' is a country list, not a yes/no: answering True left it unfilled
+    p = profile.model_copy(update={"us_citizen": True})
+    q = "Please select the country you hold citizenship in"
+    assert res(p, q, type="select", options=["Canada", "United States", "Germany"]).value == "United States"
+    assert res(p, q).value == "United States"
+
+
 def test_other_country_only_question(profile):
     q = "Please select your immigration status (Singapore and Hong Kong Applicants only)"
     assert res(profile, q, type="select", options=["Citizen", "PR", "Not applicable"]).value == "Not applicable"

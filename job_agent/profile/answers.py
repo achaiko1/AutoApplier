@@ -244,7 +244,7 @@ def _citizen(p: Profile, fld: Field, ctx: JobContext):
         return Answer(", ".join(p.citizenships), "profile:citizenships")
     asks_country = re.search(r"(which|what) (country|countries)|country (of|of your) (citizenship|nationality)|"
                              r"citizenship (country|status)|nationality|if (no|not)\b|other (country|citizenship)|"
-                             r"(country|countries) (of|where).{0,30}citizen", lab)
+                             r"(country|countries)\b.{0,30}citizen", lab)
     if asks_country:
         if not p.us_citizen:
             return Unresolved("citizenship country not in profile")
