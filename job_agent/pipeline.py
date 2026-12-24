@@ -1404,6 +1404,12 @@ class Pipeline:
                 f = _F(key=str(q.get("key") or "q"), label=q.get("label") or "", type=q.get("type") or "text",
                        required=True, options=[str(o) for o in (q.get("options") or [])])
                 a = eng.resolve(f, ctx)
+                if str(q.get("reason") or "").startswith("weak answer held back") and \
+                        isinstance(a, _A) and a.source != "saved":
+                    # the rules' answer here (a "why us" template) is the one the last try held back as weak:
+                    # it only counts once the candidate saves an answer, else it waits for the AI gate below.
+                    # Counting it re-queued Tailscale 12 times in a day, every try held again (2026-12-24)
+                    a = None
                 if not isinstance(a, _A) or a.value in (None, "", []):
                     if ai_ok and tried.get(str(r["id"])) != today and not HARD.search(
                             f"{q.get('reason') or ''} {getattr(a, 'reason', '')}"):
