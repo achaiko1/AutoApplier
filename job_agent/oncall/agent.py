@@ -36,6 +36,45 @@ def spawn_process(args: list[str]) -> None:
     subprocess.Popen(cmd, start_new_session=True, **kw)
 
 
+REPEAT_HOURS = 24
+# Report issues come back every 2 hours under new names while the situation lasts (sites showing CAPTCHAs, Workday
+# behind Cloudflare, no new postings on a holiday). Each one was a full Claude Code investigation ending in "no code
+# change": 8 in a row on 2026-12-24/25. One investigation per theme a day is enough; questions the agent can't
+# answer are left out, because new questions often do have a fix.
+THEMES = [("workday", r"workday|cloudflare"), ("captcha", r"captcha|bot ?check"),
+          ("needs_you", r"needs ?(you|review)|question|answer"),
+          ("discovery", r"new (postings|jobs)|discovery|supply|quota|dry|scans? (find|run)"),
+          ("stale_or_paused", r"stale|paused")]
+NO_REPEAT_LIMIT = {"needs_you"}
+
+
+def theme(key: str, summary: str = "") -> Optional[str]:
+    for text in (key.split(":", 1)[-1].replace("-", " ").replace("_", " ").lower(), summary.lower()):
+        for name, rx in THEMES:
+            if re.search(rx, text):
+                return name
+    return None
+
+
+def investigated_recently(key: str, summary: str, now: datetime, h: Optional[list] = None) -> Optional[str]:
+    """The key of a report issue with the same theme that Claude Code investigated in the last REPEAT_HOURS and
+    found no cause in the code for, or None."""
+    t = theme(key, summary)
+    if not t or t in NO_REPEAT_LIMIT:
+        return None
+    for e in reversed(h if h is not None else fixer.history()):
+        if e.get("action") != "fix" or e.get("kind") != "report_issue" or e.get("outcome") != "diagnosed_only":
+            continue
+        try:
+            if now - parse_iso(e["at"]) > timedelta(hours=REPEAT_HOURS):
+                break
+        except Exception:
+            continue
+        if theme(e.get("key", ""), e.get("summary", "")) == t:
+            return e.get("key")
+    return None
+
+
 class OnCall:
     HEAL_EVERY = {"cycle_failures": 10, "apply_loop_failures": 10, "scan_stale": 10, "idle_browsers": 10,
                   "resting_pileup": 20}  # minutes between on-the-spot fixes of the same kind
@@ -185,6 +224,13 @@ class OnCall:
         s = self.seen[f.key]
         if s.get("escalated_at") and now - parse_iso(s["escalated_at"]) < timedelta(hours=2):
             return "already being handled"
+        if f.kind == "report_issue":
+            seen_before = investigated_recently(f.key, f.summary, now)
+            if seen_before:
+                s["escalated_at"] = iso(now)
+                log.info("on-call: %s is the same situation as %s, investigated in the last %dh with no code "
+                         "cause; not investigated again", f.key, seen_before, REPEAT_HOURS)
+                return f"already investigated as {seen_before}"
         if not oc.auto_fix:
             return self._tell_once(f.key, f"{f.summary[:200]}. Automatic fixes are off (oncall.auto_fix), so this "
                                           "needs you.")

@@ -748,3 +748,36 @@ def test_fix_that_cannot_get_the_lock_leaves_the_running_fix_alone(profile, tmp_
     assert res["outcome"] == "skipped" and not dropped
     assert fixer.tries_for("k") == 0  # a collision is not a try
     assert not fixer.Lock().held()
+
+
+def test_same_report_theme_is_not_investigated_twice_a_day(profile):
+    from datetime import timedelta
+    from job_agent.db import iso
+    from job_agent.models import utcnow
+    from job_agent.oncall import detect, fixer
+    from job_agent.oncall.agent import OnCall, theme
+    assert theme("report:workday-resting-bot-block") == "workday"
+    assert theme("report:lever-zero-sent", "Every recent Lever try hit a CAPTCHA.") == "captcha"
+    assert theme("report:no-new-jobs-from-scans") == "discovery"
+    p = _pipeline(profile)
+    now = utcnow()
+    fixer.record({"action": "fix", "kind": "report_issue", "key": "report:captcha-wall-queue",
+                  "outcome": "diagnosed_only", "summary": "ready jobs held behind CAPTCHA companies"})
+    spawned = []
+    oc = OnCall(FakeSched(p), spawn=spawned.append)
+
+    def esc(key, summary):
+        f = detect.Finding("report_issue", key, summary, escalate=True, persist_checks=1)
+        oc.seen[f.key] = {"first": iso(now), "checks": 1}
+        return oc.escalate(f, now)
+    assert esc("report:captcha-companies-hold-whole-queue", "The whole queue waits on CAPTCHA sites").startswith(
+        "already investigated")
+    assert not spawned
+    assert esc("report:needs-you-unanswerable-questions", "Questions the agent can't answer") == "investigating"
+    assert len(spawned) == 1  # questions can have a fix: never skipped as a repeat
+    oc._spawned_at = -1e9
+    h = fixer.history()
+    h[0]["at"] = iso(now - timedelta(hours=25))  # a day later the theme gets a fresh look
+    fixer._write(fixer.oncall_dir() / "history.json", h)
+    fixer.Lock().path.unlink(missing_ok=True)
+    assert esc("report:captcha-wall-most-queue", "Most ready jobs wait on CAPTCHA companies") == "investigating"

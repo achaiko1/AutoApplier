@@ -355,7 +355,8 @@ def run_fix(incident_path: str | Path, ask: Callable = ask_claude, wait: Callabl
     inc = json.loads(Path(incident_path).read_text(encoding="utf-8"))
     oc = ConfigStore().settings().oncall
     iid, key = inc["id"], inc["key"]
-    res: dict = {"action": "fix", "id": iid, "key": key, "kind": inc.get("kind")}
+    res: dict = {"action": "fix", "id": iid, "key": key, "kind": inc.get("kind"),
+                 "summary": str(inc.get("summary") or "")[:300]}
     wt = oncall_dir() / "wt" / iid
     lock = Lock()
     try:
