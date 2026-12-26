@@ -95,8 +95,12 @@ def fixes_today(h: Optional[list] = None) -> int:
                if e.get("action") == "fix" and (parse_iso(e.get("at")) or cut) > cut)
 
 
-def tries_for(key: str, h: Optional[list] = None) -> int:
-    return sum(1 for e in (h if h is not None else history()) if e.get("action") == "fix" and e.get("key") == key)
+def tries_for(key: str, h: Optional[list] = None, hours: float = 24) -> int:
+    """Fix attempts for this problem in the last ``hours``. Counting every attempt ever made the limit permanent:
+    after 2 investigations on 2026-12-16 the no-sends alarm never called in Claude Code again."""
+    cut = iso(utcnow() - timedelta(hours=hours))
+    return sum(1 for e in (h if h is not None else history())
+               if e.get("action") == "fix" and e.get("key") == key and (e.get("at") or "") >= cut)
 
 
 def needs_human(key: str, h: Optional[list] = None) -> bool:

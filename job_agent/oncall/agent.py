@@ -108,6 +108,9 @@ class OnCall:
             s["summary"] = f.summary
             if s["checks"] == 1:
                 db.log("oncall", "found: " + f.summary[:400], "warning")
+            elif f.kind == "send_gap" and now - parse_iso(s.get("logged_at") or s["first"]) >= timedelta(hours=1):
+                db.log("oncall", "hourly no-send check: " + f.summary[:600], "warning")  # the why, every hour
+                s["logged_at"] = iso(now)
             try:
                 rep["did"] += self.heal(f)
             except Exception as e:
@@ -222,7 +225,8 @@ class OnCall:
     def escalate(self, f: detect.Finding, now: datetime) -> str:
         oc = self.p.settings.oncall
         s = self.seen[f.key]
-        if s.get("escalated_at") and now - parse_iso(s["escalated_at"]) < timedelta(hours=2):
+        again = timedelta(hours=1 if f.kind == "send_gap" else 2)  # the no-sends check runs every hour
+        if s.get("escalated_at") and now - parse_iso(s["escalated_at"]) < again:
             return "already being handled"
         if f.kind == "report_issue":
             seen_before = investigated_recently(f.key, f.summary, now)

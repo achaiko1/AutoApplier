@@ -193,14 +193,29 @@ def send_gap(p, now: datetime, hours: float = 1) -> Optional[Finding]:
         k = "CAPTCHA" if re.search(r"captcha|bot check", r["reason"] or "", re.I) else r["status"]
         out[k] = out.get(k, 0) + 1
     last_scan = (p.db.get_state("last_cycle") or {}).get("at")
+    since = iso(now - timedelta(hours=hours))
+    new_postings = p.db.one("SELECT count(*) FROM jobs WHERE first_seen_at>=?", (since,))[0]
+    new_ready = p.db.one("SELECT count(*) FROM jobs WHERE first_seen_at>=? AND status NOT IN "
+                         "('REJECTED','DUPLICATE','SKIPPED','UNSUPPORTED')", (since,))[0]
+    # The data explains the gap when the browsers have nothing they may start and every try ended at a CAPTCHA
+    # (or there were none). Ready jobs the browsers could start, or tries that ended some other way (questions,
+    # errors, a form that would not submit), are not explained: Claude Code looks for the cause, every hour the
+    # gap lasts (D, 2026-12-26: 'the 1 hour rule ... should never not be happening').
+    other = {k: v for k, v in out.items() if k not in ("CAPTCHA", "CLOSED")}
+    unexplained = bool(free) or bool(other)
     why = (f"nothing sent for {'ever' if age is None else str(int(age // 60)) + 'h' + str(int(age % 60)).zfill(2)}: "
            f"{len(free)} ready jobs the browsers can start, {len(ready) - len(free)} on resting sites "
            f"({', '.join(sorted(resting)) or 'none'}), {len(walls)} companies always show a CAPTCHA; "
            f"last {int(hours)}h of tries: {', '.join(f'{k} {v}' for k, v in sorted(out.items(), key=lambda kv: -kv[1])) or 'none'}; "
-           f"last full scan {_age_min(last_scan, now) and int(_age_min(last_scan, now))} min ago")
-    return Finding("send_gap", "send_gap", why, escalate=age is not None and age >= 120, persist_checks=1,
+           f"last full scan {_age_min(last_scan, now) and int(_age_min(last_scan, now))} min ago; "
+           f"new postings in the last {int(hours)}h: {new_postings} found, {new_ready} past the filters")
+    why += ("; not explained by the data, so Claude Code investigates" if unexplained else
+            "; explained by the data (nothing the browsers may start, tries only hit CAPTCHAs)")
+    return Finding("send_gap", "send_gap:unexplained" if unexplained else "send_gap", why,
+                   escalate=unexplained, persist_checks=1,
                    detail={"ready_free": len(free), "ready_resting": len(ready) - len(free), "tries": out,
-                           "resting": sorted(resting), "walled_companies": len(walls), "last_scan": last_scan})
+                           "resting": sorted(resting), "walled_companies": len(walls), "last_scan": last_scan,
+                           "new_postings": new_postings, "new_past_filters": new_ready})
 
 
 SKIP_BURST = re.compile(r"^(cycle failed|apply loop failed|watchdog|on-call)", re.I)

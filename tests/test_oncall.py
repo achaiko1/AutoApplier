@@ -653,7 +653,7 @@ def test_on_call_rolls_back_a_worse_version_once(profile, monkeypatch):
     assert reg["good"] == "a" * 40 and reg["bad"] == "b" * 40
     fixer.record({"action": "rollback", "key": "rollback:" + "b" * 40, "bad": "b" * 40, "outcome": "error"})
     assert oc.check(now + timedelta(hours=4))["checkpoint"] == "rollback already tried for this version"
-    assert len(spawned) == 1
+    assert [a for a in spawned if a[0] == "rollback"] == [spawned[0]]  # (the no-send check may start a fix)
 
 
 def test_rollback_restores_the_better_version_with_a_write_up(scratch, data_dir):
@@ -716,6 +716,27 @@ def test_send_gap_reports_why(profile, tmp_path, monkeypatch):
     db.x("INSERT INTO events(ts, level, kind, message) VALUES(?,?,?,?)", (old, "info", "control", "state -> running"))
     f = detect.send_gap(p, utcnow())
     assert f and f.kind == "send_gap" and "nothing sent" in f.summary
+    assert f.key == "send_gap" and not f.escalate and "explained by the data" in f.summary  # empty queue
+    # a try that ended at a question in the last hour: not explained, so Claude Code is called in at once
+    db.x("INSERT INTO jobs(source, source_job_id, company, title, url, status, first_seen_at, last_seen_at, updated_at) VALUES('t','1','Co','SWE','u',"
+         "'NEEDS_REVIEW',?,?,?)", (iso(utcnow()),) * 3)
+    jid = db.one("SELECT max(id) FROM jobs")[0]
+    db.x("INSERT INTO attempts(job_id, mode, started_at, status, reason) VALUES(?,?,?,?,?)",
+         (jid, "live", iso(utcnow() - timedelta(minutes=10)), "NEEDS_REVIEW", "1 unresolved required question(s)"))
+    f = detect.send_gap(p, utcnow())
+    assert f.key == "send_gap:unexplained" and f.escalate and f.persist_checks == 1
+    assert "1 found" in f.summary
+
+
+def test_fix_limit_counts_only_the_last_day(profile):
+    from datetime import timedelta
+    from job_agent.db import iso
+    from job_agent.models import utcnow
+    from job_agent.oncall import fixer
+    _pipeline(profile)
+    old = iso(utcnow() - timedelta(days=3))
+    h = [{"at": old, "action": "fix", "key": "send_gap"}] * 5 + [{"at": iso(utcnow()), "action": "fix", "key": "send_gap"}]
+    assert fixer.tries_for("send_gap", h) == 1
 
 
 def test_several_report_issues_start_one_fix_with_its_own_id(profile):
