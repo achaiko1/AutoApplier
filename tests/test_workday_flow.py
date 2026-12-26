@@ -115,3 +115,42 @@ def test_workday_cloudflare_error_automation_id_is_a_block_page():
     f.page = SimpleNamespace(locator=lambda sel: hits if "data-automation-id=cloudflare_error" in sel else none)
     f._body = lambda: ""
     assert f._cf_error()
+
+
+class _Input:
+    def __init__(self, value=""): self.value = value
+    def is_visible(self): return True
+    def input_value(self): return self.value
+    def fill(self, v): self.value = v
+
+
+class _Inputs:
+    def __init__(self, items): self.items = items
+    def count(self): return len(self.items)
+    def nth(self, i): return self.items[i]
+
+
+def _blank_job_flow(titles, comps):
+    f = WorkdayFlow.__new__(WorkdayFlow)
+    f.filled = []
+    f.page = SimpleNamespace(locator=lambda sel: _Inputs(titles if "jobTitle" in sel else comps))
+    return f
+
+
+def test_prefilled_experience_panel_with_blank_job_title_gets_filled():
+    """Workday's resume parse made the panels but left Job Title empty: 'The field Job Title is required'."""
+    titles = [_Input(""), _Input("")]
+    comps = [_Input("Northwind Widgets Inc."), _Input("")]
+    exp = [SimpleNamespace(title="Software Intern", company="Acme Rockets"),
+           SimpleNamespace(title="Junior Developer", company="Northwind Widgets")]
+    _blank_job_flow(titles, comps)._fill_blank_jobs(exp)
+    assert titles[0].value == "Junior Developer"  # matched by the parsed company, not by position
+    assert comps[0].value == "Northwind Widgets Inc."  # parsed value left as is
+    assert (titles[1].value, comps[1].value) == ("Junior Developer", "Northwind Widgets")  # by position
+
+
+def test_experience_panel_for_unknown_company_is_left_alone():
+    titles, comps = [_Input("")], [_Input("Some Other Co")]
+    _blank_job_flow(titles, comps)._fill_blank_jobs([SimpleNamespace(title="Junior Developer",
+                                                                     company="Northwind Widgets")])
+    assert titles[0].value == ""

@@ -533,7 +533,40 @@ class WorkdayFlow:
             log.info("workday resume upload: %s", e)
         prof = self.w.profile
         self._add_history("workExperience", "Work Experience", prof.experience, self._fill_job)
+        self._fill_blank_jobs(prof.experience)
         self._add_history("education", "Education", prof.education, self._fill_school)
+
+    def _fill_blank_jobs(self, items: list) -> None:
+        """Workday's resume parser (or an earlier try) can leave work-experience panels with an empty Job Title
+        or Company. _add_history skips panels that already exist and the generic page filler skips the
+        employment section, so those required fields stayed empty and the page would not continue
+        (2026-12-26). Fill each blank one from the matching resume entry: matched by the panel's company when
+        it is filled in, else by position; a panel whose company matches no entry is left alone."""
+        page = self.page
+        try:
+            titles = page.locator("input[data-automation-id*='jobTitle'], input[id*='jobTitle']")
+            comps = page.locator("input[data-automation-id*='company'], input[id*='company']")
+            n_comp = comps.count()
+            for i in range(titles.count()):
+                title = titles.nth(i)
+                comp = comps.nth(i) if i < n_comp else None
+                have_comp = (comp.input_value() or "").strip() if comp is not None else ""
+                if have_comp:
+                    key = have_comp.lower()
+                    item = next((e for e in items if e.company and (e.company.lower() in key
+                                                                    or key in e.company.lower())), None)
+                else:
+                    item = items[i] if i < len(items) else None
+                if item is None:
+                    continue
+                if item.title and title.is_visible() and not title.input_value():
+                    title.fill(item.title)
+                    self.filled.append({"label": f"Work experience: {item.company} (job title)", "value": item.title,
+                                        "source": "resume:history", "provenance": "candidate"})
+                if comp is not None and not have_comp and item.company and comp.is_visible():
+                    comp.fill(item.company)
+        except Exception as e:
+            log.info("workday blank job fields: %s", e)
 
     def _section_count(self, key: str) -> int:
         return self.page.locator(f"[data-automation-id^='{key}-']").count()
