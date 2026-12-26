@@ -1392,7 +1392,16 @@ class Pipeline:
             if any(q.get("reason") for q in qs) and all(re.search(r"widget|rejected on submit|upload|cover letter|transcript|signature", q.get("reason") or "",
                              re.I) for q in qs if q.get("reason")) and \
                     (self.db.one("SELECT attempts FROM jobs WHERE id=?", (r["id"],))[0] or 0) >= 3:
-                continue  # a form the filler can't handle yet: retrying every cycle repeats it (Ideasoft, 2026-12-19)
+                # a form the filler can't handle yet: retrying every cycle repeats it (Ideasoft, 2026-12-19). The
+                # fixes for these ship in updates, so one new try after each update (or profile change); never
+                # trying again left jobs whose widget was since fixed in Needs you for good (2026-12-26)
+                if tried.get(str(r["id"])) == today or not all(
+                        re.search(r"widget|rejected on submit", q.get("reason") or "", re.I)
+                        for q in qs if q.get("reason")):
+                    continue  # documents only the candidate can supply (uploads, transcripts) stay as they are
+                tried[str(r["id"])] = today
+                ids.append(r["id"])
+                continue
             ctx = _C(company=r["company"] or "", title=r["title"] or "", location=r["location"] or "", description="")
             ok, ai_pending = True, False
             for q in qs:
