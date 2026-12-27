@@ -98,6 +98,15 @@ def _metric(db, platform, what, n=1) -> None:
         log.debug("metric count failed", exc_info=True)
 
 
+def pace_wait(pace: float, last_start: float, now: float | None = None) -> float:
+    """Seconds a browser still waits before its next application under the user's pace (0 = go now).
+    One clock reading and never negative, so the wait can go straight to time.sleep()."""
+    if not pace or not last_start:
+        return 0.0
+    now = time.time() if now is None else now
+    return max(0.0, pace - (now - last_start))
+
+
 def update_pending() -> bool:
     """The auto-updater asks for a pause: finish the applications in progress, start no new ones."""
     f = data_dir() / "update.drain"
@@ -1193,11 +1202,13 @@ class Pipeline:
                         close()
                         return _run_worker(n)  # wait (no browser) until the count allows this one again
                     pace = float(s.rate_limits.min_minutes_per_application or 0) * 60
-                    if live and pace and last_start and time.time() - last_start < pace:
+                    wait = pace_wait(pace, last_start) if live else 0.0
+                    if wait > 0:
                         # the user's pace: each browser spends at least this long per application
                         if stop.is_set() or not keep_going() or stop_check() or update_pending():
                             return True
-                        time.sleep(min(5.0, pace - (time.time() - last_start)))
+                        # the stop checks above take time: re-read the clock so the sleep is never negative
+                        time.sleep(min(5.0, pace_wait(pace, last_start)))
                         continue
                     r = take()
                     if r is None:
