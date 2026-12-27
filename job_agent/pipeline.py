@@ -1392,7 +1392,15 @@ class Pipeline:
             if any(q.get("reason") for q in qs) and all(re.search(r"widget|rejected on submit|upload|cover letter|transcript|signature", q.get("reason") or "",
                              re.I) for q in qs if q.get("reason")) and \
                     (self.db.one("SELECT attempts FROM jobs WHERE id=?", (r["id"],))[0] or 0) >= 3:
-                continue  # a form the filler can't handle yet: retrying every cycle repeats it (Ideasoft, 2026-12-19)
+                # a form the filler can't handle yet: retrying every cycle repeats it (Ideasoft, 2026-12-19). But
+                # the fixes for these ship in updates (or a profile change gives a fillable answer): one try per
+                # change. Without it the citizenship-country dropdown stayed in Needs you after its fix (2026-12-27)
+                # (only filler problems: an upload, cover letter or transcript is the candidate's to supply)
+                if all(re.search(r"widget|rejected on submit", q.get("reason") or "", re.I)
+                       for q in qs if q.get("reason")) and tried.get(f"w{r['id']}") != today:
+                    tried[f"w{r['id']}"] = today
+                    ids.append(r["id"])
+                continue
             ctx = _C(company=r["company"] or "", title=r["title"] or "", location=r["location"] or "", description="")
             ok, ai_pending = True, False
             for q in qs:

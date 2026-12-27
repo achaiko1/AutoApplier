@@ -512,6 +512,30 @@ def test_unknown_required_upload_stays_in_needs_you(profile, monkeypatch):
     assert db.one("SELECT status FROM jobs WHERE id=?", (j,))[0] == "NEEDS_REVIEW"
 
 
+def test_widget_held_job_gets_one_try_per_update(profile, monkeypatch):
+    # a dropdown the filler failed on 3+ times waits, but an update may fix it: one new try per update, not never
+    import json
+    from job_agent.apply.worker import ApplyResult
+    from job_agent.models import JobStatus
+    p, db = _setup(profile, monkeypatch, lambda **k: ApplyResult(JobStatus.DRY_RUN_OK, "ok"))
+    j = _job(db, "Fictional Ledger Co")
+
+    def hold():
+        db.x("UPDATE jobs SET status='NEEDS_REVIEW', attempts=3 WHERE id=?", (j,))
+    hold()
+    db.x("INSERT INTO attempts(job_id, mode, started_at, status, questions) VALUES(?,?,?,?,?)",
+         (j, "live", "2026-12-22", "NEEDS_REVIEW",
+          json.dumps([{"label": "Please select the country you hold citizenship in", "reason": "widget not fillable",
+                       "required": True}])))
+    db.set_state("version_log", [{"sha": "aaa", "at": "2026-12-22", "subject": ""}])
+    assert p.requeue_answerable() == 1  # first check on this version: one try
+    hold()
+    assert p.requeue_answerable() == 0  # same version: the filler would fail the same way
+    db.set_state("version_log", [{"sha": "aaa"}, {"sha": "bbb", "at": "2026-12-23", "subject": ""}])
+    assert p.requeue_answerable() == 1  # an update may have fixed the widget
+    assert db.one("SELECT status FROM jobs WHERE id=?", (j,))[0] == "QUALIFIED"
+
+
 def test_site_maintenance_is_not_a_try(profile, monkeypatch):
     from job_agent.apply.worker import ApplyResult
     from job_agent.models import JobStatus
