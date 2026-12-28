@@ -583,6 +583,9 @@ def test_willingness_heard_of_and_job_code_questions(profile):
     assert r("Outside Work and Advisory Disclosure").value == "No"
     assert r("Please indicate the job code number in the job posting here.", ["10035097"], "combobox").value == "10035097"
     assert getattr(r("Are you willing to relocate to London?"), "value", None) != "Yes"
+    assert r("I agree to receive other communications from Acme, who will use your data to provide the products "
+             "and services.").value == "No"  # marketing opt-in: declined
+    assert getattr(r("I agree to receive SMS updates about my application status"), "source", "") != "rule:marketing_opt_out"
 
 
 def test_ai_interview_notetaker_consent_follows_recording_ok(profile):

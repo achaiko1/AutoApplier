@@ -1410,6 +1410,11 @@ class AnswerEngine:
             # willingness to work the way the role does (on-call, NYC HQ 5 days, long-term remote): the candidate
             # is flexible (D, 2026-12-16: 'I am okay with working 5 days onsite in NYC')
             return self._fit(fld, Answer(True, "rule:willing"))
+        if yn and re.search(r"\b(agree|consent|opt.?in|like) to receive\b.{0,80}\b(communications?|marketing|newsletters?|"
+                            r"updates|offers|emails?)|\bother communications\b", q) \
+                and not re.search(r"\b(application|interview|recruit\w*|hiring|status)\b", q):
+            # marketing opt-in on the form, not about the application itself: decline (privacy default)
+            return self._fit(fld, Answer(False, "rule:marketing_opt_out"))
         if yn and re.search(r"^have you (ever )?heard (of|about) .{1,60} before", q):
             return self._fit(fld, Answer(True, "rule:heard_of_company"))
         if yn and re.fullmatch(r"(outside|external) (work|employment|business)( (and|or) (advisory|board))?.{0,20}"
